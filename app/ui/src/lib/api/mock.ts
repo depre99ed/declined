@@ -271,7 +271,7 @@ export class MockBackend implements Backend {
   }
   async getAppState(): Promise<T.AppState> {
     const usbKey = !this.usbKey ? "none" : this.usbPresent ? "present" : "missing";
-    return { phase: this.phase, version: "0.1.0-demo", official: true, usbKey, retryAt: this.retryAt > Date.now() ? this.retryAt : null };
+    return { phase: this.phase, version: "0.1.0-demo", official: true, usbKey, asksPassword: this.asksPassword, retryAt: this.retryAt > Date.now() ? this.retryAt : null };
   }
   async createIdentity(a: { username: string; displayName: string; password: string }): Promise<T.Me> {
     await wait(900);
@@ -300,6 +300,15 @@ export class MockBackend implements Backend {
     if (this.usbKey && !this.usbPresent) fail("usb_missing");
     this.errors = 0;
     this.setPhase("unlocked");
+  }
+  private asksPassword = true;
+  async autoUnlock(): Promise<void> {
+    this.setPhase("unlocked");
+  }
+  async setAskPassword(a: { ask: boolean; password: string }): Promise<void> {
+    await wait(700);
+    if (!a.ask && a.password !== this.password) fail("wrong_password");
+    this.asksPassword = a.ask;
   }
   async lock(): Promise<void> {
     this.hiddenOpen = false;

@@ -22,7 +22,7 @@
   let form = $state<HTMLFormElement>();
   async function useTor() {
     activating = true;
-    await core.setSettings({ torEnabled: true });
+    await core.setSettings({ torEnabled: true, ...(s.ghostMode ? {} : { hideTor: false }) });
     activating = false;
     if (core.settings?.torEnabled) form?.requestSubmit();
   }
@@ -137,7 +137,7 @@
   </form>
   {#if torNeeded}
     <div class="tor">
-      <Notice>Ce relais est caché dans le réseau Tor : il faut l'activer pour le joindre. Tes messages mettront environ une demi-seconde à arriver.</Notice>
+      <Notice>Ce relais est caché dans le réseau Tor : il faut l'activer pour le joindre. Il sert à trouver tes amis, puis vos PC se parlent en direct quand c'est possible.</Notice>
       <Button size="lg" loading={activating || adding} onclick={useTor}>Activer Tor et ajouter</Button>
     </div>
   {/if}
@@ -149,7 +149,7 @@
   </Row>
 </Section>
 
-<Section id="parefeu" title="Pare-feu Windows" text="Pour les liaisons directes entre PC : appels, gros fichiers et amis sur le même réseau. Avec Tor, tes messages n'en ont pas besoin.">
+<Section id="parefeu" title="Pare-feu Windows" text="Pour les liaisons directes entre PC, les plus rapides : appels, fichiers et messages.">
   <Row
     label={firewall === "allowed" ? "Declined est autorisé" : firewall === "blocked" ? "Windows bloque Declined" : firewall === "unset" ? "Declined n'est pas encore autorisé" : "Vérification…"}
     text={firewall === "allowed" ? "Rien d'autre à accepter." : "Windows demandera une confirmation d'administrateur, une seule fois. Seul Declined est autorisé, rien d'autre ne change sur ton PC."}
@@ -159,7 +159,7 @@
   </Row>
 </Section>
 
-<Section id="tor" title="Tor" text="Tor cache ton adresse IP à ton relais et à tes amis. Il s'active avec les autres protections du réseau.">
+<Section id="tor" title="Tor" text="Tor cache ton adresse IP à ton relais. Pour la cacher aussi à tes amis, active « Cacher ton adresse IP aux autres » dans Données et confidentialité.">
   <Row label={{ off: "Tor est coupé", connecting: "Connexion à Tor…", ready: "Tes messages passent par Tor", failed: "Tor ne répond pas" }[core.tor.status]} text={core.tor.error ?? (core.tor.status === "connecting" ? "Tu peux déjà lire et écrire : tes messages partiront dès que c'est prêt." : undefined)} center>
     {#snippet control()}<Button variant="secondary" size="lg" onclick={() => goto("privacy", "reseau")}>{s.torEnabled ? "Régler" : "Activer"}</Button>{/snippet}
   </Row>

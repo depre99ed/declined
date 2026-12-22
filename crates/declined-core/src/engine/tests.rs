@@ -403,6 +403,44 @@ impl Relay {
     }
 }
 
+/// Ouverture sans mot de passe : il faut le vrai pour l'activer, un changement de mot de passe la suit, et une
+/// clé que Windows ne sait plus lire ramène l'écran habituel.
+#[tokio::test(flavor = "multi_thread")]
+async fn opening_without_a_password() {
+    let a = Pc::new("alice").await;
+    let broken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let b = broken.clone();
+    *a.app.sealer.lock().unwrap() = Some(std::sync::Arc::new(move |_, d| (!b.load(std::sync::atomic::Ordering::Relaxed)).then(|| d.iter().map(|x| x ^ 0x5a).collect())));
+    let asks = || async { a.call("getAppState", json!({})).await["asksPassword"] == true };
+    let auto = || async { a.app.dispatch("autoUnlock", json!({})).await };
+    assert!(asks().await);
+    a.call("lock", json!({})).await;
+    assert!(auto().await.is_err(), "pas activé");
+    a.call("unlock", json!({ "password": PW })).await;
+    assert!(a.app.dispatch("setAskPassword", json!({ "ask": false, "password": "un autre mot" })).await.is_err());
+    assert!(asks().await);
+    a.call("setAskPassword", json!({ "ask": false, "password": PW })).await;
+    a.call("lock", json!({})).await;
+    auto().await.unwrap();
+    assert_eq!(a.call("getMe", json!({})).await["username"], "alice");
+    let next = "encore un mot de passe";
+    a.call("changePassword", json!({ "current": PW, "next": next })).await;
+    a.call("lock", json!({})).await;
+    auto().await.unwrap();
+    // Windows ne lit plus la clé : mot de passe demandé, rien n'est perdu.
+    a.call("lock", json!({})).await;
+    broken.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(auto().await.is_err());
+    a.call("unlock", json!({ "password": next })).await;
+    a.call("setAskPassword", json!({ "ask": true, "password": "" })).await;
+    assert!(asks().await);
+    // Le mode fantôme redemande toujours le mot de passe.
+    broken.store(false, std::sync::atomic::Ordering::Relaxed);
+    a.call("setAskPassword", json!({ "ask": false, "password": next })).await;
+    a.call("setGhostMode", json!({ "on": true })).await;
+    assert!(asks().await);
+}
+
 /// Une ligne expirée, puis une bonne, sans relancer l'appli : la deuxième doit marcher (elle était refusée,
 /// la liaison gardait le premier code). Puis le relais redémarre : on y revient avec le vrai jeton.
 #[tokio::test(flavor = "multi_thread")]

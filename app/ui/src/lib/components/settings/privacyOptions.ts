@@ -33,7 +33,7 @@ export const GROUPS: PrivacyGroup[] = [
       { key: "decoyEnabled", label: "Faux messages", text: "Declined envoie aussi de faux messages, impossibles à distinguer des vrais. On ne sait plus quand tu écris vraiment.", control: "decoy" },
       { key: "delayMessages", label: "Décaler l'envoi des messages", text: "Un petit délai au hasard empêche de relier l'heure où tu envoies à celle où l'autre reçoit.", cost: "Jusqu'à 2 secondes de plus. Jamais pour un appel." },
       { key: "disguiseFiles", label: "Masquer la taille des fichiers", text: "La taille exacte d'un fichier peut suffire à le reconnaître. Declined l'arrondit.", cost: "Jusqu'à 12 % de données en plus." },
-      { key: "torEnabled", label: "Passer par Tor", text: "Ton adresse IP révèle ton fournisseur d'accès et ta région. Tor la cache en faisant passer tes messages et tes fichiers par trois ordinateurs intermédiaires.", cost: "Messages reçus en 3 secondes environ, fichiers plus lents. Les appels ne passent pas par Tor." },
+      { key: "torEnabled", label: "Passer par Tor", text: "Ton adresse IP révèle ton fournisseur d'accès et ta région. Tor la cache à ton relais. Une fois la personne trouvée, la liaison passe en direct quand c'est possible, pour rester rapide : elle peut alors voir ton adresse.", cost: "Pour la cacher aussi à tes amis, active « Cacher ton adresse IP aux autres »." },
       { key: "hideTor", label: "Cacher que tu utilises Tor", text: "Ton fournisseur d'accès voit un trafic quelconque au lieu de reconnaître Tor. Sans effet si Tor est coupé.", cost: "Environ 5 secondes de plus à la première connexion.", disabled: (s) => !s.torEnabled },
     ],
   },
@@ -73,7 +73,7 @@ export const GROUPS: PrivacyGroup[] = [
     page: { id: "voice", label: "Voix et vidéo" },
     options: [
       { key: "constantCallRate", label: "Même débit pendant tout l'appel", text: "Un observateur ne peut plus deviner quand tu parles et quand tu te tais.", cost: "Environ 16 Ko par seconde et par personne pendant tout l'appel (60 Mo par heure à deux), même quand tu te tais." },
-      { key: "relayCalls", label: "Appeler par ton relais", text: "En direct, les autres peuvent voir ton adresse IP. Par le relais, ils ne la voient plus. Seule la personne qui tient le relais utilisé (le tien, ou celui de ton ami) le peut encore.", cost: "Un léger retard dans la voix. Les messages et les fichiers passent aussi par le relais. Changer ce réglage coupe l'appel en cours." },
+      { key: "relayCalls", label: "Cacher ton adresse IP aux autres", text: "En direct, les personnes à qui tu parles peuvent voir ton adresse IP. Avec ce réglage, appels, messages et fichiers passent toujours par le relais, et par Tor s'il est activé.", cost: "Beaucoup plus lent avec Tor : voix en retard, fichiers très longs. Changer ce réglage coupe l'appel en cours." },
       {
         key: "voiceChange",
         label: "Modifier ma voix",

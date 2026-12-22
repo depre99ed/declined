@@ -12,7 +12,7 @@ import { MediaEngine, type Link } from "./engine";
 import { hexId, hexToBytes, type VideoKind } from "./frame";
 import { sounds } from "./sounds";
 
-const NOTICE_KEY = "declined.callIpNotice";
+const NOTICE_KEY = "declined.callIpNotice2"; // 2 : vaut aussi avec Tor, depuis que les appels peuvent passer en direct
 const RING_MS = 45_000;
 
 interface Volumes {
@@ -82,6 +82,8 @@ class CallStore {
   quality = $state<ScreenQuality>("1080p30");
   /** Ouvre l'avertissement « adresse IP » ; posé par CallHost. */
   askNotice: ((then: () => void) => void) | null = null;
+  /** Avertissements fermés pendant cet appel (CallNotices). */
+  closedNotices = $state<string[]>([]);
 
   engine: MediaEngine | null = null;
   /** Volumes choisis pendant qu'un curseur bouge ; sinon, ceux des réglages. */
@@ -108,7 +110,7 @@ class CallStore {
 
   private withNotice(then: () => void) {
     // Adresse IP déjà cachée : rien à annoncer.
-    if (localStorage.getItem(NOTICE_KEY) || !this.askNotice || core.settings?.relayCalls || core.settings?.torEnabled) then();
+    if (localStorage.getItem(NOTICE_KEY) || !this.askNotice || core.settings?.relayCalls) then();
     else
       this.askNotice(() => {
         localStorage.setItem(NOTICE_KEY, "1");
@@ -149,6 +151,7 @@ class CallStore {
     if (this.isIn(id) || this.joining) return;
     this.withNotice(async () => {
       this.joining = id;
+      this.closedNotices = [];
       try {
         if (core.call) await core.backend.leaveVoice();
         const session = await connect();

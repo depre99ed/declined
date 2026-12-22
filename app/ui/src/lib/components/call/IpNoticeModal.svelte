@@ -1,6 +1,7 @@
 <!-- Affiché une seule fois, avant le premier appel : la liaison directe révèle l'adresse IP. -->
 <script lang="ts">
   import Modal from "../ui/Modal.svelte";
+  import { core } from "../../state/core.svelte";
   import Button from "../ui/Button.svelte";
   let { onaccept, onclose }: { onaccept: () => void; onclose: () => void } = $props();
   function go() {
@@ -12,7 +13,8 @@
 <Modal title="Avant ton premier appel" {onclose}>
   <p>Un appel relie directement ton ordinateur à celui des autres participants. Personne au milieu ne peut l'écouter.</p>
   <p>En contrepartie, <strong>chaque participant peut voir ton adresse IP</strong>. Elle indique ton fournisseur d'accès et ta région approximative, pas ton adresse postale.</p>
-  <p>Si ça te gêne, choisis « Appeler par ton relais » dans Paramètres, Voix et vidéo.</p>
+  {#if core.settings?.torEnabled}<p>Tor sert à trouver l'autre personne et cache ton adresse à ton relais, mais il est trop lent pour la voix.</p>{/if}
+  <p>Si ça te gêne, active « Cacher ton adresse IP aux autres » dans Paramètres, Données et confidentialité.</p>
   {#snippet footer()}
     <Button variant="secondary" onclick={onclose}>Annuler</Button>
     <Button data-autofocus onclick={go}>J'ai compris, continuer</Button>

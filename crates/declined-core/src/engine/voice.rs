@@ -45,6 +45,8 @@ pub struct Route {
     pub via: CallVia,
     /// Appareil éphémère, s'il en a fallu un.
     pub net: Option<Net>,
+    /// Je n'ai pas demandé à cacher mon adresse pendant les appels : le relais ne sert qu'à se trouver.
+    pub open: bool,
 }
 
 pub struct Mine {
@@ -140,7 +142,9 @@ impl State {
         let Some(m) = &self.voice.mine else { return };
         let Some(r) = self.voice.rooms.get(&m.chan) else { return };
         let mut hub = self.voice.hub.lock().unwrap();
+        let open = self.voice.route.as_ref().is_some_and(|r| r.open);
         for (uid, p) in hub.peers.iter_mut() {
+            p.open = open;
             let theirs = r.get(uid).and_then(|p| p.via.as_ref());
             let relay = [m.me.via.as_ref(), theirs].into_iter().flatten().map(|v| v.tor).reduce(|a, b| a || b);
             if relay.is_some() != p.relay.is_some() {
@@ -533,35 +537,45 @@ impl Engine {
         // Avec Tor, seul un relais où j'ai mon accès peut voir mon adresse, pas celui d'un ami (repris ou prêté).
         let open: Vec<RelayDesc> = relays.iter().filter(|(_, mine)| *mine || !tor).filter_map(|(d, _)| RelayDesc::parse(d)).filter(|d| !d.tor_only()).collect();
         let main = self.net();
-        let route = if open.is_empty() && tor && !relays.is_empty() || main.is_hidden() && !tor && !open.is_empty() {
+        let direct = tor && !main.is_hidden() && !relays.is_empty();
+        let route = if direct {
+            let descs: Vec<String> = relays.iter().map(|(d, _)| d.clone()).filter(|d| d.len() <= 400).take(3).collect();
+            Route { via: CallVia { node: main.node_id(), relays: descs, tor }, net: None, open: true }
+        } else if open.is_empty() && tor && !relays.is_empty() || main.is_hidden() && !tor && !open.is_empty() {
             let relays = relays.into_iter().map(|(d, _)| d).filter(|d| d.len() <= 400).take(3).collect();
-            Route { via: CallVia { node: main.node_id(), relays, tor }, net: None }
+            Route { via: CallVia { node: main.node_id(), relays, tor }, net: None, open: false }
         } else if open.is_empty() {
             return Err(NO_RELAY.into());
         } else {
             let via = |node| CallVia { node, relays: open.iter().map(ToString::to_string).filter(|d| d.len() <= 400).take(3).collect(), tor: false };
-            let (net, mut rx) = Net::start(rand::random(), NetOptions { relays: open.clone(), hidden: true, ..Default::default() }).await?;
-            let me = self.clone();
-            self.spawn(async move {
-                while let Some(ev) = rx.recv().await {
-                    if let Inbound::Connection { from, alpn, conn } = ev {
-                        if alpn == ALPN_CALL {
-                            me.spawn(me.clone().accept_call(from, conn));
-                        }
-                    }
-                }
-            });
-            // Branché au relais avant de l'annoncer : sinon les premiers paquets de l'autre se perdent.
-            let t = Instant::now();
-            while !net.relay_connected() && t.elapsed() < Duration::from_secs(3) {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            Route { via: via(net.node_id()), net: Some(net) }
+            let net = self.call_net(NetOptions { relays: open.clone(), hidden: true, ..Default::default() }, 3).await?;
+            Route { via: via(net.node_id()), net: Some(net), open: false }
         };
         let mut st = self.st.lock().await;
         let old = st.voice.next.replace(route);
         st.voice.closing.extend(old.and_then(|r| r.net));
         Ok(())
+    }
+
+    /// Appareil éphémère d'un appel. Rendu branché au relais, avant qu'on l'annonce : sinon les premiers
+    /// paquets de l'autre se perdent.
+    async fn call_net(self: &Arc<Self>, opt: NetOptions, wait: u64) -> Res<Net> {
+        let (net, mut rx) = Net::start(rand::random(), opt).await?;
+        let me = self.clone();
+        self.spawn(async move {
+            while let Some(ev) = rx.recv().await {
+                if let Inbound::Connection { from, alpn, conn } = ev {
+                    if alpn == ALPN_CALL {
+                        me.spawn(me.clone().accept_call(from, conn));
+                    }
+                }
+            }
+        });
+        let t = Instant::now();
+        while !net.relay_connected() && t.elapsed() < Duration::from_secs(wait) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok(net)
     }
 
     pub(super) async fn dial_call(&self, uid: &str, via: Option<CallVia>) -> Res<Connection> {

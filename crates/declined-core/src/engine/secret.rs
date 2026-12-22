@@ -306,7 +306,7 @@ impl Engine {
         // attendent encore des absents. Seule reste l'ancienne clé réseau, sans contenu à protéger.
         drop(self);
         let boxes = super::mailbox::Depositors::new(tor.clone());
-        let Ok((net, _rx)) = Net::start(device_secret, NetOptions { relays, tor_proxy: tor, hidden, port: 0 }).await else { return };
+        let Ok((net, _rx)) = Net::start(device_secret, NetOptions { relays, tor_proxy: tor, hidden, ..Default::default() }).await else { return };
         for round in 0..200u64 {
             let mut left = Vec::new();
             for o in orders {

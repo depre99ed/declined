@@ -11,6 +11,7 @@ mod clipboard;
 mod dialogs;
 mod firewall;
 mod ptt;
+mod sealer;
 mod tor;
 mod update;
 mod watch;
@@ -61,7 +62,7 @@ async fn core(handle: AppHandle, state: Core<'_>, method: String, args: Value) -
     let m = method.clone();
     let c = app.clone();
     let r = tokio::spawn(async move { c.dispatch(&m, args).await }).await.map_err(|e| e.to_string())?.map_err(|e| e.0);
-    if matches!(method.as_str(), "updateSettings" | "applyPreset" | "setGhostMode" | "unlock" | "importBackup" | "createIdentity" | "panic") {
+    if matches!(method.as_str(), "updateSettings" | "applyPreset" | "setGhostMode" | "unlock" | "autoUnlock" | "importBackup" | "createIdentity" | "panic") {
         register_hotkey(&handle);
         background::sync_autostart(app.wants_autostart());
         if method == "panic" || r.as_ref().is_err_and(|e| e == "wiped") {
@@ -430,6 +431,7 @@ pub fn run() {
 
             ptt::watch(handle.clone(), core.clone());
 
+            *core.sealer.lock().unwrap() = Some(Arc::new(sealer::seal));
             core.can_hide_tor.store(tor::bridges(&handle)["program"] == true, std::sync::atomic::Ordering::Relaxed);
             watch::start(handle.clone(), core.clone());
             clear_notifications(&handle);

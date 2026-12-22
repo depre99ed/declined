@@ -256,7 +256,7 @@ async fn with_tor_calls_use_my_relay_and_never_a_direct_path() {
 
     // Alice a Tor et son relais : la voix passe par lui sans Tor, sous un appareil éphémère.
     a.app.set_tor_proxy(Some(tor.clone()));
-    a.set(json!({ "torEnabled": true })).await;
+    a.set(json!({ "torEnabled": true, "relayCalls": true })).await;
     online(&a, &b).await;
     let (up, mid, max, lost) = talk(&a, &b, &dm).await;
     println!("Tor, mon relais  : {up:?} pour se joindre, voix {mid:?} (pire {max:?}), {lost} perdues");
@@ -271,9 +271,9 @@ async fn with_tor_calls_use_my_relay_and_never_a_direct_path() {
     hang_up(&a, &b).await;
 
     // Bob n'a que le relais d'Alice, qui verrait son adresse : il y reste à travers Tor.
-    a.set(json!({ "torEnabled": false })).await;
+    a.set(json!({ "torEnabled": false, "relayCalls": false })).await;
     b.app.set_tor_proxy(Some(tor));
-    b.set(json!({ "torEnabled": true })).await;
+    b.set(json!({ "torEnabled": true, "relayCalls": true })).await;
     online(&a, &b).await;
     let (up, mid, max, lost) = talk(&a, &b, &dm).await;
     println!("Tor, relais d'ami : {up:?} pour se joindre, voix {mid:?} (pire {max:?}), {lost} perdues");
@@ -285,4 +285,30 @@ async fn with_tor_calls_use_my_relay_and_never_a_direct_path() {
     }
     assert!(b.paths(&a.id).iter().all(|p| !p.0) && a.paths(&b.id).iter().all(|p| !p.0));
     hang_up(&a, &b).await;
+}
+
+/// Tor pour joindre le relais, sans cacher son adresse : deux inconnus deviennent amis, se voient aussitôt en
+/// ligne, et l'appel passe en direct.
+#[tokio::test(flavor = "multi_thread")]
+async fn new_friends_through_tor_are_online_and_call_directly() {
+    let r = relay().await;
+    let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
+    let (tor, _seen) = fake_tor(300, 100).await;
+    let with_tor = |p: &Pc| p.app.set_tor_proxy(Some(tor.clone()));
+    with_tor(&a);
+    a.set(json!({ "torEnabled": true })).await;
+    a.call("addRelay", json!({ "ticket": r.ticket(), "label": "HomeLab" })).await;
+    // Chacun a d'abord essayé le code de l'autre, avant que Bob n'active Tor.
+    let his = b.call("createFriendInvite", json!({ "maxUses": 1, "expiresInSeconds": 600 })).await["code"].clone();
+    a.call("previewInvite", json!({ "code": his, "separateIdentity": null })).await;
+    with_tor(&b);
+    b.set(json!({ "torEnabled": true })).await;
+    let dm = befriend(&a, &b).await;
+    online(&a, &b).await;
+    for (x, y, name) in [(&a, &b, "bob"), (&b, &a, "alice")] {
+        until("vu en ligne, sous son nom", || async { let u = x.call("getUser", json!({ "userId": y.id })).await; u["status"] == "online" && u["username"] == name }).await;
+    }
+    let (up, mid, max, lost) = talk(&a, &b, &dm).await;
+    println!("Tor puis direct  : {up:?} pour se joindre, voix {mid:?} (pire {max:?}), {lost} perdues");
+    assert!(b.paths(&a.id).iter().any(|p| p.0) && mid < Duration::from_millis(80));
 }

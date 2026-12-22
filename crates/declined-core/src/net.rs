@@ -167,6 +167,10 @@ pub struct NetOptions {
     pub tor_proxy: Option<String>,
     /// Sans Tor, cache mon adresse IP aux autres : aucune prise UDP, tout passe par les relais.
     pub hidden: bool,
+    /// Avec Tor : les relais ne sont joints que par Tor, mais l'appareil garde ses prises UDP. Une liaison
+    /// commence par le relais puis passe en direct dès que les deux PC se trouvent, si l'autre l'accepte
+    /// aussi. Montre mon adresse aux personnes à qui je parle, jamais au relais.
+    pub open: bool,
     /// Port UDP à reprendre (0 : au hasard). Sans relais, mes contacts me retrouvent à ma dernière adresse.
     pub port: u16,
 }
@@ -199,6 +203,7 @@ pub struct Net {
     tx: mpsc::Sender<Inbound>,
     tor: bool,
     hidden: bool,
+    open: bool,
 }
 
 /// Le premier circuit vers une `.onion` peut prendre une dizaine de secondes ; les suivants le réutilisent.
@@ -211,6 +216,7 @@ impl Net {
         let lookup = MemoryLookup::new();
         let map = RelayMap::empty();
         let tor = opt.tor_proxy.is_some();
+        assert!(tor || !opt.open);
         let hidden = opt.hidden && !tor;
         for c in opt.relays.iter().filter_map(|r| r.config(tor)).map(|c| discreet(c, hidden)) {
             map.insert(c.url.clone(), Arc::new(c));
@@ -227,7 +233,10 @@ impl Net {
             .dns_resolver(dns(tor));
         let mut b = build();
         if let Some(p) = &opt.tor_proxy {
-            b = b.clear_ip_transports().proxy_url(tor_identity(p).parse().map_err(err)?);
+            if !opt.open {
+                b = b.clear_ip_transports();
+            }
+            b = b.proxy_url(tor_identity(p).parse().map_err(err)?);
         } else if hidden {
             b = b.clear_ip_transports();
         } else if opt.port != 0 {
@@ -241,7 +250,7 @@ impl Net {
         };
         let (tx, rx) = mpsc::channel(64);
         let shared = Shared { own_relays: opt.relays.iter().filter_map(|r| r.address(tor)).collect(), ..Default::default() };
-        let net = Net { ep, lookup, conns: Arc::new(Mutex::new(shared)), tx, tor, hidden };
+        let net = Net { ep, lookup, conns: Arc::new(Mutex::new(shared)), tx, tor, hidden, open: opt.open };
         net.spawn_accept_loop();
         if tor {
             net.spawn_home_relay_loop();
@@ -259,7 +268,7 @@ impl Net {
 
     /// Les autres ne voient jamais mon adresse IP.
     pub fn is_hidden(&self) -> bool {
-        self.tor || self.hidden
+        self.tor && !self.open || self.hidden
     }
 
     pub fn endpoint(&self) -> &Endpoint {
@@ -386,7 +395,7 @@ impl Net {
             // plus de 10 s : l'autre peut être joignable par le sien.
             let asked = Instant::now();
             let mine = !self.conns.lock().unwrap().own_relays.is_empty();
-            while self.is_hidden() && mine && !self.relay_connected() && asked.elapsed() < Duration::from_secs(10) {
+            while (self.tor || self.hidden) && mine && !self.relay_connected() && asked.elapsed() < Duration::from_secs(10) {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
             self.ep.connect(addr, alpn).await.map_err(err)

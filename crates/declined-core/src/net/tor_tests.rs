@@ -101,6 +101,39 @@ async fn friends_meet_with_and_without_tor() {
     assert!(!seen.lock().unwrap().is_empty());
 }
 
+/// Appel avec Tor sans cacher son adresse : on se trouve par le relais, à travers Tor, puis la liaison passe
+/// en direct. Si l'autre, lui, se cache, elle reste au relais et rien ne part en direct.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_call_leaves_tor_when_both_agree() {
+    let dir = tempfile::tempdir().unwrap();
+    let onion = "w".repeat(56) + ".onion";
+    let (run, code) = onion_relay(dir.path(), &onion).await;
+    let (tor, _) = fake_tor(run.bound_port).await;
+    let desc = format!("http://{onion}/#{}", code.replace('-', ""));
+    let opt = |open| NetOptions { relays: vec![RelayDesc::parse(&desc).unwrap()], tor_proxy: Some(tor.clone()), open, ..Default::default() };
+    for both in [true, false] {
+        let (a, _ra) = Net::start(rand::random(), opt(true)).await.unwrap();
+        let (b, mut rb) = Net::start(rand::random(), opt(both)).await.unwrap();
+        let (tx, mut got) = mpsc::channel(4);
+        tokio::spawn(async move {
+            while let Some(ev) = rb.recv().await {
+                if let Inbound::Connection { conn, .. } = ev {
+                    let _ = tx.send(conn).await;
+                }
+            }
+        });
+        a.add_peer(b.node_id(), std::slice::from_ref(&desc), &[]).await;
+        let c = a.dial(b.node_id(), ALPN_CALL).await.unwrap();
+        let theirs = got.recv().await.unwrap();
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(if both { 15 } else { 5 }) && !(is_direct(&c) && is_direct(&theirs)) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        println!("direct après {:.1} s : {}", t.elapsed().as_secs_f32(), is_direct(&c));
+        assert_eq!((is_direct(&c), is_direct(&theirs)), (both, both));
+    }
+}
+
 /// Tor pas encore prêt, puis prêt, puis coupé : on attend ou on échoue, jamais de chemin direct.
 #[tokio::test(flavor = "multi_thread")]
 async fn no_tor_means_no_network() {

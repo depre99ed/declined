@@ -57,6 +57,7 @@ export const GROUPS: { title?: string; pages: PageDef[] }[] = [
         component: SecurityPage,
         sections: [
           { id: "appareil", label: "État de cet appareil", keywords: "capture écran enregistrement contrôle à distance version officielle chiffrement" },
+          { id: "ouverture", label: "Mot de passe à l'ouverture", keywords: "demander lancement démarrage automatique sans verrouiller" },
           { id: "contrainte", label: "Mot de passe de contrainte", keywords: "forcer menace deuxième mot de passe effacer duress" },
           { id: "cleusb", label: "Clé USB", keywords: "clef usb double authentification" },
           { id: "cachees", label: "Conversations cachées", keywords: "cacher masquer code secret" },

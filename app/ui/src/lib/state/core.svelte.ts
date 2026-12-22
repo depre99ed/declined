@@ -45,6 +45,8 @@ export function errorText(e: unknown): string {
     invite_again: "Tu as déjà utilisé ce code. Pour refaire une demande, il en faut un nouveau.",
     not_official: "Cette copie de l'appli n'est pas acceptée ici.",
     blocked: "Cette personne n'est pas joignable.",
+    peer_unreachable: "Impossible de joindre cette personne pour l'instant. Vérifiez que Declined est ouvert et déverrouillé chez vous deux, puis réessaie.",
+    invite_local: "Ce code ne marche que sur le même réseau : la personne qui l'a créé n'a pas de relais. Fais l'inverse : crée un code et envoie-le-lui.",
     offline: "Tu es hors ligne. Réessaie une fois la connexion revenue.",
     invalid_code: "Ce code d'invitation n'est pas valide.",
     expired_code: "Ce code d'invitation a expiré.",
@@ -114,6 +116,11 @@ class CoreStore {
         ui.toast("error", errorText(e.reason));
       });
       setInterval(() => (this.now = Date.now()), 1000);
+      if (this.appState.phase === "locked" && !this.appState.asksPassword) {
+        // Ouverture sans mot de passe. En cas d'échec (autre compte Windows, clé USB absente), l'écran habituel.
+        await this.backend.autoUnlock().catch(() => {});
+        this.appState = await this.backend.getAppState();
+      }
       if (this.appState.phase === "unlocked") await this.load();
     } catch (e) {
       this.loadError = errorText(e);

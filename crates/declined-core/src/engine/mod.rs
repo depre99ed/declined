@@ -405,7 +405,7 @@ impl Engine {
     }
 
     fn net_options(st: &State, tor_proxy: &Option<String>) -> NetOptions {
-        NetOptions { relays: st.relays.iter().filter_map(|r| RelayDesc::parse(&r.desc)).collect(), tor_proxy: tor_proxy.clone(), hidden: (st.settings.relay_calls || st.persona) && (st.expects_relay || !st.relays.is_empty()), port: 0 }
+        NetOptions { relays: st.relays.iter().filter_map(|r| RelayDesc::parse(&r.desc)).collect(), tor_proxy: tor_proxy.clone(), hidden: (st.settings.relay_calls || st.persona) && (st.expects_relay || !st.relays.is_empty()), open: tor_proxy.is_some() && !st.settings.relay_calls && !st.persona, port: 0 }
     }
 
     /// Repart avec un réseau neuf. iroh lit le jeton d'un relais une seule fois, à la première liaison, et le
@@ -838,16 +838,21 @@ impl Engine {
         }
         let direct: Vec<String> = inv.relays.iter().filter_map(|r| r.strip_prefix("direct:")).map(String::from).collect();
         let relays: Vec<String> = inv.relays.iter().filter(|r| !r.starts_with("direct:")).cloned().collect();
+        // Créé sans relais : il ne contient qu'une adresse du réseau de la maison.
+        let inv_is_local = relays.is_empty();
         let net = self.net();
         net.add_peer(inv.node_id, &relays, &direct).await;
         let req = encode(&PeerRequest::GetBundle { invite: inv.id() })?;
-        let mut reply = net.request(inv.node_id, &req).await;
-        if reply.is_err() {
-            // Le premier contact avec un nouveau relais peut prendre quelques secondes.
-            tokio::time::sleep(Duration::from_secs(2)).await;
-            reply = net.request(inv.node_id, &req).await;
-        }
-        let PeerReply::Bundle { bundle, .. } = decode(&reply.map_err(|_| Fail::from("offline"))?)? else {
+        // Le premier contact avec un nouveau relais prend quelques secondes, parfois une minute par Tor.
+        let give_up = Instant::now() + Duration::from_secs(if inv_is_local { 4 } else if self.tor_proxy.is_some() { 150 } else { 30 });
+        let reply = loop {
+            match net.request(inv.node_id, &req).await {
+                Ok(r) => break r,
+                Err(_) if Instant::now() < give_up => tokio::time::sleep(Duration::from_secs(1)).await,
+                Err(_) => return Err(if inv_is_local { "invite_local" } else { "peer_unreachable" }.into()),
+            }
+        };
+        let PeerReply::Bundle { bundle, .. } = decode(&reply)? else {
             return Err("invite_dead".into());
         };
         let bundle = PrekeyBundle::from_bytes(&bundle)?;
@@ -857,13 +862,19 @@ impl Engine {
             let mut st = self.st.lock().await;
             let uid = st.learn_bundle(&bundle, relays, direct)?;
             st.opening.insert(uid.clone(), Instant::now());
+            // La connexion s'est ouverte avant qu'on sache à qui elle mène. L'autre me connaît peut-être déjà
+            // (codes essayés dans les deux sens) et ne se présentera pas de nouveau : c'est à moi de le noter.
+            if st.online_nodes.contains(&inv.node_id) && st.contacts.get(&uid).is_some_and(|c| !c.online) {
+                st.on_connected(&uid);
+            }
             st.greet(&uid);
             st.invite_waiters.insert(inv.id(), tx);
             let proof = inv.request_proof(&st.identity.public());
             st.enqueue_any(&uid, &AppPayload::InviteOpen { invite: inv.id(), proof });
             uid
         };
-        let r = tokio::time::timeout(Duration::from_secs(20), rx).await.map_err(|_| Fail::from("offline"))?.map_err(|_| Fail::from("offline"))?;
+        let wait = Duration::from_secs(if self.tor_proxy.is_some() { 60 } else { 20 });
+        let r = tokio::time::timeout(wait, rx).await.map_err(|_| Fail::from("peer_unreachable"))?.map_err(|_| Fail::from("peer_unreachable"))?;
         Ok((uid, inv, r))
     }
 

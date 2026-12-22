@@ -161,7 +161,7 @@ async fn a_friend_cannot_draw_my_address_out_of_tor_during_a_call() {
         }
     });
     a.app.set_tor_proxy(Some(url));
-    a.call("updateSettings", json!({ "patch": { "torEnabled": true } })).await;
+    a.call("updateSettings", json!({ "patch": { "torEnabled": true, "relayCalls": true } })).await;
     online(&a, &b).await;
 
     a.call("startDmCall", json!({ "dmId": dm, "video": false })).await;

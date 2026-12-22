@@ -83,7 +83,7 @@
 
 <div class="creator">
   {#if reach === "none"}
-    <Notice tone="warning">Tu n'as pas de relais : ce code marchera seulement pour quelqu'un branché au même réseau que toi. <button type="button" class="lnk" onclick={openRelays}>Ajouter un relais</button></Notice>
+    <Notice tone="warning">Tu n'as pas de relais : ce code marchera seulement sur ton réseau, pas par Internet. Si ton ami a un relais, demande-lui plutôt son code et colle-le ici, dans Ajouter. <button type="button" class="lnk" onclick={openRelays}>Ajouter un relais</button></Notice>
   {:else if reach === "tor_off"}
     <Notice tone="warning">Ton relais n'est joignable que par Tor, qui est coupé ici : personne ne pourra te joindre avec ce code. <button type="button" class="lnk" onclick={openRelays}>Régler Tor</button></Notice>
   {:else if reach === "tor"}

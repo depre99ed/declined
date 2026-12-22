@@ -83,7 +83,7 @@ Le badge « version non officielle » et le blocage par défaut limitent les mod
 
 ## 6. Ce qui n'est pas protégé (à dire tel quel dans le README)
 
-1. **Adresses IP** : vues par le relais et par vos correspondants (messages, fichiers et appels passent en direct quand c'est possible). L'option Tor les cache : tout passe alors par les relais à travers Tor, et les appels sont indisponibles.
+1. **Adresses IP** : vues par le relais et par vos correspondants (messages, fichiers et appels passent en direct quand c'est possible). L'option Tor cache la vôtre au relais ; vos correspondants la voient toujours quand la liaison passe en direct. Pour la cacher aussi à eux, il faut « Cacher ton adresse IP aux autres » (inclus dans le mode fantôme) : tout passe alors par les relais, à travers Tor, appels compris.
 2. **Activité** : heures de connexion, volumes, durée des appels. Les messages ont quelques tailles standard, les fichiers sont arrondis (12 % au plus) et des faux messages brouillent les horaires (cinq crans). Le cran « constant » cache les moments où l'on écrit, pas le fait d'être connecté.
 3. **Vos correspondants** : captures, copies, appli modifiée (§5).
 4. **Votre PC compromis** pendant que le coffre est ouvert ; traces en mémoire, fichier d'échange, hibernation (le chiffrement du disque par Windows/BitLocker est recommandé en complément).

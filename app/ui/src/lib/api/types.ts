@@ -13,6 +13,8 @@ export interface AppState {
   official: boolean; // cette copie est une version officielle signée
   /** Clé USB demandée en plus du mot de passe : aucune, absente, ou branchée. */
   usbKey: "none" | "missing" | "present";
+  /** Mot de passe demandé au lancement. */
+  asksPassword: boolean;
   /** Après plusieurs mots de passe faux : pas de nouvel essai avant cet instant. */
   retryAt: Millis | null;
 }

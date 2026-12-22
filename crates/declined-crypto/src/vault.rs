@@ -135,6 +135,18 @@ impl core::fmt::Debug for Vault {
 /// contrainte : le temps de réponse ne dit pas lequel a été tapé.
 pub struct Stretched(Secret<32>);
 
+/// Pour l'ouverture sans mot de passe seulement : à ne jamais écrire sans la protection de Windows (DPAPI).
+impl Stretched {
+    /// La clé étirée, à protéger aussitôt.
+    pub fn expose(&self) -> &[u8; 32] {
+        self.0.expose()
+    }
+    /// Relit une clé étirée gardée par Windows.
+    pub fn from_slice(b: &[u8]) -> Result<Self> {
+        Ok(Stretched(Secret::from_slice(b)?))
+    }
+}
+
 impl VaultHeader {
     /// Étire un mot de passe avec le sel et les paramètres de ce coffre (≈ 1 s).
     pub fn stretch(&self, password: &str) -> Result<Stretched> {

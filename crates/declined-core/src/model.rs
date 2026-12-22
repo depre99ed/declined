@@ -22,6 +22,8 @@ pub struct AppState {
     pub official: bool,
     /// Clé USB du coffre : « none » s'il n'en demande pas, sinon « missing » ou « present ».
     pub usb_key: String,
+    /// Mot de passe demandé à l'ouverture de l'appli (sinon, elle s'ouvre seule dans ce compte Windows).
+    pub asks_password: bool,
     /// Trop d'erreurs de mot de passe : prochain essai permis à cette heure.
     pub retry_at: Option<Millis>,
 }

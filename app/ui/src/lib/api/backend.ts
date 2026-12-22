@@ -13,6 +13,10 @@ export interface Backend {
   createIdentity(a: { username: string; displayName: string; password: string }): Promise<T.Me>;
   unlock(a: { password: string }): Promise<void>; // rejette "wrong_password", "retry_later", "usb_missing" ou "wiped"
   lock(): Promise<void>;
+  /** Au lancement, quand le mot de passe n'est plus demandé. */
+  autoUnlock(): Promise<void>;
+  /** Ne plus demander le mot de passe au lancement exige de le donner une dernière fois. */
+  setAskPassword(a: { ask: boolean; password: string }): Promise<void>;
   changePassword(a: { current: string; next: string }): Promise<void>;
   exportBackup(a: { path: string; backupPassword: string; includeMessages: boolean }): Promise<void>;
   importBackup(a: { path: string; backupPassword: string; newPassword: string }): Promise<T.Me>;

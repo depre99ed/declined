@@ -317,7 +317,13 @@ impl State {
         let mut cache = PastStates::new();
         match p {
             AppPayload::Hello { .. } | AppPayload::Dated { .. } => return Err("commande".into()),
-            AppPayload::InviteOpen { invite, proof } => self.on_invite_open(from, invite, proof),
+            AppPayload::InviteOpen { invite, proof } => {
+                // Qui ouvre un code n'a peut-être que mes clés, même si je m'étais déjà présenté : je recommence.
+                if let Some(c) = self.contacts.get_mut(from) {
+                    c.rec.sent_rev = 0;
+                }
+                self.on_invite_open(from, invite, proof)
+            }
             AppPayload::InviteInfo { invite, result } => {
                 if let Some(w) = self.invite_waiters.remove(&invite) {
                     let _ = w.send(result);

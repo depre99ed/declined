@@ -540,6 +540,8 @@ pub struct PeerMedia {
     pub direct: bool,
     /// L'un de nous deux cache son adresse IP : seul un relais est accepté (`true` : à travers Tor).
     pub relay: Option<bool>,
+    /// Je ne cache pas mon adresse : la liaison peut passer du relais au direct en cours d'appel.
+    pub open: bool,
     pub warned: bool,
     pub muted: bool,
     watching: Watching,
@@ -561,6 +563,7 @@ impl Default for PeerMedia {
             got: None,
             direct: false,
             relay: None,
+            open: false,
             warned: false,
             muted: false,
             watching: Watching::default(),
@@ -589,7 +592,7 @@ impl PeerMedia {
 
     /// Le chemin utilisé est-il bien du genre convenu ?
     pub fn fits(&self, c: &Connection, is_direct: fn(&Connection) -> bool) -> bool {
-        if self.relay.is_some() { relayed(c) } else { is_direct(c) }
+        self.open || if self.relay.is_some() { relayed(c) } else { is_direct(c) }
     }
 }
 
@@ -791,7 +794,9 @@ impl Hub {
                 // « Regarde » : elle l'a dit récemment, et sa liaison répond. Jamais supposé.
                 let on = live.is_some() && !p.path.stalled;
                 let sees = |k| (on && p.sees(k)) as u8;
-                list.push(live.is_some() as u8 | (p.path.stalled as u8) << 1 | sees(CAMERA) << 2 | sees(SCREEN) << 3 | (p.relay.is_some() as u8) << 4 | (p.relay == Some(true)) as u8 * 32);
+                // Le chemin réel : un appel commencé par le relais a pu passer en direct.
+                let relay = p.relay.filter(|_| !p.open || live.as_ref().is_none_or(|c| !(self.is_direct)(c)));
+                list.push(live.is_some() as u8 | (p.path.stalled as u8) << 1 | sees(CAMERA) << 2 | sees(SCREEN) << 3 | (relay.is_some() as u8) << 4 | (relay == Some(true)) as u8 * 32);
             }
         }
         let (voice, copies) = voice_plan(need, n, tight);

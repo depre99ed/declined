@@ -173,7 +173,7 @@ impl Engine {
             None
         } else {
             let hidden = self.net().is_hidden() && !self.tor();
-            Some(Net::start(self.device_secret, NetOptions { relays: vec![desc(t.code.clone())], tor_proxy: self.tor_proxy.clone(), hidden, port: 0 }).await?)
+            Some(Net::start(self.device_secret, NetOptions { relays: vec![desc(t.code.clone())], tor_proxy: self.tor_proxy.clone(), hidden, ..Default::default() }).await?)
         };
         let net = temp.as_ref().map_or_else(|| self.net(), |(n, _)| n.clone());
         let addr = MailboxAddr { relay_url: reach, node: t.mailbox_node };

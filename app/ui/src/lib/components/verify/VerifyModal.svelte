@@ -55,7 +55,8 @@
     starting = true;
     error = null;
     try {
-      await core.setSettings({ torEnabled: true });
+      // Sans déguisement : quelques secondes au lieu de plusieurs minutes. Le mode fantôme garde le sien.
+      await core.setSettings({ torEnabled: true, ...(core.settings?.ghostMode ? {} : { hideTor: false }) });
       if (!core.settings?.torEnabled) return;
       for (let n = 0; n < 120 && core.tor.status !== "ready"; n++) await new Promise((r) => setTimeout(r, 500));
       needsTor = false;
@@ -151,11 +152,12 @@
     <p class="explain"><Users size={18} /><span>Ce code invite sur un serveur. Choisis qui tu y seras avant que la personne qui t'invite soit prévenue.</span></p>
     <IdentityFields draft={identity} />
   {:else if needsTor}
-    <EmptyState icon={ShieldCheck} title="Cette personne passe par Tor" text="Son relais est caché dans le réseau Tor : pour la joindre, il faut l'activer ici aussi. Tes messages mettront environ une seconde à arriver, et ton adresse IP sera cachée.">
+    <EmptyState icon={ShieldCheck} title="Cette personne passe par Tor" text="Son relais est caché dans le réseau Tor : pour la joindre, il faut l'activer ici aussi. Une fois trouvés, vos deux PC se parlent en direct quand c'est possible. Ton fournisseur d'accès peut voir que tu utilises Tor : ça se cache dans Données et confidentialité, mais c'est plus lent.">
       <Button loading={starting} onclick={useTor}>Activer Tor et continuer</Button>
     </EmptyState>
   {:else if loading}
     <div class="center"><Spinner /></div>
+    {#if core.settings?.torEnabled && asked !== "accept" && asked !== "reverify"}<p class="slow">Connexion à cette personne par Tor. La première fois, ça peut prendre une ou deux minutes : laisse cette fenêtre ouverte.</p>{/if}
   {:else if error}
     <EmptyState icon={TriangleAlert} tone="error" title="Code refusé" text={error}>
       <Button variant="secondary" onclick={load}>Réessayer</Button>
@@ -225,6 +227,12 @@
 </Modal>
 
 <style>
+  .slow {
+    text-align: center;
+    font-size: var(--fs-14);
+    line-height: calc(18px * var(--font-scale));
+    color: var(--text-muted);
+  }
   .center {
     display: flex;
     justify-content: center;

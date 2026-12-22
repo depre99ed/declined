@@ -11,6 +11,7 @@
   import Row from "./Row.svelte";
   import KeyRecorder from "./KeyRecorder.svelte";
   import DuressModal from "../privacy/DuressModal.svelte";
+  import NoPasswordModal from "../privacy/NoPasswordModal.svelte";
   import UsbModal from "../privacy/UsbModal.svelte";
   import HiddenCodeModal from "../privacy/HiddenCodeModal.svelte";
   import { closeHidden } from "../../privacy/actions";
@@ -34,6 +35,17 @@
   const found = $derived(
     update.error ?? (update.info === null ? "" : !update.info.configured ? "Cette copie a été compilée sans canal de mise à jour." : update.available ? `La ${update.available} est disponible.` : "Tu as la dernière version."),
   );
+
+  async function askPassword(ask: boolean) {
+    if (!ask) return void ui.openModal(NoPasswordModal, {});
+    try {
+      await core.backend.setAskPassword({ ask, password: "" });
+      await core.refreshAppState();
+      ui.toast("success", "Le mot de passe sera demandé au prochain lancement.");
+    } catch (e) {
+      ui.toast("error", errorText(e));
+    }
+  }
 
   function wipe() {
     ui.openModal(ConfirmModal, {
@@ -68,6 +80,15 @@
   </Row>
   <Row label="Chiffrement du coffre" text="Calcul qui transforme ton mot de passe en clé, volontairement lent.">
     {#snippet control()}<span class="state">{sec?.vaultParams}</span>{/snippet}
+  </Row>
+</Section>
+
+<Section id="ouverture" title="Mot de passe à l'ouverture">
+  <Row label={core.appState?.asksPassword === false ? "Declined s'ouvre sans mot de passe" : "Demandé à chaque lancement"} text={core.appState?.asksPassword === false ? "Dans ta session Windows seulement : ce dossier copié sur un autre PC ne s'ouvre pas." : "Tu peux t'en passer si personne d'autre n'utilise ta session Windows."} center>
+    {#snippet control()}
+      {#if core.appState?.asksPassword === false}<Button variant="primary" size="lg" onclick={() => askPassword(true)}>Redemander</Button>
+      {:else}<Button variant="secondary" size="lg" onclick={() => askPassword(false)}>Ne plus demander</Button>{/if}
+    {/snippet}
   </Row>
 </Section>
 

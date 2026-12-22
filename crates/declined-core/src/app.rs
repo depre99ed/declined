@@ -62,6 +62,7 @@ pub struct App {
     /// Le programme de l'équipe Tor est livré avec cette copie de l'appli. Sans lui, « cacher Tor » reste
     /// sans effet plutôt que de couper toute connexion.
     pub can_hide_tor: AtomicBool,
+    pub sealer: Mutex<Option<Sealer>>,
     pub(crate) personas: RwLock<Vec<Arc<Persona>>>,
     pub(crate) persona_gate: tokio::sync::Mutex<()>,
     /// Événements des identités séparées, déjà traduits.
@@ -71,6 +72,11 @@ pub struct App {
 }
 
 const HEADER: &str = "vault.header";
+/// De quoi ouvrir sans mot de passe, chiffré par Windows pour ce compte et ce PC. Absent par défaut.
+const OPEN_KEY: &str = "open.key";
+
+/// Protection de Windows liée au compte : `true` chiffre, `false` déchiffre. Donnée par la coque.
+pub type Sealer = Arc<dyn Fn(bool, &[u8]) -> Option<Vec<u8>> + Send + Sync>;
 
 fn get<T: DeserializeOwned>(a: &Value, k: &str) -> Res<T> {
     serde_json::from_value(a.get(k).cloned().unwrap_or(Value::Null)).map_err(|e| Fail(format!("argument {k} : {e}")))
@@ -121,6 +127,7 @@ impl App {
             panicking: AtomicBool::new(false),
             closing: Arc::default(),
             can_hide_tor: AtomicBool::new(false),
+            sealer: Mutex::new(None),
             personas: RwLock::default(),
             persona_gate: tokio::sync::Mutex::new(()),
             raw: broadcast::channel(4096).0,
@@ -269,7 +276,7 @@ impl App {
         let needs = self.header().is_ok_and(|h| h.needs_key);
         let usb_key = if !needs { "none" } else if guard::right_usb_key(&self.data(), &self.drives.lock().unwrap()) { "present" } else { "missing" };
         let retry_at = Some(Attempts::load(&guard::attempts_path(&self.data())).retry_at).filter(|t| *t > now_ms() && self.phase() == AppPhase::Locked);
-        AppState { phase: self.phase(), version: self.version.clone(), official, usb_key: usb_key.into(), retry_at }
+        AppState { phase: self.phase(), version: self.version.clone(), official, usb_key: usb_key.into(), asks_password: !self.data().join(OPEN_KEY).exists(), retry_at }
     }
 
     fn security(&self, st: &State) -> SecurityStatus {
@@ -383,6 +390,50 @@ impl App {
                     self.forget_prefs();
                     self.emit_phase();
                     return Err("wiped".into());
+                }
+                Err(e)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ ouverture sans mot de passe
+
+    fn seal(&self, on: bool, b: &[u8]) -> Res<Vec<u8>> {
+        let f = self.sealer.lock().unwrap().clone().ok_or(Fail::from("Indisponible sur ce PC."))?;
+        f(on, b).ok_or("Windows a refusé de protéger la clé.".into())
+    }
+
+    fn save_open_key(&self, s: &Stretched) -> Res<()> {
+        write_atomic(&self.data().join(OPEN_KEY), &self.seal(true, s.expose())?)
+    }
+
+    fn forget_open_key(&self) -> Res<()> {
+        match std::fs::remove_file(self.data().join(OPEN_KEY)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Au lancement, si le mot de passe n'est plus demandé. Une clé USB demandée le reste.
+    async fn auto_unlock(&self) -> Res<()> {
+        let _g = self.gate.lock().await;
+        if self.phase() != AppPhase::Locked {
+            return Ok(());
+        }
+        let raw = std::fs::read(self.data().join(OPEN_KEY)).map_err(|_| Fail::from("wrong_password"))?;
+        let mut plain = self.seal(false, &raw)?;
+        let s = Stretched::from_slice(&plain).map_err(|_| Fail::from("wrong_password"));
+        plain.fill(0);
+        std::hint::black_box(&plain);
+        let s = s?;
+        match self.try_open(&s) {
+            Ok((vault, key)) => {
+                *self.usb.lock().unwrap() = key;
+                self.launch(Arc::new(vault), Origin::Existing, None).await
+            }
+            Err(e) => {
+                if e.0 == "wrong_password" {
+                    let _ = self.forget_open_key();
                 }
                 Err(e)
             }
@@ -621,6 +672,7 @@ impl App {
                 return ok(self.engine()?.st.lock().await.view_me());
             }
             "unlock" => return self.unlock(get(&a, "password")?).await.map(|_| Value::Null),
+            "autoUnlock" => return self.auto_unlock().await.map(|_| Value::Null),
             "lock" => return self.lock().await.map(|_| Value::Null),
             "panic" => return self.panic().await.map(|_| Value::Null),
             "getSettings" if self.engine().is_err() => {
@@ -635,6 +687,10 @@ impl App {
         }
         let e = self.engine()?;
         let mut a = a;
+        // Le mode fantôme protège aussi contre qui ouvre ce PC : le mot de passe est de nouveau demandé.
+        if method == "setGhostMode" && a["on"] == true || method == "applyPreset" && a["preset"] == "ghost" {
+            self.forget_open_key()?;
+        }
         match method {
             // Tous mes serveurs, identités séparées comprises.
             "getServerFolders" => return self.server_folders(&e, None).await,
@@ -652,6 +708,18 @@ impl App {
     pub(crate) async fn on_engine(&self, e: Arc<Engine>, method: &str, a: Value) -> Res<Value> {
         // Opérations longues ou réseau : sans garder l'état verrouillé.
         match method {
+            "setAskPassword" => {
+                let _g = self.gate.lock().await;
+                self.engine()?; // verrouillé pendant l'attente
+                if get::<bool>(&a, "ask")? {
+                    self.forget_open_key()?;
+                } else {
+                    let s = self.stretch(get(&a, "password")?).await?;
+                    self.try_open(&s)?;
+                    self.save_open_key(&s)?;
+                }
+                return DONE;
+            }
             "changePassword" => {
                 let _g = self.gate.lock().await;
                 self.engine()?; // verrouillé pendant l'attente
@@ -664,6 +732,9 @@ impl App {
                 }
                 let h = self.vault()?.rewrap(&self.header()?, &s, self.usb.lock().unwrap().as_ref())?;
                 self.replace_header(&h.to_bytes())?;
+                if self.data().join(OPEN_KEY).exists() {
+                    self.save_open_key(&s)?;
+                }
                 return DONE;
             }
             "getProtection" => {

@@ -4,7 +4,8 @@
   import { call } from "../../call/call.svelte";
   import { CloudOff, CircleDot, MicOff, X } from "../../icons";
 
-  let hidden = $state<string[]>([]);
+  // Gardés le temps de l'appel, même si l'écran d'appel se referme et se rouvre.
+  const closed = $derived(call.closedNotices);
   const names = (ids: string[]) => {
     const n = ids.map((id) => core.displayName(id, call.server?.id));
     return n.length < 2 ? n.join("") : `${n.slice(0, -1).join(", ")} et ${n[n.length - 1]}`;
@@ -12,17 +13,17 @@
   const others = $derived(call.participants.filter((s) => !core.isMe(s.userId)));
   const list = $derived.by(() => {
     const cut = others.filter((s) => s.directUnavailable).map((s) => s.userId);
-    const hidden = call.link?.peers.filter((p) => p.relay && cut.includes(p.userId)).map((p) => p.userId) ?? [];
-    const plain = cut.filter((id) => !hidden.includes(id));
+    const relayed = call.link?.peers.filter((p) => p.relay && cut.includes(p.userId)).map((p) => p.userId) ?? [];
+    const plain = cut.filter((id) => !relayed.includes(id));
     const slow = call.link?.peers.filter((p) => p.tor && !cut.includes(p.userId)).map((p) => p.userId) ?? [];
     const rec = others.filter((s) => core.user(s.userId)?.recordingDetected).map((s) => s.userId);
     const out: { key: string; icon: typeof X; tone: "warn" | "rec"; text: string }[] = [];
     if (call.micError) out.push({ key: `mic:${call.micError}`, icon: MicOff, tone: "rec", text: call.micError });
     if (plain.length) out.push({ key: `cut:${plain.join()}`, icon: CloudOff, tone: "warn", text: `Connexion directe impossible avec ${names(plain)}, vous ne vous entendez pas.` });
-    if (hidden.length) out.push({ key: `relay:${hidden.join()}`, icon: CloudOff, tone: "warn", text: `Le relais ne répond pas avec ${names(hidden)}, vous ne vous entendez pas. L'appel ne passe pas en direct, pour ne montrer aucune adresse IP.` });
+    if (relayed.length) out.push({ key: `relay:${relayed.join()}`, icon: CloudOff, tone: "warn", text: `Le relais ne répond pas avec ${names(relayed)}, vous ne vous entendez pas. L'appel ne passe pas en direct, pour ne montrer aucune adresse IP.` });
     if (slow.length) out.push({ key: `tor:${slow.join()}`, icon: CloudOff, tone: "warn", text: `La liaison avec ${names(slow)} traverse Tor : la voix arrive avec du retard et peut couper.` });
     if (rec.length) out.push({ key: `rec:${rec.join()}`, icon: CircleDot, tone: "rec", text: `Logiciel d'enregistrement détecté chez ${names(rec)}. L'appel peut être enregistré.` });
-    return out.filter((n) => !hidden.includes(n.key));
+    return out.filter((n) => !closed.includes(n.key));
   });
 </script>
 
@@ -32,7 +33,7 @@
     <div class="notice {n.tone}">
       <Icon size={16} />
       <span>{n.text}</span>
-      <button type="button" aria-label="Masquer cet avertissement" onclick={() => hidden.push(n.key)}><X size={16} /></button>
+      <button type="button" aria-label="Masquer cet avertissement" onclick={() => call.closedNotices.push(n.key)}><X size={16} /></button>
     </div>
   {/each}
 </div>

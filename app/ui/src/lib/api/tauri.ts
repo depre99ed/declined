@@ -36,6 +36,8 @@ const special: Partial<Backend> = {
     invoke<string>("stage_file", bytes, { headers: { "x-name": encodeURIComponent(name) } }),
   idleMs: () => invoke<number>("idle_ms"),
   copyText: ({ text, guard }) => invoke<void>("copy_text", { text, guard }),
+  firewallStatus: () => invoke<T.FirewallState>("firewall_status"),
+  firewallAllow: () => invoke<boolean>("firewall_allow"),
   torStatus: () => invoke<T.TorStatus>("tor_status"),
   torBridges: () => invoke<T.TorBridges>("tor_bridges"),
   torSetBridges: ({ text }) => invoke<void>("tor_set_bridges", { text }),

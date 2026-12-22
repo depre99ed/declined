@@ -1,7 +1,7 @@
 <script lang="ts">
   import { core, errorText } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
-  import type { RelayConfig } from "../../api/types";
+  import type { FirewallState, RelayConfig } from "../../api/types";
   import Button from "../ui/Button.svelte";
   import Toggle from "../ui/Toggle.svelte";
   import BridgesModal from "../privacy/BridgesModal.svelte";
@@ -31,6 +31,23 @@
   let results = $state<Record<string, { ok: boolean; text: string }>>({});
 
   const mb = (n: number) => (n >= 2 ** 30 ? `${(n / 2 ** 30).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} Go` : `${Math.round(n / 2 ** 20)} Mo`);
+
+  let firewall = $state<FirewallState | null>(null);
+  let allowing = $state(false);
+  const readFirewall = async () => void (firewall = await core.backend.firewallStatus());
+  $effect(() => void readFirewall());
+  async function allowFirewall() {
+    allowing = true;
+    try {
+      if (await core.backend.firewallAllow()) ui.toast("success", "Declined est autorisé dans le pare-feu.");
+      else ui.toast("warning", "Demande refusée : rien n'a changé.");
+    } catch (e) {
+      ui.toast("error", errorText(e));
+    } finally {
+      await readFirewall();
+      allowing = false;
+    }
+  }
 
   async function refresh() {
     core.settings = await core.backend.getSettings();
@@ -129,6 +146,16 @@
 <Section id="partage" title="Prêter mon relais">
   <Row label="Une boîte aux lettres pour mes amis" text="Si tu as installé ton propre relais, tes amis et les membres de tes serveurs y reçoivent une boîte automatiquement : leurs messages les attendent, chiffrés, quand leur PC est éteint. Le relais voit leurs heures de connexion, jamais ce qu'ils disent.">
     {#snippet control()}<Toggle label="Une boîte aux lettres pour mes amis" checked={s.shareRelay} onchange={(v) => core.setSettings({ shareRelay: v })} />{/snippet}
+  </Row>
+</Section>
+
+<Section id="parefeu" title="Pare-feu Windows" text="Pour les liaisons directes entre PC : appels, gros fichiers et amis sur le même réseau. Avec Tor, tes messages n'en ont pas besoin.">
+  <Row
+    label={firewall === "allowed" ? "Declined est autorisé" : firewall === "blocked" ? "Windows bloque Declined" : firewall === "unset" ? "Declined n'est pas encore autorisé" : "Vérification…"}
+    text={firewall === "allowed" ? "Rien d'autre à accepter." : "Windows demandera une confirmation d'administrateur, une seule fois. Seul Declined est autorisé, rien d'autre ne change sur ton PC."}
+    center
+  >
+    {#snippet control()}{#if firewall === "blocked" || firewall === "unset"}<Button size="lg" loading={allowing} onclick={allowFirewall}>Autoriser</Button>{/if}{/snippet}
   </Row>
 </Section>
 

@@ -580,6 +580,8 @@ export interface UsbDrive {
   label: string;
   freeMb: number;
 }
+/** Règle de Declined dans le pare-feu de Windows. `blocked` : une règle le refuse. */
+export type FirewallState = "allowed" | "blocked" | "unset";
 /** Connexion de Tor : elle se fait en arrière-plan, l'appli reste utilisable. */
 export interface TorStatus {
   status: "off" | "connecting" | "ready" | "failed";

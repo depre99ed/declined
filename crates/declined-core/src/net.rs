@@ -352,6 +352,12 @@ impl Net {
         self.ep.home_relay_status().get().iter().any(|s| s.is_connected())
     }
 
+    /// Le relais répond, mais refuse le jeton présenté (faux, expiré, ou celui d'avant).
+    pub fn relay_denied(&self) -> bool {
+        use iroh::Watcher;
+        self.ep.home_relay_status().get().iter().any(|s| s.auth_denied_reason().is_some())
+    }
+
     pub fn home_relays(&self) -> Vec<RelayUrl> {
         self.ep.addr().addrs.iter().filter_map(|t| if let TransportAddr::Relay(u) = t { Some(u.clone()) } else { None }).collect()
     }

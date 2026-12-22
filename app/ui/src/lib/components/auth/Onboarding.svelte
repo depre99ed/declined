@@ -15,7 +15,7 @@
   import Notice from "../ui/Notice.svelte";
   import PrivacySetup from "../privacy/PrivacySetup.svelte";
 
-  let step = $state<"welcome" | "create" | "backup" | "privacy" | "restore">("welcome");
+  let step = $state<"welcome" | "firewall" | "create" | "backup" | "privacy" | "restore">("welcome");
   let displayName = $state("");
   let username = $state("");
   let usernameTouched = $state(false);
@@ -24,6 +24,26 @@
   let busy = $state(false);
   let submitted = $state(false);
   let error = $state<string | null>(null);
+
+  // Pare-feu : demandé avant la création, car c'est elle qui démarre le réseau. Sinon Windows affiche son
+  // propre message, et le fermer sans accepter bloque l'appli.
+  let after = $state<"create" | "restore">("create");
+  async function begin(next: typeof after) {
+    after = next;
+    go((await core.backend.firewallStatus().catch(() => "allowed")) === "allowed" ? next : "firewall");
+  }
+  async function allowFirewall() {
+    busy = true;
+    error = null;
+    try {
+      if (await core.backend.firewallAllow()) go(after);
+      else error = "Demande refusée. Tu pourras le faire plus tard dans Paramètres, Relais et réseau.";
+    } catch (e) {
+      error = errorText(e);
+    } finally {
+      busy = false;
+    }
+  }
 
   // Restauration
   let file = $state<string | null>(null);
@@ -111,8 +131,17 @@
       </li>
     </ul>
     <div class="stack">
-      <Button size="lg" full onclick={() => go("create")} data-autofocus>Créer mon identité</Button>
-      <Button size="lg" full variant="secondary" onclick={() => go("restore")}>Restaurer un fichier de secours</Button>
+      <Button size="lg" full onclick={() => begin("create")} data-autofocus>Créer mon identité</Button>
+      <Button size="lg" full variant="secondary" onclick={() => begin("restore")}>Restaurer un fichier de secours</Button>
+    </div>
+  </AuthShell>
+{:else if step === "firewall"}
+  <AuthShell title="Autoriser Declined dans Windows" text="Ton PC pourra parler directement à celui de tes amis : appels, gros fichiers, même réseau." back={() => go("welcome")}>
+    <div class="stack airy">
+      <Notice>Windows va demander une confirmation d'administrateur, une seule fois. Elle ne concerne que Declined : rien d'autre ne change sur ton PC.</Notice>
+      {#if error}<p class="err" role="alert">{error}</p>{/if}
+      <Button size="lg" full loading={busy} onclick={allowFirewall} data-autofocus>Autoriser</Button>
+      <Button size="lg" full variant="secondary" disabled={busy} onclick={() => go(after)}>Plus tard</Button>
     </div>
   </AuthShell>
 {:else if step === "create"}
@@ -203,6 +232,12 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+  .airy {
+    margin-top: 24px;
+  }
+  .airy > :global(.notice) {
+    margin-bottom: 16px;
   }
   form {
     display: flex;

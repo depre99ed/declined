@@ -12,7 +12,7 @@ Télécharge `Declined_…_x64-setup.exe` dans la [dernière version](../../rele
 
 Windows peut afficher « Windows a protégé votre ordinateur », car l'installeur n'a pas de certificat payant de Microsoft : *Informations complémentaires*, puis *Exécuter quand même*.
 
-Au premier lancement, le pare-feu de Windows peut demander si Declined a le droit d'utiliser le réseau. Autorise-le sur les réseaux privés : c'est ce qui permet à deux PC de se joindre directement.
+Au premier lancement, Declined propose de s'autoriser dans le pare-feu de Windows : c'est ce qui permet à deux PC de se joindre directement. Réglable aussi dans *Paramètres › Relais et réseau*. Avec Tor, tes messages n'en ont pas besoin.
 
 Ensuite : choisis un nom et un mot de passe, et donne un code d'invitation à un ami. Vous comparez dix mots de vive voix, et c'est tout.
 
@@ -59,9 +59,9 @@ Tout est détaillé, limites comprises : [chiffrement](docs/CRYPTO.md), [modèle
 
 ## Le relais
 
-Sans relais, Declined marche seulement entre PC du même réseau. Pour se parler par Internet, **une personne du groupe en héberge un** sur un petit ordinateur Linux allumé en permanence. Il fait deux choses :
+**Un seul relais suffit pour tout un groupe d'amis.** Une personne l'héberge sur un petit ordinateur Linux allumé en permanence, les autres n'ont rien à installer de plus. Sans aucun relais, Declined marche entre PC du même réseau. Le relais fait deux choses :
 
-1. il aide deux PC à se trouver ;
+1. il aide deux PC à se trouver sur Internet ;
 2. il garde les messages et fichiers destinés à un PC éteint, 14 jours au plus, et les efface dès qu'ils sont remis.
 
 **Tout y arrive déjà chiffré : la personne qui l'héberge ne peut rien lire.** Ses amis y reçoivent une boîte aux lettres automatiquement, sans rien configurer. Il n'existe aucun relais public.

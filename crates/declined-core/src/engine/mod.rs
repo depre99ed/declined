@@ -347,7 +347,7 @@ impl Engine {
     pub async fn start(dir: PathBuf, st: State, device_secret: [u8; 32], tor_proxy: Option<String>, paths: Arc<Paths>) -> Res<Arc<Engine>> {
         // Sans relais, la seule adresse que connaissent mes contacts est celle de ma dernière carte.
         let alone = st.relays.is_empty() && tor_proxy.is_none() && !st.persona;
-        let opt = NetOptions { relays: st.relays.iter().filter_map(|r| RelayDesc::parse(&r.desc)).collect(), tor_proxy: tor_proxy.clone(), hidden: (st.settings.relay_calls || st.persona) && (st.expects_relay || !st.relays.is_empty()), port: if alone { st.store.get("udp_port")?.unwrap_or(0) } else { 0 } };
+        let opt = NetOptions { port: if alone { st.store.get("udp_port")?.unwrap_or(0) } else { 0 }, ..Self::net_options(&st, &tor_proxy) };
         let (net, rx) = Net::start(device_secret, opt).await?;
         if let Some(p) = net.endpoint().bound_sockets().iter().find(|a| a.is_ipv4()).map(|a| a.port()).filter(|_| alone) {
             st.store.put("udp_port", &p)?;
@@ -402,6 +402,30 @@ impl Engine {
     pub async fn stop(&self) {
         self.quiet().await;
         self.close_net().await.await;
+    }
+
+    fn net_options(st: &State, tor_proxy: &Option<String>) -> NetOptions {
+        NetOptions { relays: st.relays.iter().filter_map(|r| RelayDesc::parse(&r.desc)).collect(), tor_proxy: tor_proxy.clone(), hidden: (st.settings.relay_calls || st.persona) && (st.expects_relay || !st.relays.is_empty()), port: 0 }
+    }
+
+    /// Repart avec un réseau neuf. iroh lit le jeton d'un relais une seule fois, à la première liaison, et le
+    /// garde même si on le remplace ou si on retire le relais : après un appairage, il se présenterait avec un
+    /// code déjà servi et serait refusé à chaque reconnexion.
+    async fn renew_net(self: &Arc<Self>) -> Res<()> {
+        let opt = {
+            let st = self.st.lock().await;
+            if st.voice.mine.is_some() {
+                return Ok(()); // en appel : le prochain démarrage s'en chargera
+            }
+            Self::net_options(&st, &self.tor_proxy)
+        };
+        self.close_net().await.await;
+        let (net, rx) = Net::start(self.device_secret, opt).await?;
+        *self.net.write().unwrap() = net;
+        self.spawn(self.clone().inbound_loop(rx));
+        self.backoff.lock().unwrap().clear();
+        self.wake.notify_one();
+        Ok(())
     }
 
     /// Plus rien ne tourne ; le réseau est encore ouvert.

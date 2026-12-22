@@ -72,6 +72,7 @@ export const GROUPS: { title?: string; pages: PageDef[] }[] = [
         sections: [
           { id: "relais", label: "Relais", keywords: "boîte aux lettres ticket ajouter serveur homelab" },
           { id: "partage", label: "Prêter mon relais", keywords: "amis boîte aux lettres partager homelab" },
+          { id: "parefeu", label: "Pare-feu Windows", keywords: "autoriser bloquer administrateur firewall réseau direct" },
           { id: "tor", label: "Tor", keywords: "adresse ip anonymat ponts cacher obfs4 lyrebird" },
         ],
       },

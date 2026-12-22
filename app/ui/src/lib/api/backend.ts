@@ -227,6 +227,10 @@ export interface Backend {
   /** Millisecondes depuis le dernier geste sur ce PC, toutes applis confondues. */
   idleMs(): Promise<number>;
   copyText(a: { text: string; guard: boolean }): Promise<void>;
+  // Pare-feu de Windows (coque)
+  firewallStatus(): Promise<T.FirewallState>;
+  /** Ouvre la demande administrateur de Windows. `false` : elle a été refusée. */
+  firewallAllow(): Promise<boolean>;
   // Tor (coque)
   torStatus(): Promise<T.TorStatus>;
   torBridges(): Promise<T.TorBridges>;

@@ -403,6 +403,28 @@ impl Relay {
     }
 }
 
+/// Une ligne expirée, puis une bonne, sans relancer l'appli : la deuxième doit marcher (elle était refusée,
+/// la liaison gardait le premier code). Puis le relais redémarre : on y revient avec le vrai jeton.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_pairing_line_replaces_an_expired_one() {
+    let r = relay().await;
+    let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
+    let good = r.ticket();
+    let old = format!("{}#{}", good.rsplit_once('#').unwrap().0, "ABCD-EFGH-JKMN");
+    let t = std::time::Instant::now();
+    let why = a.app.dispatch("addRelay", json!({ "ticket": old, "label": "" })).await.unwrap_err().to_string();
+    assert!(why.contains("expiré"), "{why}");
+    assert!(t.elapsed().as_secs() < 10);
+    assert_eq!(a.call("addRelay", json!({ "ticket": good, "label": "HomeLab" })).await["isMine"], true);
+    let net = || a.app.engine().unwrap().net();
+    until("relié avec le vrai jeton", || async { net().relay_connected() }).await;
+    // Une liaison toute neuve n'est acceptée qu'avec un jeton valable, le code ayant servi.
+    let url = a.call("getSettings", json!({})).await["relays"][0]["url"].clone();
+    assert_eq!(a.call("testRelay", json!({ "url": url })).await["ok"], true);
+    // Et on peut se faire un ami aussitôt après.
+    befriend(&a, &b).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn mailbox_keeps_messages_for_the_absent() {
     let r = relay().await;

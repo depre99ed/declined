@@ -1584,6 +1584,15 @@ export class MockBackend implements Backend {
   async copyText(a: { text: string; guard: boolean }): Promise<void> {
     await navigator.clipboard.writeText(a.text);
   }
+  private firewall: T.FirewallState = "unset";
+  async firewallStatus(): Promise<T.FirewallState> {
+    return this.firewall;
+  }
+  async firewallAllow(): Promise<boolean> {
+    await latency();
+    this.firewall = "allowed";
+    return true;
+  }
   async torStatus(): Promise<T.TorStatus> {
     return clone(this.tor);
   }

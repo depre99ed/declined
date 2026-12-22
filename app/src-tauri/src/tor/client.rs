@@ -125,6 +125,7 @@ struct Circuits(Mutex<HashMap<(String, String), (Vec<IsolationToken>, Instant)>>
 /// traversés ne répond pas. Plutôt que d'attendre, on en essaie un autre en parallèle.
 const HEDGE: Duration = Duration::from_millis(2500);
 const MAX_RACE: usize = 4;
+const INSIST: Duration = Duration::from_secs(20);
 
 impl Circuits {
     /// Le prochain circuit à essayer : un déjà commencé par une autre demande, sinon un neuf.
@@ -176,7 +177,14 @@ async fn dial(mut step: watch::Receiver<Step>, circuits: Arc<Circuits>, t: Targe
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 tried.retain(|t| *t != token);
             }
-            Ok(Some(Ok((_, Err(e))))) => tracing::debug!("circuit perdu après {:.1} s : {}", asked.elapsed().as_secs_f32(), whole(&e)),
+            Ok(Some(Ok((token, Err(e))))) => {
+                tracing::debug!("circuit perdu après {:.1} s : {}", asked.elapsed().as_secs_f32(), whole(&e));
+                // Un refus immédiat veut souvent dire « pas encore » (fiche d'un pont en route) : on insiste un peu.
+                if asked.elapsed() < INSIST {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    tried.retain(|t| *t != token);
+                }
+            }
             Ok(None) => return Err(io::Error::other("destination injoignable par Tor")),
             _ => {}
         }
@@ -241,8 +249,12 @@ async fn connect(dirs: Dirs, hide: bool) -> Result<(Client, Option<Child>), Stri
     let mut cfg = TorClientConfigBuilder::from_directories(&state, dirs.data.join("cache"));
     let mut disguise = None;
     if hide {
-        let lines = read_bridges(&dirs.data)?;
-        let (child, methods) = start_lyrebird(&dirs.program, &state, &lines).await?;
+        let all = read_bridges(&dirs.data)?;
+        let (child, methods) = start_lyrebird(&dirs.program, &state, &all).await?;
+        let lines = pick_bridges(all, &methods, &state.join("ponts-choisis.txt")).await;
+        if lines.is_empty() {
+            return Err(NO_BRIDGE.into());
+        }
         let b = cfg.bridges();
         // « true » : si aucun pont ne marche, Tor échoue. Il ne se connecte jamais en clair à la place.
         b.enabled(BoolOrAuto::Explicit(true));
@@ -267,10 +279,12 @@ async fn connect(dirs: Dirs, hide: bool) -> Result<(Client, Option<Child>), Stri
         .map_err(|e| format!("Tor ne démarre pas : {}", whole(&e)))?;
     match tokio::time::timeout(BOOTSTRAP, tor.bootstrap()).await {
         Ok(Ok(())) => Ok((tor, disguise)),
-        _ if hide => Err("Aucun de tes ponts Tor ne répond. Rien n'est parti en clair ni en direct. Demande d'autres ponts, ou coupe « Cacher l'usage de Tor ».".into()),
+        _ if hide => Err(NO_BRIDGE.into()),
         _ => Err("Tor ne répond pas : ce réseau le bloque peut-être. Rien n'est parti en direct.".into()),
     }
 }
+
+const NO_BRIDGE: &str = "Aucun de tes ponts Tor ne répond. Rien n'est parti en clair ni en direct. Demande d'autres ponts, ou coupe « Cacher l'usage de Tor ».";
 
 /// Une erreur avec toutes ses causes : la première phrase d'Arti ne dit souvent rien d'utile.
 fn whole(e: &dyn std::error::Error) -> String {
@@ -336,6 +350,83 @@ const BUILT_IN: &str = include_str!("ponts.txt");
 fn read_bridges(data: &Path) -> Result<Vec<String>, String> {
     let mine = parse_bridges(&std::fs::read_to_string(bridges_file(data)).unwrap_or_default())?;
     if mine.is_empty() { parse_bridges(BUILT_IN) } else { Ok(mine) }
+}
+
+/// Arti ne garde la fiche que de deux ponts à la fois, et un pont sans fiche ne sert à rien. Il renvoie en
+/// fin de liste celui dont il vient d'apprendre l'identité : avec plus de deux ponts dont un en panne, il
+/// oublie ceux qui marchent et peut rester bloqué des minutes en se disant prêt.
+const BRIDGES_USED: usize = 2;
+
+/// Deux ponts qui répondent vraiment, ceux de la dernière fois d'abord : changer sans cesse de pont
+/// montrerait le même PC à plus de monde.
+async fn pick_bridges(mut all: Vec<String>, methods: &[(String, std::net::SocketAddr)], memory: &Path) -> Vec<String> {
+    use std::hash::{BuildHasher, RandomState};
+    all.retain(|l| methods.iter().any(|(m, _)| m == transport(l)));
+    if all.len() <= BRIDGES_USED {
+        return all;
+    }
+    let last = std::fs::read_to_string(memory).unwrap_or_default();
+    let dice = RandomState::new();
+    all.sort_by_cached_key(|l| (!last.lines().any(|x| x == l), dice.hash_one(l)));
+    let (mut tests, mut good) = (JoinSet::new(), Vec::new());
+    let mut next = all.into_iter();
+    let mut end = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(l) = next.next() {
+            let via = methods.iter().find(|(m, _)| m == transport(&l)).expect("trié plus haut").1;
+            tests.spawn(async move { matches!(tokio::time::timeout(Duration::from_secs(12), knock(via, &l)).await, Ok(Ok(()))).then_some(l) });
+        }
+        let pause = if next.len() > 0 { Duration::from_millis(1200) } else { end.saturating_duration_since(Instant::now()) };
+        match tokio::time::timeout(pause, tests.join_next()).await {
+            Ok(Some(Ok(Some(l)))) => {
+                good.push(l);
+                // Un seul suffit si le deuxième se fait attendre.
+                end = end.min(Instant::now() + Duration::from_secs(4));
+            }
+            Ok(None) if next.len() == 0 => break,
+            _ => {}
+        }
+        if good.len() >= BRIDGES_USED || Instant::now() >= end {
+            break;
+        }
+    }
+    let _ = std::fs::write(memory, good.join("\n"));
+    good
+}
+
+/// Va jusqu'au bout de la poignée de main du déguisement : un port ouvert ne prouve rien. Le programme de
+/// déguisement reçoit les réglages du pont comme un nom d'utilisateur SOCKS (pt-spec, « Per-connection arguments »).
+async fn knock(via: std::net::SocketAddr, line: &str) -> io::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let bad = || io::Error::other("pont muet");
+    let to: std::net::SocketAddr = line.split_whitespace().nth(1).and_then(|a| a.parse().ok()).ok_or_else(bad)?;
+    let args = line.split_whitespace().skip(2).filter(|w| w.contains('=')).map(|w| w.replace('\\', "\\\\").replace(';', "\\;")).collect::<Vec<_>>().join(";");
+    let (user, pass) = args.as_bytes().split_at(args.len().min(255));
+    let pass = if pass.is_empty() { &[0][..] } else { pass };
+    let mut s = tokio::net::TcpStream::connect(via).await?;
+    let mut r = [0; 2];
+    if user.is_empty() {
+        s.write_all(&[5, 1, 0]).await?;
+        s.read_exact(&mut r).await?;
+    } else {
+        s.write_all(&[5, 1, 2]).await?;
+        s.read_exact(&mut r).await?;
+        let auth = [&[1, user.len() as u8][..], user, &[u8::try_from(pass.len()).map_err(|_| bad())?], pass].concat();
+        s.write_all(&auth).await?;
+        s.read_exact(&mut r).await?;
+        if r[1] != 0 {
+            return Err(bad());
+        }
+    }
+    let mut ask = vec![5, 1, 0];
+    match to.ip() {
+        std::net::IpAddr::V4(a) => { ask.push(1); ask.extend(a.octets()) }
+        std::net::IpAddr::V6(a) => { ask.push(4); ask.extend(a.octets()) }
+    }
+    ask.extend(to.port().to_be_bytes());
+    s.write_all(&ask).await?;
+    s.read_exact(&mut r).await?;
+    if r[1] == 0 { Ok(()) } else { Err(bad()) }
 }
 
 /// Lance le programme de déguisement de l'équipe Tor et lit les ports locaux qu'il a ouverts
@@ -409,6 +500,52 @@ mod tests {
         assert_eq!(parse_bridges(&format!("# mes ponts\n\nBridge {OBFS4}\n")).unwrap(), [OBFS4]);
         assert!(parse_bridges("192.0.2.55:38114 316E643333645F6D79216558614D3931657A5F5F").is_err());
         assert!(parse_bridges("obfs4 n'importe quoi").is_err());
+    }
+
+    /// Faux déguisement : répond à certains ponts, laisse les autres muets.
+    #[tokio::test]
+    async fn only_two_working_bridges_are_used() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let via = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                tokio::spawn(async move {
+                    let mut b = [0; 600];
+                    s.read_exact(&mut b[..3]).await.unwrap();
+                    s.write_all(&[5, 2]).await.unwrap();
+                    s.read_exact(&mut b[..2]).await.unwrap();
+                    let n = b[1] as usize;
+                    s.read_exact(&mut b[..n]).await.unwrap();
+                    assert_eq!(&b[..n], b"cert=abc;iat-mode=0");
+                    s.read_exact(&mut b[..2]).await.unwrap();
+                    s.write_all(&[1, 0]).await.unwrap();
+                    s.read_exact(&mut b[..10]).await.unwrap();
+                    match b[7] {
+                        1..=2 => tokio::time::sleep(Duration::from_secs(60)).await, // muet
+                        3 => s.write_all(&[5, 1]).await.unwrap(),                    // refusé
+                        _ => s.write_all(&[5, 0]).await.unwrap(),
+                    }
+                });
+            }
+        });
+        let d = dirs("choix");
+        let memory = d.data.join("choisis.txt");
+        let all = |n: u8| (1..=n).map(|i| format!("obfs4 192.0.2.{i}:443 316E643333645F6D79216558614D3931657A5F5F cert=abc iat-mode=0")).collect::<Vec<_>>();
+        let m = [("obfs4".to_string(), via)];
+        let good = pick_bridges(all(6), &m, &memory).await;
+        assert_eq!(good.len(), 2, "{good:?}");
+        assert!(good.iter().all(|g| all(6)[3..].contains(g)));
+        // La fois d'après, les mêmes.
+        let mut again = pick_bridges(all(6), &m, &memory).await;
+        let mut good = good;
+        (again.sort(), good.sort());
+        assert_eq!(again, good);
+        // Un seul bon pont suffit, aucun est un échec, deux ou moins ne sont pas testés.
+        assert_eq!(pick_bridges(all(4), &m, &memory).await, all(4)[3..]);
+        assert!(pick_bridges(all(3), &m, &memory).await.is_empty());
+        assert_eq!(pick_bridges(all(2), &m, &memory).await.len(), 2);
+        let _ = std::fs::remove_dir_all(&d.data);
     }
 
     #[tokio::test]

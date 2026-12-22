@@ -9,6 +9,7 @@
 mod background;
 mod clipboard;
 mod dialogs;
+mod firewall;
 mod ptt;
 mod tor;
 mod update;
@@ -130,6 +131,17 @@ async fn update_install(handle: AppHandle, state: Core<'_>, progress: Channel<f6
 #[tauri::command]
 fn copy_text(text: String, guard: bool) -> Result<(), String> {
     clipboard::copy(&text, guard)
+}
+
+#[tauri::command]
+async fn firewall_status() -> &'static str {
+    firewall::status()
+}
+
+/// Ouvre la demande administrateur de Windows. `false` : elle a été refusée.
+#[tauri::command]
+async fn firewall_allow() -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(firewall::allow).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -450,7 +462,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![background::idle_ms, core, stage_file, pick_files, clipboard_files, copy_text, pick_save, update_check, update_install, tor_status, tor_bridges, tor_set_bridges, media_send, media_subscribe])
+        .invoke_handler(tauri::generate_handler![background::idle_ms, core, stage_file, pick_files, clipboard_files, copy_text, pick_save, update_check, update_install, firewall_status, firewall_allow, tor_status, tor_bridges, tor_set_bridges, media_send, media_subscribe])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de l'appli");
 }

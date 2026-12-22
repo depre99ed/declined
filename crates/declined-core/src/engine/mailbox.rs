@@ -17,7 +17,7 @@ use super::social::LATER;
 use super::state::*;
 use super::Engine;
 use crate::model::*;
-use crate::net::{self, RelayDesc};
+use crate::net::{self, Net, NetOptions, RelayDesc};
 
 const ENVELOPE: &str = "mailbox-envelope";
 const ENVELOPE_MAX: usize = 3 << 20;
@@ -152,11 +152,11 @@ impl Engine {
     }
 
     /// Associe un relais avec la ligne `declined-relais:…` affichée par le relais.
-    pub async fn add_relay(&self, ticket: &str, label: &str) -> Res<RelayConfig> {
+    pub async fn add_relay(self: &Arc<Self>, ticket: &str, label: &str) -> Res<RelayConfig> {
         self.pair_relay(ticket, label, false).await
     }
 
-    async fn pair_relay(&self, ticket: &str, label: &str, lent: bool) -> Res<RelayConfig> {
+    async fn pair_relay(self: &Arc<Self>, ticket: &str, label: &str, lent: bool) -> Res<RelayConfig> {
         let t: PairingTicket = ticket.parse().map_err(|m: &str| Fail(format!("Ligne d'appairage incorrecte : {m}.")))?;
         let url = t.relay_url.clone();
         let desc = |token: String| RelayDesc { url: t.relay_url.clone(), token: Some(token), onion: t.onion.clone() };
@@ -164,19 +164,54 @@ impl Engine {
         if self.st.lock().await.relays.iter().filter(|r| RelayDesc::parse(&r.desc).is_none_or(|x| x.url != url)).count() >= 3 {
             return Err("Trois relais au maximum : retires-en un d'abord.".into());
         }
-        // Avant d'avoir le vrai jeton, le code d'appairage ouvre le relais.
-        self.net().insert_relay(&desc(t.code.clone())).await;
-        let addr = MailboxAddr { relay_url: reach, node: t.mailbox_node };
-        let fut = async {
-            let c = MailboxClient::connect(self.net().endpoint(), &addr).await?;
-            c.pair(Some(&t.code)).await
+        // Avant d'avoir le vrai jeton, le code d'appairage ouvre le relais. Une boîte prêtée arrive sur un relais
+        // auquel je suis déjà relié : la liaison en cours suffit, et une deuxième avec la même identité la
+        // couperait. Sinon, un réseau neuf à chaque essai, car celui
+        // qui tourne garderait le code de l'essai d'avant (voir `renew_net`).
+        let temp = if lent {
+            self.net().insert_relay(&desc(t.code.clone())).await;
+            None
+        } else {
+            let hidden = self.net().is_hidden() && !self.tor();
+            Some(Net::start(self.device_secret, NetOptions { relays: vec![desc(t.code.clone())], tor_proxy: self.tor_proxy.clone(), hidden, port: 0 }).await?)
         };
-        let p = tokio::time::timeout(Duration::from_secs(if self.tor() { 60 } else { 20 }), fut)
-            .await
-            .map_err(|_| Fail::from(if self.tor() { "Le relais ne répond pas à travers Tor. Vérifie qu'il est allumé, puis réessaie dans une minute." } else { "Le relais ne répond pas. Vérifie l'adresse et le port 443." }))?
+        let net = temp.as_ref().map_or_else(|| self.net(), |(n, _)| n.clone());
+        let addr = MailboxAddr { relay_url: reach, node: t.mailbox_node };
+        // Ne pas le joindre et être refusé sont deux choses : dans le premier cas, le code sert encore.
+        let join = async {
+            loop {
+                match MailboxClient::connect(net.endpoint(), &addr).await {
+                    Ok(c) => return c,
+                    Err(x) => tracing::debug!("relais pas encore joint : {x}"),
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        };
+        // Refusé dès la porte : inutile d'attendre la fin du délai.
+        let denied = async {
+            while temp.is_none() || !net.relay_denied() {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+        };
+        let mut expired = false;
+        let pairing = async {
+            let c = tokio::time::timeout(Duration::from_secs(if self.tor() { 120 } else { 20 }), join).await.ok()?;
+            tokio::time::timeout(Duration::from_secs(30), c.pair(Some(&t.code))).await.ok()
+        };
+        let paired = tokio::select! {
+            r = pairing => r,
+            _ = denied => { expired = true; None }
+        };
+        if let Some((n, _)) = &temp {
+            let _ = tokio::time::timeout(Duration::from_secs(3), n.shutdown()).await;
+        }
+        let p = paired
+            .ok_or_else(|| Fail::from(if expired { "Cette ligne a expiré ou a déjà servi. Relance la commande d'appairage et colle la nouvelle ligne." } else if self.tor() { "Pas de réponse du relais à travers Tor. Ta ligne n'a pas servi : vérifie que le relais est allumé, puis réessaie dans une minute." } else { "Pas de réponse du relais. Vérifie son adresse et le port 443." }))?
             .map_err(|x| Fail(format!("Le relais a refusé l'appairage ({x}). Le code ne sert qu'une fois : relance la commande d'appairage.")))?;
         let desc = desc(declined_relay::common::relay_token_to_auth_string(&p.relay_token));
-        self.net().insert_relay(&desc).await;
+        if temp.is_none() {
+            self.net().insert_relay(&desc).await;
+        }
         let mut st = self.st.lock().await;
         if lent && st.relays.iter().any(|r| r.mailbox.is_some()) {
             // J'ai relié mon propre relais pendant ce temps : il passe avant ce qu'on me prête.
@@ -200,6 +235,9 @@ impl Engine {
         let v = view_relay(&st.relays[0], None, None);
         drop(st);
         *self.owner.lock().await = None;
+        if temp.is_some() {
+            self.renew_net().await?;
+        }
         Ok(v)
     }
 
@@ -419,8 +457,16 @@ impl Engine {
 
     pub(crate) async fn mailbox_loop(self: Arc<Self>) {
         let mut wait = 1;
+        let mut renewed: Option<Instant> = None;
         loop {
             tokio::time::sleep(Duration::from_secs(wait)).await;
+            // Mon relais refuse un jeton d'avant, gardé par la liaison : un réseau neuf présente le bon.
+            if self.net().relay_denied() && renewed.is_none_or(|t| t.elapsed() > Duration::from_secs(600)) {
+                renewed = Some(Instant::now());
+                if let Err(x) = self.renew_net().await {
+                    tracing::warn!("réseau : {x}");
+                }
+            }
             let gift = self.st.lock().await.gift.take();
             if let Some((from, ticket)) = gift {
                 self.accept_gift(&from, &ticket).await;
@@ -444,7 +490,7 @@ impl Engine {
     }
 
     /// Une boîte sur le relais de quelqu'un que je connais : mes messages m'y attendront quand mon PC est éteint.
-    async fn accept_gift(&self, from: &str, ticket: &str) {
+    async fn accept_gift(self: &Arc<Self>, from: &str, ticket: &str) {
         let name = self.st.lock().await.name_of(from);
         match self.pair_relay(ticket, &format!("Relais de {name}"), true).await {
             Ok(_) => self.st.lock().await.toast("info", format!("{name} te prête son relais : tes messages t'y attendront, chiffrés, quand ton PC est éteint. Tu peux le retirer dans les paramètres.")),

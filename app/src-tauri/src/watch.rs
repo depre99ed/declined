@@ -10,6 +10,7 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW};
 use windows_sys::Win32::System::Power::{PowerRegisterSuspendResumeNotification, DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS};
+use windows_sys::Win32::System::RemoteDesktop::{WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW, WTS_CURRENT_SESSION};
 use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, OpenInputDesktop, SwitchDesktop};
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, DEVICE_NOTIFY_CALLBACK, PBT_APMSUSPEND, SM_REMOTESESSION};
 
@@ -112,8 +113,33 @@ fn on_suspend(core: Arc<App>) {
     unsafe { PowerRegisterSuspendResumeNotification(DEVICE_NOTIFY_CALLBACK, &p as *const _ as HANDLE, &mut h) };
 }
 
-/// Écran de verrouillage affiché : le bureau de l'utilisateur ne peut plus être mis devant.
+/// Ce que Windows dit de la session : verrouillée, ouverte, ou inconnu.
+fn session_locked() -> Option<bool> {
+    let (mut p, mut n) = (std::ptr::null_mut(), 0u32);
+    // SAFETY: Windows alloue `n` octets, vérifiés avant lecture puis rendus.
+    unsafe {
+        if WTSQuerySessionInformationW(std::ptr::null_mut(), WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut p, &mut n) == 0 || p.is_null() {
+            return None;
+        }
+        let i = p.cast::<WTSINFOEXW>().read_unaligned();
+        WTSFreeMemory(p.cast());
+        if (n as usize) < size_of::<WTSINFOEXW>() || i.Level != 1 {
+            return None;
+        }
+        match i.Data.WTSInfoExLevel1.SessionFlags {
+            0 => Some(true),
+            1 => Some(false),
+            _ => None,
+        }
+    }
+}
+
+/// Écran de verrouillage affiché. Une demande administrateur de Windows cache aussi le bureau : ce n'en
+/// est pas un, d'où la question posée d'abord à Windows.
 fn windows_locked() -> bool {
+    if let Some(l) = session_locked() {
+        return l;
+    }
     const DESKTOP_SWITCHDESKTOP: u32 = 0x0100;
     // SAFETY: poignée ouverte puis refermée ici.
     unsafe {

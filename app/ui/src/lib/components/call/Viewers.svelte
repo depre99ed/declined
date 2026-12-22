@@ -40,14 +40,6 @@
     hover = pinned = false;
   };
   $effect(() => () => clearTimeout(timer));
-
-  /** En plein écran, seul le contenu de l'élément agrandi est visible : la bulle y est déplacée. */
-  function host(node: HTMLElement) {
-    queueMicrotask(() => {
-      const box = node.parentElement;
-      if (box && document.fullscreenElement) document.fullscreenElement.appendChild(box);
-    });
-  }
 </script>
 
 <svelte:document onfullscreenchange={close} />
@@ -71,7 +63,7 @@
 {#if open}
   <Popout {anchor} side="top" align="end" {label} onclose={close}>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="card" use:host onmouseenter={enter} onmouseleave={leave}>
+    <div class="card" onmouseenter={enter} onmouseleave={leave}>
       <h2>{n > 1 ? `${n} spectateurs` : "1 spectateur"}</h2>
       <ul>
         {#each ids as id (id)}

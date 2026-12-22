@@ -1537,12 +1537,14 @@ dependencies = [
 
 [[package]]
 name = "declined-app"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "arti-client",
+ "base64 0.22.1",
  "declined-core",
  "declined-crypto",
  "declined-proto",
+ "png",
  "reqwest",
  "rustls",
  "semver",
@@ -1558,13 +1560,15 @@ dependencies = [
  "tokio",
  "tor-rtcompat",
  "tracing",
+ "webview2-com",
  "windows 0.62.2",
+ "windows-core 0.62.2",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "declined-core"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "blake3",
  "bytes",
@@ -1579,6 +1583,7 @@ dependencies = [
  "noq-proto",
  "postcard",
  "rand 0.9.5",
+ "rcgen",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1586,11 +1591,12 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
 name = "declined-crypto"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "argon2",
  "blake3",
@@ -1614,7 +1620,7 @@ dependencies = [
 
 [[package]]
 name = "declined-proto"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "postcard",
  "serde",
@@ -1623,7 +1629,7 @@ dependencies = [
 
 [[package]]
 name = "declined-relay"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "blake3",
  "chacha20poly1305",
@@ -1632,19 +1638,26 @@ dependencies = [
  "declined-relay",
  "getrandom 0.4.4",
  "hex",
+ "instant-acme",
  "iroh",
  "iroh-relay",
+ "listenfd",
  "n0-error",
+ "noq",
  "postcard",
  "rcgen",
+ "reqwest",
  "rustls",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
+ "x509-parser",
 ]
 
 [[package]]
@@ -3238,6 +3251,8 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rustls",
+ "rustls-native-certs",
+ "rustls-platform-verifier",
  "tokio",
  "tokio-rustls",
  "tower-service",
@@ -3524,6 +3539,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
 dependencies = [
  "hybrid-array",
+]
+
+[[package]]
+name = "instant-acme"
+version = "0.8.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6960de33c1f8e1e4915a6fdf070c5c31d3befda6524a8f518b6e9a478e2f76e"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "bytes",
+ "http",
+ "http-body",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "rcgen",
+ "ring",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -4216,6 +4257,17 @@ name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
+
+[[package]]
+name = "listenfd"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b87bc54a4629b4294d0b3ef041b64c40c611097a677d9dc07b2c67739fe39dba"
+dependencies = [
+ "libc",
+ "uuid",
+ "winapi",
+]
 
 [[package]]
 name = "litemap"

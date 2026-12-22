@@ -4,14 +4,13 @@ import { itemById } from "./catalog";
 import type { ArtModule, CollectionId, Layer } from "./types";
 
 const MODULES: Record<CollectionId, () => Promise<ArtModule>> = {
-  encre: () => import("./art/encre").then((m) => m.default),
-  sousbois: () => import("./art/sousbois").then((m) => m.default),
-  temps: () => import("./art/temps").then((m) => m.default),
-  fonds: () => import("./art/fonds").then((m) => m.default),
-  tube: () => import("./art/tube").then((m) => m.default),
-  celeste: () => import("./art/celeste").then((m) => m.default),
-  vepres: () => import("./art/vepres").then((m) => m.default),
-  bombe: () => import("./art/bombe").then((m) => m.default),
+  asile: () => import("./art/asile").then((m) => m.default),
+  rituel: () => import("./art/rituel").then((m) => m.default),
+  satanique: () => import("./art/satanique").then((m) => m.default),
+  cimetiere: () => import("./art/cimetiere").then((m) => m.default),
+  video: () => import("./art/video").then((m) => m.default),
+  foret: () => import("./art/foret").then((m) => m.default),
+  machine: () => import("./art/machine").then((m) => m.default),
 };
 
 /** Taille de dessin de chaque genre (gabarits donnés aux créateurs). */
@@ -48,6 +47,20 @@ export function bucket(cssWidth: number): number {
   return STEPS.find((s) => s >= px * 0.95) ?? STEPS[STEPS.length - 1];
 }
 
+// Images livrées avec l'appli : lues une fois, partagées entre les tailles et les calques (le navigateur gère le décodé).
+const files = new Map<string, Promise<HTMLImageElement>>();
+export function loadFile(src: string): Promise<HTMLImageElement> {
+  let p = files.get(src);
+  if (!p) {
+    const img = new Image();
+    img.src = src;
+    p = img.decode().then(() => img);
+    p.catch(() => files.delete(src));
+    files.set(src, p);
+  }
+  return p;
+}
+
 async function decode(svg: string): Promise<HTMLImageElement> {
   const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
   const img = new Image();
@@ -61,17 +74,46 @@ async function decode(svg: string): Promise<HTMLImageElement> {
   return img;
 }
 
-async function paint(parts: { svg: string; alpha?: number }[], w: number, h: number): Promise<string> {
+type Part = Pick<Layer, "svg" | "src" | "filter" | "mask"> & { alpha?: number };
+
+const surface = (w: number, h: number): CanvasRenderingContext2D => {
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
   const ctx = c.getContext("2d")!;
-  for (const p of parts) {
-    const img = await decode(p.svg);
-    ctx.globalAlpha = p.alpha ?? 1;
-    ctx.drawImage(img, 0, 0, w, h);
+  ctx.imageSmoothingQuality = "high";
+  return ctx;
+};
+
+/** Image retouchée puis découpée, à la taille voulue. */
+async function cut(p: Part, img: HTMLImageElement, w: number, h: number): Promise<CanvasImageSource> {
+  const x = surface(w, h);
+  x.filter = p.filter ?? "none";
+  x.drawImage(img, 0, 0, w, h);
+  x.filter = "none";
+  if (p.mask) {
+    x.globalCompositeOperation = "destination-in";
+    x.drawImage(await decode(p.mask), 0, 0, w, h);
   }
-  const blob = await new Promise<Blob>((ok, ko) => c.toBlob((b) => (b ? ok(b) : ko(new Error("raster"))), "image/png"));
+  return x.canvas;
+}
+
+async function paint(parts: Part[], w: number, h: number): Promise<string> {
+  // Image seule, demandée presque à sa taille : inutile de la recopier.
+  const only = parts.length === 1 ? parts[0] : null;
+  if (only?.src && !only.filter && !only.mask && (only.alpha ?? 1) === 1) {
+    const img = await loadFile(only.src);
+    if (w >= img.naturalWidth * 0.7) return only.src;
+  }
+  const ctx = surface(w, h);
+  for (const p of parts) {
+    const img = p.src ? await loadFile(p.src) : await decode(p.svg!);
+    ctx.globalAlpha = p.alpha ?? 1;
+    ctx.drawImage(p.filter || p.mask ? await cut(p, img, w, h) : img, 0, 0, w, h);
+  }
+  // Une peinture en PNG pèserait dix fois plus en mémoire ; le trait reste en PNG, sans perte.
+  const type = parts.some((p) => p.src) ? "image/webp" : "image/png";
+  const blob = await new Promise<Blob>((ok, ko) => ctx.canvas.toBlob((b) => (b ? ok(b) : ko(new Error("raster"))), type, 0.92));
   return URL.createObjectURL(blob);
 }
 
@@ -99,7 +141,7 @@ export async function stillImage(id: string, cssWidth: number): Promise<string |
   const [sw, sh] = SIZE[item.kind];
   const ls = await layers(id);
   if (!ls.length) return null;
-  return cached(`${id}|${w}`, () => paint(ls.filter((l) => !l.liveOnly).map((l) => ({ svg: l.svg, alpha: restAlpha(l) })), w, Math.round((w * sh) / sw)));
+  return cached(`${id}|${w}`, () => paint(ls.filter((l) => !l.liveOnly).map((l) => ({ ...l, alpha: restAlpha(l) })), w, Math.round((w * sh) / sw)));
 }
 
 export interface LiveLayer {
@@ -115,11 +157,11 @@ export async function liveLayers(id: string, cssWidth: number): Promise<LiveLaye
   if (!ls.some((l) => l.motion)) return null;
   const w = bucket(cssWidth);
   const [sw, sh] = SIZE[item.kind];
-  const groups: { svgs: string[]; motion?: Layer["motion"] }[] = [];
+  const groups: { parts: Layer[]; motion?: Layer["motion"] }[] = [];
   for (const l of ls) {
     const last = groups[groups.length - 1];
-    if (!l.motion && last && !last.motion) last.svgs.push(l.svg);
-    else groups.push({ svgs: [l.svg], motion: l.motion });
+    if (!l.motion && last && !last.motion) last.parts.push(l);
+    else groups.push({ parts: [l], motion: l.motion });
   }
-  return Promise.all(groups.map(async (g, i) => ({ url: await cached(`${id}|${w}|${i}`, () => paint(g.svgs.map((svg) => ({ svg })), w, Math.round((w * sh) / sw))), motion: g.motion })));
+  return Promise.all(groups.map(async (g, i) => ({ url: await cached(`${id}|${w}|${i}`, () => paint(g.parts, w, Math.round((w * sh) / sw))), motion: g.motion })));
 }

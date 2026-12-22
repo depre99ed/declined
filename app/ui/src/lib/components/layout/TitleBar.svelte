@@ -23,12 +23,12 @@
 
 </script>
 
-<header class="titlebar" data-tauri-drag-region>
+<header class="titlebar">
   <div class="left">
     <button class="nav" type="button" aria-label="Précédent" disabled={!nav.canBack} onclick={() => nav.goBack()} use:tooltip={{ text: "Précédent", side: "bottom" }}><ArrowLeft size={18} /></button>
     <button class="nav" type="button" aria-label="Suivant" disabled={!nav.canForward} onclick={() => nav.goForward()} use:tooltip={{ text: "Suivant", side: "bottom" }}><ArrowRight size={18} /></button>
   </div>
-  <div class="title" data-tauri-drag-region>
+  <div class="title">
     {#if route.view === "friends"}
       <Users size={16} />
     {:else if route.view === "requests"}

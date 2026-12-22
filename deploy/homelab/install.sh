@@ -164,7 +164,7 @@ else
 fi
 echo "Identifiant du service boîte aux lettres : $(docker compose exec -T declined-relay /declined-relay node-id 2>/dev/null || echo '?')"
 
-printf '\nÉtapes suivantes (détail dans docs/RELAY.md) :\n'
+printf '\nÉtapes suivantes (détail dans docs/RELAY-DOCKER.md) :\n'
 if [ "$MODE" = onion ]; then
     cat <<'FIN'
   1. Sur ta box : RIEN à ouvrir. S'il reste une redirection TCP 443 ou UDP 7842 vers ce HomeLab,

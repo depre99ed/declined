@@ -74,6 +74,7 @@ export { default as Crown } from "./icons/Crown.svelte";
 export { default as Camera } from "./icons/Camera.svelte";
 export { default as MonitorUp } from "./icons/MonitorUp.svelte";
 export { default as RefreshCw } from "@lucide/svelte/icons/refresh-cw";
+export { default as AppWindow } from "@lucide/svelte/icons/app-window";
 export { default as CircleAlert } from "./icons/CircleAlert.svelte";
 export { default as Info } from "./icons/Info.svelte";
 export { default as WifiOff } from "@lucide/svelte/icons/wifi-off";

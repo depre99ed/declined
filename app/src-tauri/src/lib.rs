@@ -7,6 +7,7 @@
 //! - Les fichiers déchiffrés sont servis par le protocole local `declined://` (jamais Internet).
 
 mod background;
+mod capture;
 mod clipboard;
 mod dialogs;
 mod firewall;
@@ -464,7 +465,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![background::idle_ms, core, stage_file, pick_files, clipboard_files, copy_text, pick_save, update_check, update_install, firewall_status, firewall_allow, tor_status, tor_bridges, tor_set_bridges, media_send, media_subscribe])
+        .invoke_handler(tauri::generate_handler![background::idle_ms, core, stage_file, pick_files, clipboard_files, copy_text, pick_save, update_check, update_install, firewall_status, firewall_allow, tor_status, tor_bridges, tor_set_bridges, media_send, media_subscribe, capture::capture_sources, capture::capture_start, capture::capture_quality, capture::capture_stop])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de l'appli");
 }

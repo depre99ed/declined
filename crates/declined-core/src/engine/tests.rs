@@ -248,6 +248,32 @@ async fn server_roles_history_and_kick() {
     assert_eq!(hits.as_array().unwrap().len(), 1);
 }
 
+/// Expulsée par quelqu'un dont elle n'a pas encore appris les droits : elle l'apprend quand même et le serveur
+/// disparaît, même si la personne qui a donné ces droits n'est plus là pour le lui dire.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kick_that_outruns_its_reason_still_lands() {
+    let (a, b, c) = (Pc::new("alice").await, Pc::new("bob").await, Pc::new("carol").await);
+    let s = a.call("createServer", json!({ "name": "Les potes", "template": "gaming" })).await;
+    let sid = s["id"].as_str().unwrap().to_string();
+    join(&a, &b, &sid).await;
+    join(&a, &c, &sid).await;
+    until("tous là", || async { b.call("listServers", json!({})).await[0]["members"].as_array().unwrap().len() == 3 }).await;
+    until("bob et carol reliés", || async { b.app.engine().unwrap().st.lock().await.contacts.get(&c.id).is_some_and(|x| x.online) }).await;
+    let r = a.call("createRole", json!({ "serverId": sid, "name": "Modo" })).await;
+    until("rôle connu", || async { c.call("listServers", json!({})).await[0]["roles"].to_string().contains("Modo") }).await;
+    {
+        // Alice nomme Bob, mais ce message ne part jamais vers Carol.
+        let e = a.app.engine().unwrap();
+        let mut st = e.st.lock().await;
+        st.server_op(&sid, crate::server_state::ServerOpKind::UpdateRole { id: r["id"].as_str().unwrap().into(), name: None, color: None, hoist: None, mentionable: None, permissions: Some(crate::model::Permission::everyone_defaults() | crate::model::Permission::KickMembers.bit()) }).unwrap();
+        st.server_op(&sid, crate::server_state::ServerOpKind::SetMemberRoles { user: b.id.clone(), roles: vec![r["id"].as_str().unwrap().into()] }).unwrap();
+        st.outbox.remove(&c.id);
+    }
+    until("bob peut", || async { b.try_call("kickMember", json!({ "serverId": sid, "userId": c.id })).await.is_ok() }).await;
+    a.call("lock", json!({})).await;
+    until("carol sort", || async { c.call("listServers", json!({})).await.as_array().unwrap().is_empty() }).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn group_dm_files_and_ephemeral() {
     let (a, b, c) = (Pc::new("alice").await, Pc::new("bob").await, Pc::new("carol").await);
@@ -790,4 +816,91 @@ async fn a_caller_knows_what_became_of_the_call() {
     b.call("leaveVoice", json!({})).await;
     until("reparti", || async { last(&a)["participants"].as_array().unwrap().len() == 1 && last(&a)["answered"] == true }).await;
     a.call("leaveVoice", json!({})).await;
+}
+
+/// Mesure, à lancer à la main : combien de temps prend l'ajout d'un relais, et s'arrête sur les lenteurs.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "mesure"]
+async fn mesure_ajout_de_relais() {
+    if let Ok(f) = std::env::var("JOURNAL") {
+        let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::new(f)).with_ansi(false).try_init();
+    }
+    for i in 0..std::env::var("TOURS").ok().and_then(|n| n.parse().ok()).unwrap_or(20) {
+        let r = relay().await;
+        let a = Pc::new("alice").await;
+        let t = std::time::Instant::now();
+        let ok = a.app.dispatch("addRelay", json!({ "ticket": r.ticket(), "label": "" })).await;
+        let d = t.elapsed().as_secs_f32();
+        if d > 1.5 || ok.is_err() {
+            println!("LENT tour {i} : {d:.1} s {}", ok.err().map(|e| e.0).unwrap_or_default());
+        }
+    }
+}
+
+/// Bob a adopté le relais « Tor seulement » de Carol, qui l'a invité (aucune boîte à lui dessus). Mallory, un ami
+/// ordinaire, annonce la même .onion avec SON adresse https : Bob ne doit pas la suivre. Si c'est Carol, il la suit.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_giver_of_a_relay_can_move_it() {
+    use super::state::{MyMailbox, RelayRec};
+    let onion = "a".repeat(56) + ".onion";
+    let dir = tempfile::tempdir().unwrap();
+    let ck = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()]).unwrap();
+    std::fs::write(dir.path().join("k"), ck.signing_key.serialize_pem()).unwrap();
+    std::fs::write(dir.path().join("c"), ck.cert.pem()).unwrap();
+    crate::net::TEST_CA.set(iroh::tls::CaTlsConfig::custom_roots([ck.cert.der().clone()])).ok();
+    let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let evil = format!("https://127.0.0.1:{}", tcp.local_addr().unwrap().port());
+    let mut c = Config::local_test(dir.path().join("d"));
+    c.tls = server::config::TlsMode::Onion;
+    c.onion = Some("b".repeat(56) + ".onion");
+    c.public_url = Some(evil.clone());
+    c.relay_access = server::config::RelayAccess::Open;
+    let run = server::start(c, Arc::new(ManualClock::new(T0)), true).await.unwrap();
+    let cert = server::door::Certificate::open(&dir.path().join("c"), &dir.path().join("k")).unwrap();
+    let (tls, to) = (server::door::acceptor(cert), ([127, 0, 0, 1], run.bound_port).into());
+    tokio::spawn(async move {
+        while let Ok((s, _)) = tcp.accept().await {
+            let tls = tls.clone();
+            tokio::spawn(async move { server::door::https(s, &tls, to).await });
+        }
+    });
+
+    let (m, b, carol) = (Pc::new("mallory").await, Pc::new("bob").await, Pc::new("carol").await);
+    befriend(&m, &b).await;
+    befriend(&b, &carol).await;
+    let old = format!("http://{onion}/#jetonsecret");
+    {
+        let e = b.app.engine().unwrap();
+        let mut st = e.st.lock().await;
+        st.relays = vec![RelayRec { desc: old.clone(), label: "Relais d'un ami".into(), mailbox: None }];
+        st.store.put("relay_from", &(old.clone(), &carol.id)).unwrap();
+        st.refresh_card().unwrap();
+    }
+    let announce = |who: Arc<App>| {
+        let (d, node, to) = (format!("{evil}/#x#{onion}"), *run.endpoint.id().as_bytes(), b.id.clone());
+        async move {
+            let e = who.engine().unwrap();
+            let mut st = e.st.lock().await;
+            st.relays = vec![RelayRec { desc: d.clone(), label: String::new(), mailbox: Some(MyMailbox { relay: d, node, mailbox: [1; 32], lent: false }) }];
+            st.refresh_card().unwrap();
+            st.share_mailbox(&to);
+            drop(st);
+            e.wake.notify_one();
+        }
+    };
+    let bob = &b;
+    let moved = |secs: u64| async move {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(secs) {
+            if !bob.app.engine().unwrap().st.lock().await.relays[0].desc.starts_with("http://") {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        false
+    };
+    announce(m.app.clone()).await;
+    assert!(!moved(50).await, "un ami quelconque a déplacé mon relais");
+    announce(carol.app.clone()).await;
+    assert!(moved(75).await, "la personne qui me l'a donné doit pouvoir");
 }

@@ -21,178 +21,177 @@
   -webkit-text-fill-color: #fff;
 }
 
-/* ---------- Vêpres ---------- */
-.sn-sang {
-  font-family: "Palatino Linotype", "Book Antiqua", Georgia, serif;
+/* ---------- Asile abandonné ---------- */
+/* Machine à écrire : frappe doublée, ruban fatigué. */
+.sn-dossier {
+  font-family: "Courier New", "Lucida Console", monospace;
   font-weight: 700;
-  background-image: linear-gradient(178deg, #ffc4b6 12%, #ff6b63 38%, #ff5a59 62%, #ff8a7c 100%);
-  filter: drop-shadow(0 0.05em 0 #4d0509);
-}
-.sn-argent {
-  font-family: "Palatino Linotype", "Book Antiqua", Georgia, serif;
-  font-weight: 700;
-  background-image: linear-gradient(100deg, transparent 42%, #fff 50%, transparent 58%), linear-gradient(180deg, #ffffff 22%, #cfd4db 48%, #a3abb5 52%, #dfe3e8 74%, #f7f8fa 100%);
-  background-size: 300% 100%, 100% 100%;
-  background-position: 100% 0, 0 0;
-}
-.sn-play.sn-argent {
-  animation: sn-glint 3.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-@keyframes sn-glint {
-  0%, 35% { background-position: 100% 0, 0 0; }
-  85%, 100% { background-position: 0% 0, 0 0; }
-}
-
-/* ---------- Encre vive ---------- */
-.sn-vermillon {
-  font-family: "Ink Free", "Segoe Script", cursive;
-  font-weight: 700;
-  color: #f6f0e4;
-  padding: 0 0.3em 0 0.1em;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 20' preserveAspectRatio='none'%3E%3Cpath d='M2 13C28 6 71 9 113 7s63-3 85-1c-9 2-21 3-30 4 8 0 15 1 20 2-34 0-76 1-111 4-29 2-56 3-75 1 9-1 17-2 25-3-10 0-18 0-25-1z' fill='%23d8371f'/%3E%3Cpath d='M20 12c40-4 90-5 150-6M34 15c44-3 80-4 118-4' stroke='%23000' stroke-opacity='.35' stroke-width='.7' fill='none'/%3E%3C/svg%3E") 0 100% / 100% 0.42em no-repeat;
-}
-.sn-lavis {
-  font-family: "Sitka Text", Constantia, Georgia, serif;
-  font-style: italic;
-  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: #dfe5da;
   padding-right: 0.08em;
-  background-image: linear-gradient(97deg, #fbf6ea 0%, #fbf6ea 22%, #b5b0a7 46%, #d9d3c7 60%, #a8a39a 78%, #efe9dc 100%);
+  text-shadow: 0.05em 0.035em 0 rgba(120, 146, 130, 0.75);
 }
-
-/* ---------- Tube cathodique ---------- */
-.sn-phosphore {
-  font-family: "Lucida Console", Consolas, monospace;
-  font-size: 0.92em;
-  color: #ffbe3d;
-  text-shadow: 0 0 0.35em rgba(255, 150, 20, 0.55);
-  padding-right: 0.75em;
-}
-.sn-phosphore::after {
-  content: "";
-  position: absolute;
-  right: 0.02em;
-  bottom: 0.16em;
-  width: 0.55em;
-  height: 0.8em;
-  background: #ffbe3d;
-}
-.sn-play.sn-phosphore::after {
-  animation: sn-caret 1.1s steps(1) infinite;
-}
-@keyframes sn-caret {
-  50% { opacity: 0; }
-}
-.sn-decalage {
+/* Rayures d'ongles dans une peinture d'hôpital. */
+.sn-ongles {
   font-family: Bahnschrift, "Segoe UI", sans-serif;
   font-weight: 700;
   letter-spacing: 0.02em;
-  color: #fff;
-  padding: 0 0.1em;
-  text-shadow: -0.07em 0 #ff2f45, 0.07em 0 #21d4e8;
-}
-.sn-play.sn-decalage {
-  animation: sn-slip 2.4s steps(1) infinite;
-}
-@keyframes sn-slip {
-  0%, 100% { text-shadow: -0.07em 0 #ff2f45, 0.07em 0 #21d4e8; }
-  62% { text-shadow: -0.16em 0 #ff2f45, 0.05em 0.04em #21d4e8; }
-  66% { text-shadow: 0.1em 0 #ff2f45, -0.14em 0 #21d4e8; }
-  70% { text-shadow: -0.05em -0.04em #ff2f45, 0.16em 0 #21d4e8; }
-  74% { text-shadow: -0.07em 0 #ff2f45, 0.07em 0 #21d4e8; }
+  background-image: repeating-linear-gradient(112deg, transparent 0 0.62em, #c0614a 0.64em 0.68em, transparent 0.71em 0.8em, #b98a75 0.82em 0.85em, transparent 0.88em 1.7em), linear-gradient(180deg, #eef2e6 20%, #b9cbb9 75%, #93ab9a 100%);
 }
 
-/* ---------- Grands fonds ---------- */
-.sn-plancton {
-  font-weight: 700;
-  background-image: radial-gradient(circle at 30% 40%, #fff 0 0.05em, transparent 0.08em), radial-gradient(circle at 70% 65%, #eafff8 0 0.06em, transparent 0.09em), linear-gradient(180deg, #c9fff0 15%, #4fd6c6 60%, #3db5c0 100%);
-  background-size: 0.62em 0.5em, 0.94em 0.71em, 100% 100%;
-}
-.sn-play.sn-plancton {
-  animation: sn-drift 6s linear infinite;
-}
-@keyframes sn-drift {
-  to { background-position: 1.24em -0.5em, -0.94em 0.71em, 0 0; }
-}
-.sn-corail {
-  font-family: Candara, Corbel, "Segoe UI", sans-serif;
-  font-weight: 700;
-  background-image: radial-gradient(circle, #ffe3d3 0 0.045em, transparent 0.07em), linear-gradient(180deg, #ffd0b5 10%, #ff8d74 55%, #ff7c70 100%);
-  background-size: 0.24em 0.24em, 100% 100%;
-}
-
-/* ---------- Bombe ---------- */
-.sn-flop {
-  font-family: "Arial Black", Impact, sans-serif;
-  font-weight: 900;
-  font-size: 0.92em;
-  letter-spacing: 0.01em;
-  color: #d9ff43;
-  padding: 0 0.14em 0 0.08em;
-  -webkit-text-stroke: 0.2em #14110f;
-  paint-order: stroke fill;
-  text-shadow: 0.09em 0.09em 0 #ff4b81;
-}
-.sn-marqueur {
-  font-family: "Segoe Print", "Ink Free", cursive;
-  font-weight: 700;
-  font-size: 0.86em;
-  color: #14140c;
-  padding: 0 0.5em 0 0.4em;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 40' preserveAspectRatio='none'%3E%3Cpath d='M3 9 193 4l4 4-3 5 5 3-4 5 3 4-3 9L8 37l-5-4 4-5-5-4 3-6-3-4z' fill='%23e4f35a'/%3E%3Cpath d='M6 15 196 11M4 27l190-5' stroke='%23fbff9c' stroke-width='1.4' stroke-opacity='.8'/%3E%3C/svg%3E") 0 60% / 100% 88% no-repeat;
-}
-
-/* ---------- Sous-bois ---------- */
-.sn-mousse {
-  font-family: Constantia, Cambria, Georgia, serif;
-  font-weight: 700;
-  background-image: radial-gradient(circle at 25% 70%, #eef6cf 0 0.04em, transparent 0.07em), radial-gradient(circle at 75% 20%, #55803f 0 0.05em, transparent 0.08em), linear-gradient(180deg, #dcecb4 12%, #9cc474 55%, #84b26b 100%);
-  background-size: 0.21em 0.27em, 0.33em 0.29em, 100% 100%;
-}
-.sn-ecorce {
-  font-family: Cambria, Constantia, Georgia, serif;
-  font-weight: 700;
-  background-image: repeating-linear-gradient(94deg, #f3cfa2 0 0.07em, #d79a63 0.1em 0.16em, #e9bb88 0.18em 0.27em, #bd7e4c 0.3em 0.33em, #f0c797 0.36em 0.5em);
-}
-
-/* ---------- Cabinet céleste ---------- */
-.sn-laiton {
+/* ---------- Rituel occulte ---------- */
+/* Lettrine à l'encre rouge, comme en tête de chapitre. */
+.sn-rubrique {
   font-family: "Palatino Linotype", "Book Antiqua", Georgia, serif;
   font-weight: 700;
-  letter-spacing: 0.03em;
-  background-image: linear-gradient(100deg, transparent 42%, #fffbe6 50%, transparent 58%), linear-gradient(180deg, #fff1c4 15%, #e0b968 46%, #c4984c 54%, #edcd86 80%);
+  color: #eadfc4;
+  /* La lettrine monte plus haut que la ligne : place pour l'accent d'un « À » ou d'un « É ». */
+  padding-top: 0.24em;
+  margin-top: -0.24em;
+}
+.sn-rubrique::first-letter {
+  color: #f0584a;
+  font-size: 1.18em;
+  line-height: 0.8;
+}
+/* Gravure sur cuivre : la matière est faite de tailles. */
+.sn-taille-douce {
+  font-family: Constantia, Cambria, Georgia, serif;
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  background-image: repeating-linear-gradient(162deg, #f4ead0 0 0.085em, #a08e6c 0.115em 0.135em, #f4ead0 0.165em 0.17em);
+}
+
+/* ---------- Neuvième cercle ---------- */
+.sn-tison {
+  font-family: Cambria, Constantia, Georgia, serif;
+  font-weight: 700;
+  background-image: radial-gradient(ellipse 0.9em 0.5em at 50% 80%, #fff1c0 0, rgba(255, 214, 120, 0) 100%), linear-gradient(180deg, #d9502f 8%, #ff7a35 45%, #ffb85a 72%, #ff8a3a 100%);
+  background-size: 2.6em 100%, 100% 100%;
+}
+.sn-play.sn-tison {
+  animation: sn-braise 7s linear infinite;
+}
+@keyframes sn-braise {
+  to { background-position: 2.6em 0, 0 0; }
+}
+/* Le sang perle sous la ligne et coule un peu. */
+.sn-saignee {
+  font-family: "Sitka Text", Constantia, Georgia, serif;
+  font-weight: 700;
+  color: #ffd9cf;
+  padding-bottom: 0.1em;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 20' preserveAspectRatio='none'%3E%3Cpath d='M0 3C14 1 30 4 48 2s50 1 72 0v3c-6 1-9 1-11 3-1 3-1 8-3 8s-2-6-4-8c-6-2-15-1-22-1-2 3-1 11-3.5 11S74 10 72 8c-9-2-19 0-28-1-3 2-2 6-4 6s-2-5-5-6c-6-1-9 0-12 1-2 3-1 9-3.5 9S17 10 14 8C9 6 4 7 0 6z' fill='%23d1202c'/%3E%3C/svg%3E") 0 100% / 4.2em 0.36em repeat-x;
+}
+
+/* ---------- Cimetière gothique ---------- */
+/* Capitales gravées dans la pierre, mousse au pied. */
+.sn-epitaphe {
+  font-family: Constantia, "Palatino Linotype", Georgia, serif;
+  font-weight: 700;
+  font-variant-caps: small-caps;
+  letter-spacing: 0.05em;
+  background-image: radial-gradient(circle, rgba(60, 66, 70, 0.55) 0 0.04em, transparent 0.07em), linear-gradient(180deg, #f3f4f1 25%, #c3c8c8 58%, #a3b09a 88%);
+  background-size: 0.37em 0.29em, 100% 100%;
+}
+.sn-feu-follet {
+  font-family: Candara, Corbel, "Segoe UI", sans-serif;
+  font-style: italic;
+  font-weight: 700;
+  color: #e4fbf4;
+  padding: 0 0.14em 0 0.06em;
+  text-shadow: 0 -0.06em 0.22em rgba(120, 226, 200, 0.75);
+}
+.sn-play.sn-feu-follet {
+  animation: sn-follet 3.8s ease-in-out infinite;
+}
+@keyframes sn-follet {
+  0%, 100% { text-shadow: 0 -0.06em 0.22em rgba(120, 226, 200, 0.75); }
+  35% { text-shadow: 0.07em -0.16em 0.3em rgba(120, 226, 200, 0.95); }
+  70% { text-shadow: -0.06em -0.1em 0.18em rgba(120, 226, 200, 0.5); }
+}
+
+/* ---------- Vidéo maudite ---------- */
+/* La couleur bave à droite, comme sur une bande copiée trop de fois. */
+.sn-trainee {
+  font-family: "Lucida Console", Consolas, monospace;
+  font-size: 0.92em;
+  color: #f4f6f8;
+  padding-right: 0.4em;
+  text-shadow: 0.09em 0 0.02em rgba(235, 70, 84, 0.75), 0.2em 0 0.09em rgba(70, 120, 214, 0.65), 0.36em 0 0.16em rgba(200, 205, 215, 0.25);
+}
+/* Voyant d'enregistrement d'un caméscope. */
+.sn-temoin {
+  font-family: Consolas, "Lucida Console", monospace;
+  font-weight: 700;
+  color: #e9ede8;
+  padding-left: 0.95em;
+}
+.sn-temoin::before {
+  content: "";
+  position: absolute;
+  left: 0.14em;
+  top: 50%;
+  width: 0.56em;
+  height: 0.56em;
+  margin-top: -0.3em;
+  border-radius: 50%;
+  background: #f0343c;
+}
+.sn-play.sn-temoin::before {
+  animation: sn-voyant 1.6s steps(1) infinite;
+}
+
+@keyframes sn-voyant {
+  50% { opacity: 0; }
+}
+
+/* ---------- Forêt maudite ---------- */
+/* Des troncs passent lentement devant la lueur. */
+.sn-troncs {
+  font-family: Constantia, Cambria, Georgia, serif;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background-image: linear-gradient(92deg, transparent 0 0.5em, rgba(20, 26, 23, 0.72) 0.54em 0.6em, transparent 0.64em 1.32em, rgba(20, 26, 23, 0.6) 1.36em 1.4em, transparent 1.44em), linear-gradient(180deg, #f2f3ea 15%, #c9d3c4 70%, #a9b8a8 100%);
+  background-size: 2.3em 100%, 100% 100%;
+}
+.sn-play.sn-troncs {
+  animation: sn-troncs 14s linear infinite;
+}
+@keyframes sn-troncs {
+  to { background-position: -2.3em 0, 0 0; }
+}
+.sn-branche-morte {
+  font-family: "Segoe Print", "Ink Free", cursive;
+  font-weight: 700;
+  font-size: 0.88em;
+  color: #ebe9df;
+  padding: 0 0.2em 0 0.06em;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 20' preserveAspectRatio='none' fill='none' stroke='%239aa294' stroke-linecap='round'%3E%3Cpath d='M1 12C30 8 52 14 84 11s62-5 114 1' stroke-width='2.2'/%3E%3Cpath d='M26 10 34 3M58 12l9 7M96 10l10-7m-3 5 7 0M138 9l8 8M170 10l9-6' stroke-width='1.4'/%3E%3C/svg%3E") 0 100% / 100% 0.4em no-repeat;
+}
+
+/* ---------- Chair et métal ---------- */
+/* Points de suture sous le nom, un fil trop serré. */
+.sn-suture {
+  font-family: Bahnschrift, "Segoe UI", sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #e6e8ea;
+  padding-bottom: 0.1em;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 12' fill='none' stroke-linecap='round'%3E%3Cpath d='M0 6.5C6 5.5 18 7.5 24 6.5' stroke='%238e2228' stroke-width='2.4'/%3E%3Cpath d='M5 2 8 11M16 2l3 9' stroke='%23c3c8cc' stroke-width='1.5'/%3E%3C/svg%3E") 0 100% / 0.62em 0.31em repeat-x;
+}
+.sn-acier {
+  font-family: Bahnschrift, "Segoe UI", sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background-image: linear-gradient(100deg, transparent 42%, #fff 50%, transparent 58%), linear-gradient(180deg, #eef1f3 18%, #b4bcc3 47%, #7d878f 52%, #c3cad0 70%, #e4e8eb 100%);
   background-size: 300% 100%, 100% 100%;
   background-position: 100% 0, 0 0;
 }
-.sn-play.sn-laiton {
-  animation: sn-glint 4.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+.sn-play.sn-acier {
+  animation: sn-reflet 5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
-.sn-ephemeride {
-  font-family: Constantia, "Palatino Linotype", Georgia, serif;
-  font-weight: 700;
-  color: #f3ead2;
-  padding-bottom: 0.06em;
-  background: repeating-linear-gradient(90deg, #cfa75a 0 0.055em, transparent 0.055em 0.3em) 0 100% / 100% 0.14em no-repeat, linear-gradient(#cfa75a, #cfa75a) 0 100% / 100% 0.045em no-repeat;
-}
-
-/* ---------- Gros temps ---------- */
-.sn-arc {
-  font-family: Bahnschrift, "Segoe UI", sans-serif;
-  font-weight: 700;
-  font-style: italic;
-  padding: 0 0.12em 0 0.04em;
-  color: #fdffe2;
-  text-shadow: 0 0 0.08em #f0ff7a, 0.05em 0.05em 0 #5d87a8;
-}
-.sn-play.sn-arc {
-  animation: sn-arc 3.1s steps(1) infinite;
-}
-@keyframes sn-arc {
-  0%, 100% { text-shadow: 0 0 0.08em #f0ff7a, 0.05em 0.05em 0 #5d87a8; }
-  71% { text-shadow: 0 0 0.3em #f4ff9b, 0 0 0.7em #dff06a, 0.05em 0.05em 0 #5d87a8; }
-  76% { text-shadow: 0 0 0.08em #f0ff7a, 0.05em 0.05em 0 #5d87a8; }
-  81% { text-shadow: 0 0 0.45em #f4ff9b, 0 0 0.9em #dff06a, 0.05em 0.05em 0 #5d87a8; }
-}
-.sn-givre {
-  font-weight: 700;
-  background-image: repeating-linear-gradient(118deg, rgba(255, 255, 255, 0.75) 0 0.03em, transparent 0.03em 0.19em), repeating-linear-gradient(62deg, rgba(255, 255, 255, 0.5) 0 0.03em, transparent 0.03em 0.26em), linear-gradient(180deg, #ffffff 20%, #bfe1f2 55%, #7db4d3 100%);
+@keyframes sn-reflet {
+  0%, 45% { background-position: 100% 0, 0 0; }
+  85%, 100% { background-position: 0% 0, 0 0; }
 }

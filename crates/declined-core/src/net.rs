@@ -61,6 +61,18 @@ pub struct RelayDesc {
     pub onion: Option<String>,
 }
 
+/// Essais seulement : certificat d'un relais local, qu'aucune autorité n'a signé.
+#[cfg(test)]
+pub static TEST_CA: std::sync::OnceLock<iroh::tls::CaTlsConfig> = std::sync::OnceLock::new();
+
+fn test_ca(b: iroh::endpoint::Builder) -> iroh::endpoint::Builder {
+    #[cfg(test)]
+    if let Some(c) = TEST_CA.get() {
+        return b.ca_tls_config(c.clone());
+    }
+    b
+}
+
 impl RelayDesc {
     pub fn parse(s: &str) -> Option<Self> {
         let mut parts = s.splitn(3, '#');
@@ -82,6 +94,20 @@ impl RelayDesc {
         self.url.host_str().is_some_and(|h| h.trim_end_matches('.').ends_with(".onion"))
     }
 
+    fn onion_name(&self) -> Option<&str> {
+        self.onion.as_deref().or_else(|| self.url.host_str().filter(|_| self.tor_only()))
+    }
+
+    /// Le même relais, même annoncé sous une autre adresse : sa `.onion` est sa clé.
+    pub fn same(&self, o: &RelayDesc) -> bool {
+        self.url == o.url || self.onion_name().is_some() && self.onion_name() == o.onion_name()
+    }
+
+    /// Ce relais, connu par Tor seulement, avec l'adresse ordinaire que `o` lui donne. Le jeton reste le sien.
+    pub fn with_address_of(&self, o: &RelayDesc) -> Option<RelayDesc> {
+        (self.tor_only() && !o.tor_only() && o.url.scheme() == "https" && self.same(o)).then(|| RelayDesc { url: o.url.clone(), token: self.token.clone(), onion: self.onion_name().map(str::to_string) })
+    }
+
     /// Adresse à utiliser, ou rien si ce relais est hors d'atteinte sans Tor.
     pub fn address(&self, tor: bool) -> Option<RelayUrl> {
         match &self.onion {
@@ -95,7 +121,9 @@ impl RelayDesc {
         let url = self.address(tor)?;
         // UDP 7842 : sert seulement à découvrir sa propre adresse publique (appels directs).
         // Jamais avec Tor : cette sonde partirait en direct.
-        let c = if url.scheme() == "https" && !tor { RelayConfig::from(url) } else { RelayConfig::new(url, None) };
+        // Un tunnel Tailscale ne porte pas l'UDP : la sonde y attendrait pour rien.
+        let tunnel = url.host_str().is_some_and(|h| h.trim_end_matches('.').ends_with(".ts.net"));
+        let c = if url.scheme() == "https" && !tunnel && !tor { RelayConfig::from(url) } else { RelayConfig::new(url, None) };
         Some(match &self.token {
             Some(t) => c.with_auth_token(t.clone()),
             None => c,
@@ -222,7 +250,7 @@ impl Net {
             map.insert(c.url.clone(), Arc::new(c));
         }
         // Toujours « Custom », même vide : un relais peut être ajouté plus tard.
-        let build = || Endpoint::builder(presets::Minimal)
+        let build = || test_ca(Endpoint::builder(presets::Minimal))
             .secret_key(SecretKey::from_bytes(&device_secret))
             .alpns(vec![ALPN_MSG.to_vec(), ALPN_FILE.to_vec(), ALPN_CALL.to_vec()])
             .relay_mode(RelayMode::Custom(map.clone()))

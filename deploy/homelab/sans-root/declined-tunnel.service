@@ -1,0 +1,27 @@
+# Passe les visiteurs du tunnel à la prise du relais. Sans réseau : il ne reçoit que les liaisons déjà acceptées.
+[Unit]
+Description=Tunnel vers le relais Declined
+Requires=declined-tunnel.socket
+After=declined-tunnel.socket
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --connections-max=256 %h/declined-relais/porte/relais.sock
+PrivateNetwork=yes
+PrivateUsers=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+TemporaryFileSystem=/run:ro /srv:ro /mnt:ro /media:ro /opt:ro
+BindPaths=%h/declined-relais/porte
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+UMask=0077
+MemoryMax=128M
+TasksMax=32

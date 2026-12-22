@@ -1,0 +1,11 @@
+# L'adresse d'une maison peut changer : vérifiée toutes les 10 minutes. Le certificat n'est refait qu'au besoin.
+[Unit]
+Description=Nom et certificat du relais Declined, à intervalles réguliers
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=10min
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

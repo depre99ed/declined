@@ -476,33 +476,38 @@ impl State {
         true
     }
 
+    /// Dit à une personne qu'elle n'est plus membre, preuve à l'appui.
+    fn prove_departure(&mut self, from: &str, space: &str) {
+        let Some(sp) = self.spaces.get(space) else { return };
+        // Parti sans le savoir (expulsé pendant son absence) : on lui transmet la preuve.
+        // Avec tout ce dont elle dépend : sans ça, la preuve ne se rattache à rien chez lui.
+        let all: Vec<_> = self.server_ops_signed(space).into_iter().filter_map(|s| Some((Self::decode_server_op(space, &s)?, s))).collect();
+        let ends = all.iter().filter(|(o, _)| ends_membership(o, from)).map(|(o, _)| o.id.clone()).collect::<Vec<_>>();
+        if !sp.log.state().former.contains(from) || ends.is_empty() {
+            return;
+        }
+        let need = sp.log.with_ancestors(ends);
+        let (mut ops, mut authors) = (Vec::new(), std::collections::BTreeSet::new());
+        for (o, s) in all.into_iter().filter(|(o, _)| need.contains(&o.id)) {
+            authors.insert(o.author);
+            ops.push(s);
+        }
+        if self.within_quota(from, 1 << 20) {
+            // Seulement les cartes des auteurs : il n'a pas à connaître les nouveaux venus.
+            let cards: Vec<_> = authors.iter().filter(|u| *u != from).filter_map(|u| self.card_to_share(u)).collect();
+            for part in cards.chunks(50) {
+                self.enqueue(from, &AppPayload::Cards { server: space.into(), cards: part.to_vec() }, false, None);
+            }
+            self.send_server_ops(from, space, ops, false);
+        }
+    }
+
     /// L'autre a envoyé son résumé : pour les jours qui diffèrent, on lui dit ce qu'on a.
     pub fn on_digest(&mut self, from: &str, scope: Scope, theirs: Digest) {
         if scope.chan.is_empty() {
             let Some(sp) = self.spaces.get(&scope.space) else { return };
             if !sp.log.state().is_member(from) {
-                // Parti sans le savoir (expulsé pendant son absence) : on lui transmet la preuve.
-                // Avec tout ce dont elle dépend : sans ça, la preuve ne se rattache à rien chez lui.
-                let all: Vec<_> = self.server_ops_signed(&scope.space).into_iter().filter_map(|s| Some((Self::decode_server_op(&scope.space, &s)?, s))).collect();
-                let ends = all.iter().filter(|(o, _)| ends_membership(o, from)).map(|(o, _)| o.id.clone()).collect::<Vec<_>>();
-                if !sp.log.state().former.contains(from) || ends.is_empty() {
-                    return;
-                }
-                let need = sp.log.with_ancestors(ends);
-                let (mut ops, mut authors) = (Vec::new(), std::collections::BTreeSet::new());
-                for (o, s) in all.into_iter().filter(|(o, _)| need.contains(&o.id)) {
-                    authors.insert(o.author);
-                    ops.push(s);
-                }
-                if self.within_quota(from, 1 << 20) {
-                    // Seulement les cartes des auteurs : il n'a pas à connaître les nouveaux venus.
-                    let cards: Vec<_> = authors.iter().filter(|u| *u != from).filter_map(|u| self.card_to_share(u)).collect();
-                    for part in cards.chunks(50) {
-                        self.enqueue(from, &AppPayload::Cards { server: scope.space.clone(), cards: part.to_vec() }, false, None);
-                    }
-                    self.send_server_ops(from, &scope.space, ops, false);
-                }
-                return;
+                return self.prove_departure(from, &scope.space);
             }
             let mine = sp.log.op_ids();
             if server_digest(mine.iter()) != theirs {
@@ -544,7 +549,8 @@ impl State {
     pub fn on_have(&mut self, from: &str, scope: Scope, days: Vec<(u32, Vec<String>)>) {
         if scope.chan.is_empty() {
             if !self.spaces.get(&scope.space).is_some_and(|s| s.log.state().is_member(from)) {
-                return;
+                // Son expulsion lui est arrivée avant ce qui l'autorise : sans la suite, il garderait le serveur.
+                return self.prove_departure(from, &scope.space);
             }
             let known: std::collections::HashSet<_> = days.into_iter().flat_map(|d| d.1).collect();
             let ops: Vec<_> = self

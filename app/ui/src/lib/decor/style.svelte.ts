@@ -4,7 +4,7 @@ import { core, errorText } from "../state/core.svelte";
 import { ui } from "../state/ui.svelte";
 import { itemById } from "./catalog";
 import { creations } from "./creations.svelte";
-import type { DecorItem } from "./types";
+import type { Collection, DecorItem } from "./types";
 
 export type StyleField = "avatarFrame" | "profileEffect" | "nameplate" | "nameStyle" | "banner";
 export const FIELD: Record<T.DecorationKind, StyleField> = {
@@ -50,6 +50,27 @@ export const isWorn = (value: string, kind: T.DecorationKind): boolean => core.m
 export async function wear(kind: T.DecorationKind, value: string | null): Promise<boolean> {
   try {
     core.me = await core.backend.updateProfile({ style: { [FIELD[kind]]: value } });
+    return true;
+  } catch (e) {
+    ui.toast("error", errorText(e));
+    return false;
+  }
+}
+
+/** Les cinq décorations qui forment l'ensemble d'une collection. */
+export const setOf = (c: Collection): Record<StyleField, string> => ({
+  avatarFrame: "builtin:" + c.hero.frame,
+  profileEffect: "builtin:" + c.hero.effect,
+  nameplate: "builtin:" + c.hero.nameplate,
+  nameStyle: "builtin:" + c.hero.nameStyle,
+  banner: "builtin:" + c.hero.banner,
+});
+export const isSetWorn = (c: Collection): boolean => Object.entries(setOf(c)).every(([k, v]) => core.me?.style?.[k as StyleField] === v);
+
+/** Porter ou retirer plusieurs décorations d'un coup (un seul envoi aux amis). */
+export async function wearAll(style: Partial<Record<StyleField, string | null>>): Promise<boolean> {
+  try {
+    core.me = await core.backend.updateProfile({ style });
     return true;
   } catch (e) {
     ui.toast("error", errorText(e));

@@ -13,8 +13,8 @@
   const r = $derived(worn(decor, "name_style"));
   const id = $derived(r?.type === "builtin" ? r.item.id : null);
   // Styles dont le remplissage est un motif découpé par le texte.
-  const CLIP = new Set(["sang", "argent", "lavis", "plancton", "corail", "mousse", "ecorce", "laiton", "givre"]);
-  const MOVES = new Set(["argent", "laiton", "phosphore", "decalage", "plancton", "arc"]);
+  const CLIP = new Set(["ongles", "taille-douce", "tison", "epitaphe", "troncs", "acier"]);
+  const MOVES = new Set(["tison", "feu-follet", "temoin", "troncs", "acier"]);
   let el = $state<HTMLSpanElement>();
   let hovered = $state(false);
   let visible = $state(false);

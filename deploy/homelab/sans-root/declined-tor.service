@@ -25,7 +25,7 @@ ProtectClock=yes
 ProtectHostname=yes
 NoNewPrivileges=yes
 # Si ce compte pilote Docker ou Podman, leur prise vaudrait un accès administrateur.
-InaccessiblePaths=-/run/docker.sock -/run/podman -/run/containerd
+InaccessiblePaths=-/run/docker.sock -/run/podman -/run/containerd -/run/tailscale -/run/dbus -/srv -/mnt -/media -/opt
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes

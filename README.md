@@ -22,7 +22,7 @@ Ensuite : choisis un nom et un mot de passe, et donne un code d'invitation à un
 - **Envoyer** : fichiers sans limite de taille, photos et vidéos à regarder dans l'appli.
 - **Parler** : salons vocaux permanents, appels, caméra, partage d'écran, table de sons, suppression de bruit calculée sur ton PC.
 - **Modérer** : expulsion, bannissement, exclusion temporaire, mode lent, journal des actions.
-- **Décorer** : cadres, bannières et effets de profil gratuits, et les tiens si tu veux en importer.
+- **Décorer** : sept collections sinistres gratuites (cadres, bannières, plaques, effets de profil), et les tiennes, avec un prompt prêt pour les dessiner avec l'IA de ton choix.
 
 ## Ce qui protège ta vie privée
 
@@ -66,14 +66,17 @@ Tout est détaillé, limites comprises : [chiffrement](docs/CRYPTO.md), [modèle
 
 **Tout y arrive déjà chiffré : la personne qui l'héberge ne peut rien lire.** Ses amis y reçoivent une boîte aux lettres automatiquement, sans rien configurer. Il n'existe aucun relais public.
 
-La façon la plus simple, sans port ouvert ni droits d'administrateur, passe par Tor :
+Il s'installe sur une machine Linux ou un Raspberry Pi, **sans administrateur ni Docker**, et se règle comme tu veux :
+
+- **un port sur ta box** : le plus rapide, aucune société au milieu ;
+- **un tunnel** (Tailscale Funnel, par exemple) : rien à régler sur la box ;
+- **Tor seulement** : le plus discret, le plus lent.
 
 ```bash
-./installer.sh        # dans deploy/homelab/sans-root, à côté du programme declined-relay
-~/declined-relais/appairer.sh
+tar -xzf declined-relais-*.tar.gz && cd declined-relais && ./installer.sh
 ```
 
-Colle la ligne affichée dans *Paramètres › Relais et réseau*. Le guide complet, y compris avec un port ouvert pour aller plus vite et passer des appels par Internet : [docs/RELAY.md](docs/RELAY.md).
+Même avec un port ouvert, le relais n'a **aucun accès au réseau** de ta maison. Le guide pas à pas, avec les solutions aux problèmes courants : **[héberger ton relais](docs/RELAY.md)**.
 
 ## Mises à jour
 

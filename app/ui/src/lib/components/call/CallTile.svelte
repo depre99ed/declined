@@ -3,20 +3,29 @@
   étiquette du nom en bas à gauche, états (muet, sourd, liaison impossible). Un partage n'est décodé
   qu'après « Regarder le stream ».
 -->
+<script lang="ts" module>
+  import type { Tile as AnyTile } from "../../call/call.svelte";
+  /** Vignette du premier clic : au deuxième, la disposition a changé et une autre peut être sous la souris. */
+  let first: AnyTile | null = null;
+</script>
+
 <script lang="ts">
   import { styleOf } from "../../decor/style.svelte";
   import { core } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
   import { call, type Tile } from "../../call/call.svelte";
-  import { participantMenu } from "../../call/callMenus";
+  import { showFull, tileMenu } from "../../call/callMenus";
+  import { openVoiceSettings } from "../../call/openSettings";
   import { tooltip } from "../../actions/tooltip";
-  import { MicOff, HeadphoneOff, Monitor, CloudOff, CircleDot, VolumeX } from "../../icons";
+  import { MicOff, HeadphoneOff, Monitor, CloudOff, CircleDot, VolumeX, Volume2 } from "../../icons";
   import { board } from "../../call/soundboard.svelte";
   import Avatar from "../ui/Avatar.svelte";
   import CallVideo from "./CallVideo.svelte";
   import Viewers from "./Viewers.svelte";
+  import Slider from "../ui/Slider.svelte";
+  import ScreenShareModal from "./ScreenShareModal.svelte";
 
-  let { tile, width, height, large = false }: { tile: Tile; width: number; height: number; large?: boolean } = $props();
+  let { tile, width, height, large = false, onopen }: { tile: Tile; width: number; height: number; large?: boolean; /** Vignette flottante : un clic ramène à l'appel. */ onopen?: () => void } = $props();
 
   const s = $derived(tile.state);
   const userId = $derived(s.userId);
@@ -35,7 +44,7 @@
   const avatar = $derived(tiny ? 24 : small ? 40 : large ? 120 : width < 360 ? 56 : 80);
 
   /** Ma vidéo vient directement de l'appareil ; celle des autres, du moteur, tant que la vignette existe. */
-  const wanted = $derived(isScreen ? me || call.watching.has(userId) : s.video);
+  const wanted = $derived(isScreen ? me || call.watching.has(userId) : s.video && !call.hidden.has(userId));
   let remote = $state.raw<MediaStream | null>(null);
   $effect(() => {
     const id = userId;
@@ -51,7 +60,15 @@
   const stream = $derived(!wanted ? null : me ? (isScreen ? call.screen : call.camera) : remote);
   let lines = $state(0);
 
-  function click() {
+  const silent = $derived(call.isStreamMuted(userId) || call.volumeOf(userId, "stream") === 0);
+  const soundLabel = $derived(silent ? "Remettre le son du partage" : "Couper le son du partage");
+
+  function click(e: MouseEvent) {
+    if (onopen) return onopen();
+    // Double-clic : plein écran, ou retour.
+    if (e.detail === 2) return showFull(first ?? tile);
+    if (e.detail > 2) return;
+    first = tile;
     if (isScreen && !wanted) call.watch(userId);
     else call.focus = call.focus === tile.key ? null : tile.key;
   }
@@ -68,7 +85,7 @@
   style:background={isScreen || (wanted && stream) ? "#000" : tint}
   role="group"
   aria-label={label}
-  oncontextmenu={(e) => ui.openContextMenu(e, participantMenu(s, serverId, isScreen), name)}
+  oncontextmenu={(e) => ui.openContextMenu(e, tileMenu(tile, serverId, () => ui.openModal(ScreenShareModal), openVoiceSettings), name)}
 >
   {#if wanted && stream}
     <CallVideo {stream} mirror={me && !isScreen} contain={isScreen || large} {label} onsize={(h) => (lines = h)} />
@@ -78,7 +95,7 @@
     <span class="center" class:tiny><Avatar src={core.avatarUrl(userId)} decor={styleOf(userId)} size={avatar} alt="" /></span>
   {/if}
 
-  <button class="hit" type="button" aria-label={isScreen && !wanted ? label : call.focus === tile.key ? "Revenir à la grille" : `Agrandir : ${label}`} onclick={click}>
+  <button class="hit" type="button" aria-label={onopen ? "Revenir à l'appel" : isScreen && !wanted ? label : call.focus === tile.key ? "Revenir à la grille" : `Agrandir : ${label}`} onclick={click}>
     {#if isScreen && !wanted}<span class="watch">Regarder le stream</span>{/if}
   </button>
 
@@ -102,6 +119,14 @@
       <span class="pill warn" use:tooltip={"Pas de liaison avec cette personne, vous ne vous entendez pas"}><CloudOff size={16} /></span>
     {/if}
     {#if isScreen && me && call.viewers.length}<Viewers {small} />{/if}
+    {#if isScreen && !me && wanted}
+      <span class="vol" class:small>
+        {#if !small}<span class="bar"><Slider label="Volume du partage de {name}" value={call.isStreamMuted(userId) ? 0 : call.volumeOf(userId, "stream")} min={0} max={2} describe={(v) => `${Math.round(v * 100)} %`} oninput={(v) => call.setVolume(userId, v, "stream")} /></span>{/if}
+        <button type="button" aria-label={soundLabel} aria-pressed={silent} use:tooltip={soundLabel} onclick={() => call.toggleStreamMute(userId)}>
+          {#if silent}<VolumeX size={small ? 16 : 20} />{:else}<Volume2 size={small ? 16 : 20} />{/if}
+        </button>
+      </span>
+    {/if}
     {#if !isScreen && user?.recordingDetected}
       <span class="pill warn" use:tooltip={"Logiciel d'enregistrement détecté chez cette personne"}><CircleDot size={16} /></span>
     {/if}
@@ -245,6 +270,48 @@
     flex: none;
     color: var(--warning);
     pointer-events: auto;
+  }
+  /* Son d'un partage : le bouton est toujours là, le curseur se déplie au survol ou au clavier. */
+  .vol {
+    flex: none;
+    margin-left: auto;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    border-radius: var(--r-8);
+    background: rgba(0, 0, 0, 0.6);
+    color: var(--white);
+    pointer-events: auto;
+    transition: opacity var(--t-mid) var(--ease);
+  }
+  .vol button {
+    height: 100%;
+    display: flex;
+    align-items: center;
+    padding: 0 8px;
+    border-radius: inherit;
+    color: inherit;
+  }
+  .vol button:hover {
+    background: rgba(255, 255, 255, 0.12);
+  }
+  .bar {
+    display: none;
+    width: 128px;
+    padding-left: 12px;
+  }
+  .vol:hover .bar,
+  .vol:focus-within .bar {
+    display: block;
+  }
+  .vol.small {
+    height: 24px;
+  }
+  .vol.small button {
+    padding: 0 6px;
+  }
+  :global(.stage.quiet) .vol {
+    opacity: 0;
   }
   .badges {
     position: absolute;

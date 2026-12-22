@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use declined_relay::common::PairingTicket;
-use declined_relay::server::{self, Clock, Config, SystemClock, config::TlsMode, service};
+use declined_relay::server::{self, Clock, Config, SystemClock, service};
 use clap::{Parser, Subcommand};
 
 /// Relais Declined (relais iroh + boîte aux lettres chiffrée de bout en bout).
@@ -40,6 +40,30 @@ enum Cmd {
     NodeId,
     /// Vérifie que le relais répond (utilisé par Docker / systemd).
     Healthcheck,
+    /// Tient à jour un nom DuckDNS et son certificat Let's Encrypt (à lancer chaque jour, à part du relais)
+    Nom {
+        /// Le nom, par exemple monrelais.duckdns.org
+        #[arg(long)]
+        domaine: String,
+        /// Fichier qui contient le jeton DuckDNS. Absent ou vide : preuve par le port 443, sans aucun secret
+        #[arg(long)]
+        jeton: PathBuf,
+        /// Dossier où écrire certificat.pem et cle.pem
+        #[arg(long)]
+        dossier: PathBuf,
+        /// Port de cette machine où arrive le port 443 de la box (sert sans jeton)
+        #[arg(long, default_value_t = 28443)]
+        port: u16,
+        /// Certificat d'essai : vérifie toutes les étapes, mais les applis ne l'acceptent pas
+        #[arg(long)]
+        essai: bool,
+    },
+    /// Garde les ports publics ouverts par systemd et passe les visiteurs au relais (programme à part, sans rien d'autre)
+    Porte {
+        /// Dossier des prises du relais
+        #[arg(long)]
+        vers: PathBuf,
+    },
     /// Affiche un fichier de configuration d'exemple commenté.
     ExampleConfig,
 }
@@ -61,6 +85,27 @@ fn main() {
         print!("{}", Config::example());
         return;
     }
+    if let Cmd::Nom { domaine, jeton, dossier, port, essai } = cmd {
+        let n = server::name::Name { domain: domaine, token: jeton, dir: dossier, port, trial: essai };
+        let _ = std::sync::Arc::unwrap_or_clone(iroh_relay::tls::default_provider()).install_default();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap_or_else(|e| fail(&e.to_string()));
+        match rt.block_on(server::name::keep(&n)) {
+            Ok(done) => println!("{} : {done}", n.domain),
+            Err(e) => fail(&e),
+        }
+        return;
+    }
+    if let Cmd::Porte { vers } = cmd {
+        #[cfg(unix)]
+        {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap_or_else(|e| fail(&e.to_string()));
+            rt.block_on(server::gate::run(vers)).unwrap_or_else(|e| fail(&e));
+        }
+        #[cfg(not(unix))]
+        fail(&format!("seulement sous Linux ({})", vers.display()));
+        #[cfg(unix)]
+        return;
+    }
     let cfg = load(&cli.config);
     match cmd {
         Cmd::Run => run(cfg),
@@ -79,11 +124,10 @@ fn main() {
             .unwrap_or_else(|e| fail(&format!("écriture du code impossible : {e}")));
             let ticket = PairingTicket {
                 relay_url: cfg
-                    .public_url(cfg.https_bind.port())
+                    .advertised_url(cfg.https_bind.port())
                     .parse()
                     .unwrap_or_else(|_| fail("URL publique invalide")),
-                // In onion-only mode, the URL above is already the onion address.
-                onion: cfg.onion.clone().filter(|_| cfg.tls != TlsMode::Onion),
+                onion: cfg.advertised_onion(),
                 mailbox_node: node,
                 code: code.clone(),
             };
@@ -119,7 +163,7 @@ fn main() {
                 Err(e) => fail(&format!("le relais ne répond pas sur {addr} : {e}")),
             }
         }
-        Cmd::ExampleConfig => unreachable!(),
+        Cmd::ExampleConfig | Cmd::Nom { .. } | Cmd::Porte { .. } => unreachable!(),
     }
 }
 
@@ -148,6 +192,37 @@ async fn door(l: tokio::net::UnixListener, to: std::net::SocketAddr) {
     }
 }
 
+/// What comes from the Internet through `declined-relay porte`: HTTPS visitors, and those asking for their address.
+#[cfg(unix)]
+fn public_door((cert, key): (PathBuf, PathBuf), dir: &std::path::Path, to: std::net::SocketAddr) {
+    use server::{door, gate};
+    let cert = door::Certificate::open(&cert, &key).unwrap_or_else(|e| fail(&e));
+    let l = gate::listen(&dir.join(gate::VISITORS)).unwrap_or_else(|e| fail(&format!("prise publique : {e}")));
+    let tls = door::acceptor(cert.clone());
+    tokio::spawn(async move {
+        let slots = Arc::new(tokio::sync::Semaphore::new(2048));
+        loop {
+            let Ok(slot) = slots.clone().acquire_owned().await else { return };
+            let Ok((s, _)) = l.accept().await else {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                continue;
+            };
+            let tls = tls.clone();
+            tokio::spawn(async move {
+                door::https(s, &tls, to).await;
+                drop(slot);
+            });
+        }
+    });
+    let through = gate::Through::open(dir).unwrap_or_else(|e| fail(&format!("prise d'aide aux liaisons : {e}")));
+    tokio::spawn(async move {
+        if let Err(e) = door::addresses(Box::new(through), cert).await {
+            tracing::error!("aide aux liaisons directes : {e}");
+        }
+    });
+    tracing::info!("porte publique prête");
+}
+
 fn run(cfg: Config) {
     let filter = tracing_subscriber::EnvFilter::try_from_env("DECLINED_RELAY_LOG")
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(&cfg.log));
@@ -162,17 +237,23 @@ fn run(cfg: Config) {
         .build()
         .unwrap_or_else(|e| fail(&format!("démarrage impossible : {e}")));
     rt.block_on(async move {
-        let (_socket, _to) = (cfg.onion_socket.clone(), cfg.onion_bind);
+        #[cfg(unix)]
+        let (socket, to) = (cfg.onion_socket.clone(), cfg.onion_bind);
+        #[cfg(unix)]
+        let pair = cfg.cert_path.clone().zip(cfg.key_path.clone()).filter(|_| cfg.tls == server::config::TlsMode::Onion);
         let relay = match server::start(cfg, Arc::new(SystemClock), false).await {
             Ok(r) => r,
             Err(e) => fail(&e.to_string()),
         };
         #[cfg(unix)]
-        if let Some(p) = _socket {
+        if let Some(p) = socket {
             let _ = std::fs::remove_file(&p);
             let l = tokio::net::UnixListener::bind(&p)
                 .unwrap_or_else(|e| fail(&format!("prise {} : {e}", p.display())));
-            tokio::spawn(door(l, _to));
+            tokio::spawn(door(l, to));
+            if let (Some(pair), Some(dir)) = (pair, p.parent()) {
+                public_door(pair, dir, to);
+            }
         }
         let ctrl_c = tokio::signal::ctrl_c();
         #[cfg(unix)]

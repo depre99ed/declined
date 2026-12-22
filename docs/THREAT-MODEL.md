@@ -26,7 +26,7 @@ Ce document dit **qui voit quoi**, contre quoi Declined protège, et où il ne p
 | Observateur | Voit | Ne voit pas |
 |---|---|---|
 | **Fournisseur d'accès, Wi-Fi, État sur le réseau** | Que votre IP parle en QUIC à d'autres IP (relais, pairs) ; heures, volumes, durée des appels (trafic continu) | Tout contenu ; identités Declined ; noms ; à qui vous parlez au-delà des adresses IP |
-| **Relais** (HomeLab) | IP et `node_id` des deux bouts des connexions qu'il relaie ; heures ; volumes | Contenu (double couche : iroh, puis bout en bout) ; identités Declined (l'identité est chiffrée dans la poignée de main) ; les appels (jamais relayés) |
+| **Relais** (HomeLab) | IP et `node_id` des deux bouts des connexions qu'il relaie ; heures ; volumes | Contenu (double couche : iroh, puis bout en bout) ; identités Declined (l'identité est chiffrée dans la poignée de main). Un appel passe par lui quand le direct est impossible ou refusé : il en voit alors l'heure, la durée et le débit, jamais le son ni l'image |
 | **Boîte aux lettres** (HomeLab) | IP du déposant et du releveur ; heure et taille des dépôts ; empreinte du jeton de dépôt (donc « cette boîte reçoit ») | Contenu ; expéditeur (l'enveloppe est scellée par une clé qui n'est jamais envoyée au relais, distincte du jeton qu'il voit) ; lien avec une identité Declined, s'il n'est pas révélé par l'IP |
 | **Le relais d'un ami** (s'il a le sien) | Votre IP et l'heure, le temps de joindre cet ami ; l'appli l'oublie environ une minute après la dernière connexion qui s'en sert | Contenu, identités, vos autres contacts |
 | **GitHub** (recherche de mises à jour, désactivable) | Votre IP et l'heure ; rien qui vous identifie dans l'appli. Avec Tor : l'adresse d'un nœud Tor | Tout le reste |
@@ -108,7 +108,14 @@ Le badge « version non officielle » et le blocage par défaut limitent les mod
 
 ## 7. Port ouvert sur la box (relais HomeLab)
 
-Hors du périmètre de `declined-crypto`, mais lié : le relais ne détient **aucune clé** permettant de lire quoi que ce soit ; s'il est compromis, l'attaquant obtient les métadonnées du §3 et un pied sur la machine qui l'héberge. La protection du réseau local (isolation du service, pare-feu, mises à jour) relève de `deploy/homelab` et de `docs/RELAY.md`.
+Hors du périmètre de `declined-crypto`, mais lié : le relais ne détient **aucune clé** permettant de lire quoi que ce soit. S'il est compromis, l'attaquant obtient les métadonnées du §3. Pour qu'il n'obtienne pas en plus un pied dans la maison, l'installation sans administrateur (`deploy/homelab/sans-root`) sépare deux programmes :
+
+- **le relais**, qui analyse ce que les inconnus envoient (TLS, HTTP, protocole), n'a ni réseau, ni prise réseau de la machine : seulement des prises Unix. Les prises d'autres programmes (Tailscale, D-Bus) et les disques montés lui sont cachés ;
+- **la porte** (`declined-relay porte`) tient les ports ouverts par systemd, compte les visiteurs et déplace des octets sans les lire. Elle ne répond en UDP qu'à qui vient de lui écrire.
+
+Cette séparation n'est pas décorative : un programme sans réseau à qui l'on confie une prise de la machine peut la déconnecter puis la reconnecter ailleurs, et une prise UDP écrit à n'importe qui (vérifié le 2026-12-22 ; la première version de ce mode avait ce défaut, jamais publiée). `verifier.sh` contrôle que le relais n'en tient aucune.
+
+Ce qui reste : une faille dans la porte elle-même (très courte, aucun décodage), une faille du noyau Linux, les fichiers de la machine lisibles par tous, et la clé du certificat du relais. Avec Docker, voir `RELAY-DOCKER.md` : l'isolement y dépend du pare-feu.
 
 ## 8. Règles que les autres modules doivent respecter
 

@@ -232,6 +232,12 @@ class CoreStore {
   }
 
   /** Enregistre un réglage : appliqué tout de suite, annulé si le cœur refuse. */
+  /** Tous mes relais ne répondent qu'à travers Tor. */
+  get onlyThroughTor(): boolean {
+    const r = this.settings?.relays ?? [];
+    return r.length > 0 && r.every((x) => /^https?:\/\/[a-z2-7]{56}\.onion(\/|$)/.test(x.url));
+  }
+
   async setSettings(patch: Partial<T.Settings>) {
     if (!this.settings) return;
     const before = $state.snapshot(this.settings) as T.Settings;

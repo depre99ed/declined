@@ -142,7 +142,8 @@ impl State {
         let Some(m) = &self.voice.mine else { return };
         let Some(r) = self.voice.rooms.get(&m.chan) else { return };
         let mut hub = self.voice.hub.lock().unwrap();
-        let open = self.voice.route.as_ref().is_some_and(|r| r.open);
+        // Sans chemin particulier, je ne cache pas mon adresse : direct si possible, sinon par le relais.
+        let open = self.voice.route.as_ref().is_none_or(|r| r.open);
         for (uid, p) in hub.peers.iter_mut() {
             p.open = open;
             let theirs = r.get(uid).and_then(|p| p.via.as_ref());

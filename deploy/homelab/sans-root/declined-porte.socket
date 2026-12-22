@@ -1,0 +1,14 @@
+# Ports publics du relais. systemd les ouvre et les confie à la porte, un programme à part : le relais n'y touche jamais.
+[Unit]
+Description=Ports publics du relais Declined
+
+[Socket]
+# HTTPS : relais et boîte aux lettres. La box y envoie son port 443.
+ListenStream=0.0.0.0:PORT_WEB
+# Aide aux liaisons directes : « voici l'adresse d'où je te vois ».
+ListenDatagram=0.0.0.0:7842
+NoDelay=yes
+Service=declined-porte.service
+
+[Install]
+WantedBy=sockets.target

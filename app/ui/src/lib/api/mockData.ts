@@ -87,13 +87,13 @@ export function tagFor(id: string): string {
 
 /** Décorations portées par quelques personnes de démonstration (catalogue : lib/decor). */
 const STYLES: Record<string, Omit<T.ProfileStyle, "custom">> = {
-  u_brindille: { avatarFrame: "builtin:fougeres", nameplate: "builtin:rosee", nameStyle: "builtin:mousse", profileEffect: "builtin:feuilles", banner: "builtin:clairiere" },
-  u_opaline: { avatarFrame: "builtin:enso", nameplate: "builtin:trait-sec", nameStyle: "builtin:vermillon", profileEffect: "builtin:goutte", banner: "builtin:mont" },
-  u_pixel: { avatarFrame: "builtin:serpent", nameplate: "builtin:niveau-un", nameStyle: "builtin:phosphore", profileEffect: "builtin:phalenes", banner: "builtin:relief" },
-  u_zephyr: { avatarFrame: "builtin:foudre", nameplate: "builtin:front", nameStyle: "builtin:arc", profileEffect: "builtin:averse", banner: "builtin:cellule" },
-  u_hibou: { avatarFrame: "builtin:vesperal", nameplate: "builtin:grille", nameStyle: "builtin:sang", profileEffect: "builtin:nuee", banner: "builtin:nef" },
-  u_ondine: { avatarFrame: "builtin:meduse", nameplate: "builtin:ressac", nameStyle: "builtin:plancton", profileEffect: "builtin:derive", banner: "builtin:fosse" },
-  u_sirocco: { avatarFrame: "builtin:stickers", nameplate: "builtin:ruban", nameStyle: "builtin:flop" },
+  u_brindille: { avatarFrame: "builtin:brindilles-et-os", nameplate: "builtin:regards", nameStyle: "builtin:branche-morte", profileEffect: "builtin:racines", banner: "builtin:lisiere" },
+  u_opaline: { avatarFrame: "builtin:couronne-mortuaire", nameplate: "builtin:main-de-marbre", nameStyle: "builtin:epitaphe", profileEffect: "builtin:brume", banner: "builtin:ange" },
+  u_pixel: { avatarFrame: "builtin:cassette", nameplate: "builtin:judas", nameStyle: "builtin:temoin", profileEffect: "builtin:neige", banner: "builtin:salon" },
+  u_zephyr: { avatarFrame: "builtin:braises", nameplate: "builtin:regard-du-bouc", nameStyle: "builtin:tison", profileEffect: "builtin:fosse-aux-mains", banner: "builtin:gueule" },
+  u_hibou: { avatarFrame: "builtin:ossuaire", nameplate: "builtin:grimoire", nameStyle: "builtin:rubrique", profileEffect: "builtin:fumee-et-papillons", banner: "builtin:cabinet" },
+  u_ondine: { avatarFrame: "builtin:vertebres", nameplate: "builtin:oeil-mecanique", nameStyle: "builtin:acier", profileEffect: "builtin:tuyaux", banner: "builtin:nef-vertebrale" },
+  u_sirocco: { avatarFrame: "builtin:seringues", nameplate: "builtin:neon-mourant", nameStyle: "builtin:dossier" },
 };
 
 export function seedMe(): T.Me {
@@ -109,7 +109,7 @@ export function seedMe(): T.Me {
     status: "online",
     customStatus: { text: "Tout est chiffré ici", emoji: { unicode: "🔒", name: "lock" } },
     fingerprint: "7F3A 91C2 0B6E D458",
-    style: { avatarFrame: "builtin:phases", nameStyle: "builtin:laiton", nameplate: "builtin:lunaison", custom: {} },
+    style: { avatarFrame: "builtin:lierre-et-corbeaux", nameStyle: "builtin:feu-follet", nameplate: "builtin:lune-et-croix", custom: {} },
     createdAt: Date.now() - 600 * DAY,
   };
 }

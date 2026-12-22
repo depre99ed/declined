@@ -162,3 +162,22 @@ async fn onion_is_ignored_without_tor() {
     let kept = a.lookup.get_endpoint_info(EndpointId::from_bytes(&friend).unwrap());
     assert!(kept.is_none_or(|i| i.into_endpoint_addr().addrs.is_empty()));
 }
+
+/// Un relais connu par Tor seulement gagne une adresse ordinaire : c'est le même, le jeton reste, et une adresse
+/// qui ne vient pas avec SA `.onion` est ignorée.
+#[test]
+fn a_relay_keeps_its_identity_when_it_gains_an_address() {
+    let (o, other) = ("a".repeat(56) + ".onion", "b".repeat(56) + ".onion");
+    let d = |s: String| RelayDesc::parse(&s).unwrap();
+    let old = d(format!("http://{o}/#abc"));
+    let new = d(format!("https://maison.exemple.ts.net:10000/#zzz#{o}"));
+    assert!(old.same(&new) && new.same(&old));
+    let up = old.with_address_of(&new).unwrap();
+    assert_eq!(up.to_string(), format!("https://maison.exemple.ts.net:10000/#abc#{o}"));
+    assert_eq!(up.address(true).unwrap().as_str(), format!("http://{o}/"));
+    assert!(up.config(false).unwrap().quic.is_none(), "un tunnel ne porte pas l'UDP");
+    assert!(up.with_address_of(&new).is_none(), "déjà fait");
+    for bad in [format!("https://mechant.exemple/#zzz#{other}"), "https://mechant.exemple/#zzz".into(), format!("http://mechant.exemple/#zzz#{o}")] {
+        assert!(old.with_address_of(&d(bad.clone())).is_none(), "{bad}");
+    }
+}

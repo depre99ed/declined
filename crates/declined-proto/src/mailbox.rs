@@ -187,6 +187,9 @@ pub enum RequestV1 {
     /// Owner: one more relay access token for this mailbox, unlinkable to the first by those who
     /// only see tokens. Answer: [`ResponseV1::RelayToken`].
     AccessToken { mailbox: MailboxId },
+    /// Owner: the addresses this relay goes by today. Asked to the relay itself, so that nobody else can send its
+    /// users elsewhere. Answer: [`ResponseV1::Addresses`].
+    Addresses { mailbox: MailboxId },
 }
 
 /// Policy of a capability token, set by the owner.
@@ -244,6 +247,8 @@ pub enum ResponseV1 {
     },
     /// Answer to `Invite`.
     PairingCode { code: String },
+    /// Answer to `Addresses`: ordinary (or onion-only) address, and onion name if there is one besides.
+    Addresses { url: String, onion: Option<String> },
 }
 
 /// Why a request failed.

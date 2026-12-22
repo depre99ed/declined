@@ -795,7 +795,10 @@ impl Hub {
                 let on = live.is_some() && !p.path.stalled;
                 let sees = |k| (on && p.sees(k)) as u8;
                 // Le chemin réel : un appel commencé par le relais a pu passer en direct.
-                let relay = p.relay.filter(|_| !p.open || live.as_ref().is_none_or(|c| !(self.is_direct)(c)));
+                let relay = match &live {
+                    Some(c) if p.open => relayed(c).then_some(p.relay.unwrap_or(false)),
+                    _ => p.relay,
+                };
                 list.push(live.is_some() as u8 | (p.path.stalled as u8) << 1 | sees(CAMERA) << 2 | sees(SCREEN) << 3 | (relay.is_some() as u8) << 4 | (relay == Some(true)) as u8 * 32);
             }
         }

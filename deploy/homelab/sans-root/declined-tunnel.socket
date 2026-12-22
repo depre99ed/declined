@@ -1,0 +1,10 @@
+# Entrée locale pour un tunnel (Tailscale Funnel…) : 127.0.0.1 seulement, invisible du réseau de la maison.
+[Unit]
+Description=Entrée locale du tunnel vers le relais Declined
+
+[Socket]
+ListenStream=127.0.0.1:18943
+NoDelay=yes
+
+[Install]
+WantedBy=sockets.target

@@ -9,6 +9,7 @@
   import { Check, Store } from "../icons";
   import Button from "../components/ui/Button.svelte";
   import DecorPreview from "./DecorPreview.svelte";
+  import WhenNear from "./WhenNear.svelte";
   import { ITEMS, KINDS, itemById, kindLabel } from "./catalog";
   import { creations } from "./creations.svelte";
   import { FIELD, resolve } from "./style.svelte";
@@ -21,7 +22,7 @@
   const mine = $derived(creations.list.filter((m) => m.kind === kind));
   const label = $derived.by(() => {
     if (!current) return "Rien de porté";
-    if (current.startsWith("builtin:")) return itemById(current.slice(8))?.name ?? "Rien de porté";
+    if (current.startsWith("builtin:")) return itemById(current.slice(8))?.name ?? "Décoration retirée de la Boutique";
     return mine.find((m) => "custom:" + m.id === current)?.name ?? "Une de tes créations";
   });
   const options = $derived([...mine.map((m) => ({ value: "custom:" + m.id, name: m.name })), ...ITEMS.filter((i) => i.kind === kind).map((i) => ({ value: "builtin:" + i.id, name: i.name }))]);
@@ -51,7 +52,7 @@
     <div class="grid {kind}" role="group" aria-label={kindLabel(kind)}>
       {#each options as o (o.value)}
         <button type="button" class="opt" class:on={current === o.value} aria-pressed={current === o.value} aria-label={o.name} title={o.name} onclick={() => onpick(kind, current === o.value ? null : o.value)}>
-          <DecorPreview {kind} decor={resolve(o.value, kind, style.custom)} size="sm" play="hover" />
+          <WhenNear><DecorPreview {kind} decor={resolve(o.value, kind, style.custom)} size="sm" play="hover" /></WhenNear>
           {#if current === o.value}<span class="tick"><Check size={12} strokeWidth={3} /></span>{/if}
         </button>
       {/each}

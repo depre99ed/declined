@@ -23,6 +23,7 @@
   import ServerSidebar from "./lib/components/server/ServerSidebar.svelte";
   import ChatView from "./lib/components/chat/ChatView.svelte";
   import VoiceView from "./lib/components/call/VoiceView.svelte";
+  import FloatingStream from "./lib/components/call/FloatingStream.svelte";
   import CallHost from "./lib/components/call/CallHost.svelte";
   import { call } from "./lib/call/call.svelte";
   import QuickSwitcher from "./lib/components/home/QuickSwitcher.svelte";
@@ -122,7 +123,6 @@
 
 <svelte:window onkeydown={globalKeys} />
 <CallHost />
-{#if update.open && update.available}<UpdateModal />{/if}
 
 {#if core.loadError}
   <div class="boot">
@@ -187,6 +187,7 @@
       />
     </div>
   {/if}
+  <FloatingStream />
   {#if ui.profile}<ProfilePopout info={ui.profile} />{/if}
 {/if}
 
@@ -199,6 +200,9 @@
   {#if ui.pendingLink}<ExternalLinkModal href={ui.pendingLink} onclose={() => (ui.pendingLink = null)} />{/if}
   <Toasts />
 {/if}
+
+<!-- En dernier : elle s'ouvre aussi depuis les paramètres, et doit passer devant. -->
+{#if update.open && update.available}<UpdateModal />{/if}
 
 <style>
   .boot {

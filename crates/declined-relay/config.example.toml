@@ -11,6 +11,11 @@ domain = "monrelais.duckdns.org"
 # Ou une prise Unix, quand le relais tourne sans aucun réseau (voir deploy/homelab/sans-root).
 # onion_socket = "/chemin/relais.sock"
 
+# Avec tls = "onion" : adresse https ordinaire du même relais. Les applis sans Tor passent par là, celles qui ont Tor
+# gardent la .onion. Ou bien des ports tenus par `declined-relay porte` (avec cert_path et key_path), ou bien un tunnel
+# (Tailscale Funnel…) qui arrive sur cette machine et passe la main à onion_socket.
+# public_url = "https://monrelais.duckdns.org"
+
 # Port vu depuis Internet (celui que tu rediriges sur ta box).
 # public_port = 443
 

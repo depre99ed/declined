@@ -44,7 +44,7 @@
 </script>
 
 <div class="full" role="dialog" aria-modal="true" aria-label={label} use:trapFocus>
-  <header data-tauri-drag-region><WindowControls /></header>
+  <header><WindowControls /></header>
   <nav class="side scroll-thin" aria-label={label}>
     <div class="nav">
       {#each groups as g, i (i)}

@@ -934,6 +934,7 @@ impl Engine {
             let label = format!("Relais de {}", st.name_of(uid));
             st.relays.push(RelayRec { desc: d.to_string(), label, mailbox: None });
             st.store.put("relays", &st.relays)?;
+            st.store.put("relay_from", &(d.to_string(), uid))?;
             st.direct.clear();
             st.refresh_card()?;
             drop(st);

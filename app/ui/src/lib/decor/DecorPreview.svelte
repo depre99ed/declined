@@ -11,28 +11,27 @@
   import StyledName from "./StyledName.svelte";
   import type { Resolved } from "./style.svelte";
 
-  let { kind, decor, size = "md", play = "always" }: { kind: DecorationKind; decor: Resolved | null; size?: "sm" | "md"; play?: "hover" | "always" | "never" } = $props();
+  let { kind, decor, size = "md", play = "always", width = size === "sm" ? 160 : 320, avatar = size === "sm" ? 56 : 92, line = 42, onready }: { kind: DecorationKind; decor: Resolved | null; size?: "sm" | "md"; play?: "hover" | "always" | "never"; /** Largeur prévue d'une bannière, en px. */ width?: number; /** Avatar qui porte le cadre, en px. */ avatar?: number; /** Hauteur de la ligne qui porte la plaque, en px. */ line?: number; onready?: (ok: boolean) => void } = $props();
   const me = $derived(core.me!);
   const value = $derived(decor?.type === "builtin" ? "builtin:" + decor.item.id : undefined);
-  const px = $derived(size === "sm" ? 56 : 92);
 </script>
 
 <span class="pv {kind} {size}">
   {#if kind === "avatar_frame"}
-    <Avatar src={avatarOf(me)} size={px} frame={decor} {play} alt="" />
+    <Avatar src={avatarOf(me)} size={avatar} frame={decor} {play} alt="" />
   {:else if kind === "name_style"}
     <span class="nm"><StyledName name={me.displayName} decor={{ nameStyle: value, custom: {} }} {play} /></span>
   {:else if kind === "nameplate"}
-    <span class="row">
-      <Nameplate resolved={decor} {play} />
-      <span class="who"><Avatar src={avatarOf(me)} size={32} status="online" alt="" /><span class="ellipsis">{me.displayName}</span></span>
+    <span class="row" class:big={line > 60} style:height="{line}px">
+      <Nameplate resolved={decor} height={line} {play} {onready} />
+      <span class="who"><Avatar src={avatarOf(me)} size={line > 60 ? 40 : 32} status="online" alt="" /><span class="ellipsis">{me.displayName}</span></span>
     </span>
   {:else if kind === "banner"}
-    <span class="ban" style:background={me.bannerColor ?? colorFor(me.username)}>{#if decor}<DecorImage {decor} width={size === "sm" ? 160 : 320} {play} fit="cover" />{/if}</span>
+    <span class="ban" style:background={me.bannerColor ?? colorFor(me.username)}>{#if decor}<DecorImage {decor} {width} {play} fit="cover" {onready} />{/if}</span>
   {:else}
     <span class="card">
       <span class="cb" style:background={me.bannerColor ?? colorFor(me.username)}></span>
-      {#if decor}<EffectLayer {decor} {play} />{/if}
+      {#if decor}<EffectLayer {decor} {play} {onready} />{/if}
       <span class="ca"><Avatar src={avatarOf(me)} size={size === "sm" ? 24 : 40} alt="" /></span>
     </span>
   {/if}
@@ -46,6 +45,9 @@
     width: 100%;
     height: 100%;
     min-width: 0;
+  }
+  .profile_effect {
+    container-type: size;
   }
   .nm {
     max-width: 100%;
@@ -65,9 +67,14 @@
     align-items: center;
     width: 100%;
     max-width: 248px;
-    height: 42px;
     border-radius: var(--r-8);
     background: var(--bg-selected);
+  }
+  .big {
+    max-width: none;
+  }
+  .big .who {
+    padding: 0 16px;
   }
   .who {
     position: relative;
@@ -91,7 +98,8 @@
   .card {
     position: relative;
     display: block;
-    height: 100%;
+    /* La plus grande carte qui tienne dans la case. */
+    width: min(100cqw, 100cqh * 300 / 460);
     aspect-ratio: 300 / 460;
     border-radius: var(--r-8);
     overflow: hidden;

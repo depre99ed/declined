@@ -371,7 +371,7 @@ impl State {
                 // D'un ami, ou sur un relais que j'utilise déjà (celui de qui m'a invité sur un serveur).
                 // Un relais que sa carte annonce déjà : on ne me fait pas contacter n'importe quelle adresse.
                 let known = t.parse::<declined_relay::common::PairingTicket>().is_ok_and(|t| {
-                    self.contacts.get(from).is_some_and(|c| c.card.relays.iter().any(|r| crate::net::RelayDesc::parse(r).is_some_and(|d| d.url == t.relay_url)))
+                    self.contacts.get(from).is_some_and(|c| c.card.relays.iter().any(|r| crate::net::RelayDesc::parse(r).is_some_and(|d| d.same(&crate::net::RelayDesc { url: t.relay_url.clone(), token: None, onion: t.onion.clone() }))))
                 });
                 if t.len() < 1_000 && known && !refused && (rel == Relationship::Friend || self.relays.iter().any(|r| t.contains(&super::mailbox::url_of(&r.desc)))) && self.relays.iter().all(|r| r.mailbox.is_none()) && self.shares_relay_with(from) {
                     self.gift = Some((from.into(), t));

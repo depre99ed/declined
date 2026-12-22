@@ -2,6 +2,8 @@
 <script lang="ts">
   import type { Settings } from "../../api/types";
   import { core } from "../../state/core.svelte";
+  import { ui } from "../../state/ui.svelte";
+  import ConfirmModal from "../ui/ConfirmModal.svelte";
   import Toggle from "../ui/Toggle.svelte";
   import Select from "../ui/Select.svelte";
   import EphemeralSelect from "../ui/EphemeralSelect.svelte";
@@ -14,7 +16,19 @@
   const s = $derived(core.settings!);
   const value = $derived(s[o.key]);
   const off = $derived(o.disabled?.(s) ?? false);
-  const set = (v: unknown) => core.setSettings({ [o.key]: v } as Partial<Settings>);
+  const apply = (v: unknown) => core.setSettings({ [o.key]: v } as Partial<Settings>);
+  let shown = $state(0); // remet l'interrupteur en place après un refus
+  function set(v: unknown) {
+    if (o.key !== "torEnabled" || v || !core.onlyThroughTor) return void apply(v);
+    shown++;
+    ui.openModal(ConfirmModal, {
+      title: "Couper Tor",
+      text: "Ton relais n'est joignable que par Tor. Sans lui, tu ne pourras plus parler à personne : ni messages, ni appels, ni salons vocaux.",
+      confirm: "Couper quand même",
+      danger: true,
+      onconfirm: () => apply(false),
+    });
+  }
 </script>
 
 <Row label={o.label} text={o.text} disabled={off} stack={o.control === "radio"}>
@@ -28,7 +42,7 @@
     {:else if Array.isArray(o.control)}
       <div class="sel"><Select label={o.label} {value} options={o.control} onchange={set} /></div>
     {:else}
-      <Toggle label={o.label} checked={!!value} disabled={off} onchange={set} />
+      {#key shown}<Toggle label={o.label} checked={!!value} disabled={off} onchange={set} />{/key}
     {/if}
   {/snippet}
 </Row>

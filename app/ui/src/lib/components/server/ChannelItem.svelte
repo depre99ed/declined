@@ -80,7 +80,7 @@
           <button
             class="vm"
             type="button"
-            onclick={(e) => ui.openProfile(v.userId, e.currentTarget, "right", server.id)}
+            onclick={(e) => ((e.target as Element).closest(".live") ? call.openStream(v) : ui.openProfile(v.userId, e.currentTarget, "right", server.id))}
             oncontextmenu={(e) => ui.openContextMenu(e, participantMenu(v, server.id), core.displayName(v.userId, server.id))}
           >
             <Avatar src={core.avatarUrl(v.userId)} size={24} speaking={call.isSpeaking(v)} alt="" />
@@ -88,7 +88,7 @@
             <span class="vicons">
               {#if v.directUnavailable}<span use:tooltip={"Pas de liaison avec cette personne"}><CloudOff size={16} /></span>{/if}
               {#if v.video}<Video size={16} />{/if}
-              {#if v.streaming}<span class="live">En direct</span>{/if}
+              {#if v.streaming}<span class="live" use:tooltip={"Regarder le stream"}>En direct</span>{/if}
               {#if v.selfMute || v.serverMute}<MicOff size={16} />{/if}
               {#if v.selfDeaf || v.serverDeaf}<HeadphoneOff size={16} />{/if}
             </span>

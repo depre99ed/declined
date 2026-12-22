@@ -1,75 +1,77 @@
-// Catalogue des décorations livrées avec l'appli : noms et classement seulement (aucun dessin ici).
+// Catalogue des décorations livrées avec l'appli : noms et classement seulement (aucune image ici).
 import type { DecorationKind } from "../api/types";
 import type { Collection, CollectionId, DecorItem } from "./types";
 
-export const KINDS: { kind: DecorationKind; label: string; plural: string }[] = [
-  { kind: "avatar_frame", label: "Cadre d'avatar", plural: "Cadres d'avatar" },
-  { kind: "profile_effect", label: "Effet de profil", plural: "Effets de profil" },
-  { kind: "nameplate", label: "Plaque", plural: "Plaques" },
-  { kind: "name_style", label: "Style de pseudo", plural: "Styles de pseudo" },
-  { kind: "banner", label: "Bannière", plural: "Bannières" },
+export const KINDS: { kind: DecorationKind; label: string; plural: string; short: string }[] = [
+  { kind: "avatar_frame", label: "Cadre d'avatar", plural: "Cadres d'avatar", short: "Cadres" },
+  { kind: "profile_effect", label: "Effet de profil", plural: "Effets de profil", short: "Effets" },
+  { kind: "nameplate", label: "Plaque", plural: "Plaques", short: "Plaques" },
+  { kind: "name_style", label: "Style de pseudo", plural: "Styles de pseudo", short: "Pseudos" },
+  { kind: "banner", label: "Bannière", plural: "Bannières", short: "Bannières" },
 ];
 
 export const COLLECTIONS: Collection[] = [
-  { id: "vepres", name: "Vêpres", about: "Pierre, plomb et lames : du trait fin, blanc os sur noir, un seul rouge.", hero: { banner: "nef", frame: "vesperal", effect: "nuee", nameplate: "grille", nameStyle: "sang" } },
-  { id: "encre", name: "Encre vive", about: "Un pinceau trop chargé, un geste, pas de retouche. Le vermillon signe.", hero: { banner: "mont", frame: "enso", effect: "goutte", nameplate: "trait-sec", nameStyle: "vermillon" } },
-  { id: "tube", name: "Tube cathodique", about: "Gros pixels, phosphore ambre et cartouches qu'on souffle.", hero: { banner: "relief", frame: "serpent", effect: "parasites", nameplate: "niveau-un", nameStyle: "phosphore" } },
-  { id: "fonds", name: "Grands fonds", about: "Là où la seule lumière est celle que les bêtes fabriquent.", hero: { banner: "fosse", frame: "meduse", effect: "banc", nameplate: "lanterne", nameStyle: "plancton" } },
-  { id: "bombe", name: "Bombe", about: "Stickers, coulures et ruban de chantier : collé vite, resté longtemps.", hero: { banner: "palissade", frame: "stickers", effect: "coulures", nameplate: "ruban", nameStyle: "flop" } },
-  { id: "sousbois", name: "Sous-bois", about: "Planches d'herbier : fougères, ronces et champignons, dessinés à la feuille près.", hero: { banner: "clairiere", frame: "fougeres", effect: "feuilles", nameplate: "rosee", nameStyle: "mousse" } },
-  { id: "celeste", name: "Cabinet céleste", about: "Laiton gradué, cartes du ciel et rouages qui tournent à l'heure.", hero: { banner: "planetaire", frame: "astrolabe", effect: "constellations", nameplate: "ecliptique", nameStyle: "laiton" } },
-  { id: "temps", name: "Gros temps", about: "Fronts froids, foudre et pluie battante, vus depuis la carte météo.", hero: { banner: "cellule", frame: "foudre", effect: "averse", nameplate: "isobares", nameStyle: "arc" } },
+  { id: "asile", name: "Asile abandonné", about: "Peinture qui pèle, sangles usées et un dernier néon qui tient encore.", notice: "Images sanglantes", hero: { banner: "couloir", frame: "sangles", effect: "visiteurs", nameplate: "neon-mourant", nameStyle: "dossier" } },
+  { id: "rituel", name: "Rituel occulte", about: "Les planches d'un grimoire taché de cire : craie, os et bougies noires.", notice: "Images sanglantes", hero: { banner: "cercle", frame: "bougies", effect: "fumee-et-papillons", nameplate: "sceau-de-cire", nameStyle: "rubrique" } },
+  { id: "satanique", name: "Neuvième cercle", about: "Huile sombre, cornes et chair à vif, éclairées par la fosse.", notice: "Images sanglantes", hero: { banner: "trone", frame: "cornes", effect: "fosse-aux-mains", nameplate: "regard-du-bouc", nameStyle: "tison" } },
+  { id: "cimetiere", name: "Cimetière gothique", about: "Pierres penchées et brume basse, photographiées à la pleine lune.", hero: { banner: "cathedrale", frame: "lierre-et-corbeaux", effect: "brume", nameplate: "lune-et-croix", nameStyle: "epitaphe" } },
+  { id: "video", name: "Vidéo maudite", about: "Une cassette sans étiquette, une caméra d'escalier et quelqu'un au plafond.", hero: { banner: "camera-quatre", frame: "bande-magnetique", effect: "neige", nameplate: "signal-perdu", nameStyle: "trainee" } },
+  { id: "foret", name: "Forêt maudite", about: "Encre noire et lavis : des bois où quelque chose se tient entre les troncs.", hero: { banner: "lisiere", frame: "ramures", effect: "racines", nameplate: "regards", nameStyle: "troncs" } },
+  { id: "machine", name: "Chair et métal", about: "Aérographe gris froid : vertèbres, câbles et tendons soudés ensemble.", notice: "Images sanglantes", hero: { banner: "matrice", frame: "vertebres", effect: "tuyaux", nameplate: "pompe", nameStyle: "suture" } },
 ];
 
 const c = (collection: CollectionId, kind: DecorationKind, list: [id: string, name: string, tint?: string][]): DecorItem[] =>
   list.map(([id, name, tint]) => ({ id, name, kind, collection, tint }));
 
+// Identifiants retirés : encore portés par d'anciens profils, où ils n'affichent plus rien.
+// Ne JAMAIS les reprendre pour une autre décoration.
+//   arc argent astrolabe averse balayage banc bombage brasier carpes carte-du-ciel carte-meteo cellule
+//   cercle-de-fees champignons clairiere constellations corail coulures couronne cumulus decalage derive
+//   ecliptique ecorce enso ephemeride epines feuilles flop fosse foudre fougeres front givre goutte griffes
+//   grille herbier isobares laiton lames lanterne lavis lunaison marqueur meduse mire mont mousse nef niveau-un
+//   nuee palissade parasites phalenes phases phosphore plancton planetaire poste poudrerie relief ressac ronces
+//   rosace rosee ruban sang sceau serpent stickers tentacules trait-sec vermillon vesperal
 export const ITEMS: DecorItem[] = [
   // Cadres
-  ...c("vepres", "avatar_frame", [["vesperal", "Vespéral"], ["rosace", "Rosace"], ["lames", "Lames"]]),
-  ...c("encre", "avatar_frame", [["enso", "Ensō"], ["carpes", "Deux carpes"], ["griffes", "Coups de griffe"]]),
-  ...c("tube", "avatar_frame", [["serpent", "Serpent"], ["brasier", "Brasier 8 bits"], ["poste", "Vieux poste"]]),
-  ...c("fonds", "avatar_frame", [["meduse", "Méduse"], ["tentacules", "Tentacules"]]),
-  ...c("bombe", "avatar_frame", [["stickers", "Planche de stickers"], ["couronne", "Couronne"]]),
-  ...c("sousbois", "avatar_frame", [["fougeres", "Fougères"], ["ronces", "Ronces"], ["cercle-de-fees", "Cercle de fées"]]),
-  ...c("celeste", "avatar_frame", [["astrolabe", "Astrolabe"], ["phases", "Phases"]]),
-  ...c("temps", "avatar_frame", [["foudre", "Foudre"], ["cumulus", "Averse locale"]]),
+  ...c("asile", "avatar_frame", [["sangles", "Sangles"], ["carrelage", "Carrelage"], ["barbeles", "Barbelés"], ["seringues", "Seringues"]]),
+  ...c("rituel", "avatar_frame", [["bougies", "Bougies noires"], ["ossuaire", "Ossuaire"], ["oeil-de-la-main", "L'œil dans la main"], ["poupee-et-epingles", "Poupée et épingles"]]),
+  ...c("satanique", "avatar_frame", [["cornes", "Cornes"], ["crocs", "Crocs"], ["braises", "Braises"], ["griffes-du-demon", "Griffes du démon"]]),
+  ...c("cimetiere", "avatar_frame", [["fer-forge", "Fer forgé"], ["ailes-de-pierre", "Ailes de pierre"], ["lierre-et-corbeaux", "Lierre et corbeaux"], ["couronne-mortuaire", "Couronne mortuaire"]]),
+  ...c("video", "avatar_frame", [["bande-magnetique", "Bande magnétique"], ["ecran-brise", "Écran brisé"], ["visages", "Visages"], ["cassette", "Cassette"]]),
+  ...c("foret", "avatar_frame", [["ramures", "Ramures"], ["brindilles-et-os", "Brindilles et os"], ["ecorce-aux-yeux", "L'écorce aux yeux"]]),
+  ...c("machine", "avatar_frame", [["vertebres", "Vertèbres"], ["cables-et-tendons", "Câbles et tendons"], ["machoire", "Mâchoire"]]),
   // Effets
-  ...c("vepres", "profile_effect", [["nuee", "Nuée"]]),
-  ...c("encre", "profile_effect", [["goutte", "Goutte à goutte"]]),
-  ...c("tube", "profile_effect", [["parasites", "Parasites"], ["phalenes", "Phalènes"]]),
-  ...c("fonds", "profile_effect", [["banc", "Banc de poissons"], ["derive", "Dérive"]]),
-  ...c("bombe", "profile_effect", [["coulures", "Coulures"]]),
-  ...c("sousbois", "profile_effect", [["feuilles", "Feuilles mortes"]]),
-  ...c("celeste", "profile_effect", [["constellations", "Constellations"]]),
-  ...c("temps", "profile_effect", [["averse", "Averse"], ["poudrerie", "Poudrerie"]]),
+  ...c("asile", "profile_effect", [["visiteurs", "Visiteurs"]]),
+  ...c("rituel", "profile_effect", [["fumee-et-papillons", "Fumée et papillons"]]),
+  ...c("satanique", "profile_effect", [["fosse-aux-mains", "La fosse aux mains"]]),
+  ...c("cimetiere", "profile_effect", [["brume", "Brume"]]),
+  ...c("video", "profile_effect", [["neige", "Neige"]]),
+  ...c("foret", "profile_effect", [["racines", "Racines"]]),
+  ...c("machine", "profile_effect", [["tuyaux", "Tuyaux"]]),
   // Plaques
-  ...c("vepres", "nameplate", [["grille", "Grille", "#1d1a1b"], ["epines", "Épines", "#2a0c10"]]),
-  ...c("encre", "nameplate", [["trait-sec", "Trait sec", "#1b1a18"], ["sceau", "Sceau", "#2b0f09"]]),
-  ...c("tube", "nameplate", [["niveau-un", "Niveau 1", "#14202e"], ["balayage", "Balayage", "#231804"]]),
-  ...c("fonds", "nameplate", [["lanterne", "Lanterne", "#06202b"], ["ressac", "Ressac", "#07222e"]]),
-  ...c("bombe", "nameplate", [["ruban", "Ruban", "#211c04"], ["bombage", "Bombage", "#1c2207"]]),
-  ...c("sousbois", "nameplate", [["rosee", "Rosée", "#101c13"], ["champignons", "Champignons", "#231509"]]),
-  ...c("celeste", "nameplate", [["ecliptique", "Écliptique", "#141826"], ["lunaison", "Lunaison", "#12141c"]]),
-  ...c("temps", "nameplate", [["isobares", "Isobares", "#101b24"], ["front", "Front orageux", "#151d25"]]),
+  ...c("asile", "nameplate", [["neon-mourant", "Néon mourant", "#10171a"], ["traces-de-mains", "Traces de mains", "#141a18"], ["camisole", "Camisole", "#161a17"]]),
+  ...c("rituel", "nameplate", [["sceau-de-cire", "Sceau de cire", "#1c100c"], ["procession", "Procession", "#17130e"], ["grimoire", "Grimoire", "#18120d"]]),
+  ...c("satanique", "nameplate", [["regard-du-bouc", "Regard du bouc", "#1a0b07"], ["coeur-cloue", "Cœur cloué", "#1c0a08"], ["pentacle", "Pentacle", "#1a0907"]]),
+  ...c("cimetiere", "nameplate", [["lune-et-croix", "Lune et croix", "#121519"], ["main-de-marbre", "Main de marbre", "#131415"], ["lanterne-funeraire", "Lanterne funéraire", "#12151a"]]),
+  ...c("video", "nameplate", [["signal-perdu", "Signal perdu", "#101418"], ["judas", "Judas", "#12110e"], ["derriere-toi", "Derrière toi", "#0f1213"]]),
+  ...c("foret", "nameplate", [["regards", "Regards", "#0f1312"], ["totems", "Totems", "#131412"]]),
+  ...c("machine", "nameplate", [["pompe", "La pompe", "#121417"], ["oeil-mecanique", "Œil mécanique", "#101214"]]),
   // Styles de pseudo
-  ...c("vepres", "name_style", [["sang", "Sang"], ["argent", "Argent"]]),
-  ...c("encre", "name_style", [["vermillon", "Vermillon"], ["lavis", "Lavis"]]),
-  ...c("tube", "name_style", [["phosphore", "Phosphore"], ["decalage", "Décalage"]]),
-  ...c("fonds", "name_style", [["plancton", "Plancton"], ["corail", "Corail"]]),
-  ...c("bombe", "name_style", [["flop", "Flop"], ["marqueur", "Marqueur"]]),
-  ...c("sousbois", "name_style", [["mousse", "Mousse"], ["ecorce", "Écorce"]]),
-  ...c("celeste", "name_style", [["laiton", "Laiton"], ["ephemeride", "Éphéméride"]]),
-  ...c("temps", "name_style", [["arc", "Arc électrique"], ["givre", "Givre"]]),
+  ...c("asile", "name_style", [["dossier", "Dossier"], ["ongles", "Ongles"]]),
+  ...c("rituel", "name_style", [["rubrique", "Rubrique"], ["taille-douce", "Taille-douce"]]),
+  ...c("satanique", "name_style", [["tison", "Tison"], ["saignee", "Saignée"]]),
+  ...c("cimetiere", "name_style", [["epitaphe", "Épitaphe"], ["feu-follet", "Feu follet"]]),
+  ...c("video", "name_style", [["trainee", "Traînée"], ["temoin", "Témoin rouge"]]),
+  ...c("foret", "name_style", [["troncs", "Entre les troncs"], ["branche-morte", "Branche morte"]]),
+  ...c("machine", "name_style", [["suture", "Suture"], ["acier", "Acier froid"]]),
   // Bannières
-  ...c("vepres", "banner", [["nef", "La nef"]]),
-  ...c("encre", "banner", [["mont", "Mont et soleil"]]),
-  ...c("tube", "banner", [["relief", "Relief vectoriel"], ["mire", "Mire"]]),
-  ...c("fonds", "banner", [["fosse", "La fosse"]]),
-  ...c("bombe", "banner", [["palissade", "Palissade"]]),
-  ...c("sousbois", "banner", [["clairiere", "Clairière"], ["herbier", "Herbier"]]),
-  ...c("celeste", "banner", [["planetaire", "Planétaire"], ["carte-du-ciel", "Carte du ciel"]]),
-  ...c("temps", "banner", [["cellule", "Cellule orageuse"], ["carte-meteo", "Carte météo"]]),
+  ...c("asile", "banner", [["couloir", "Le couloir"], ["cellule-capitonnee", "Cellule capitonnée"], ["morgue", "La morgue"]]),
+  ...c("rituel", "banner", [["cercle", "Le cercle"], ["cabinet", "Le cabinet"], ["autel", "L'autel"]]),
+  ...c("satanique", "banner", [["trone", "Le trône"], ["gueule", "La gueule"], ["cathedrale-de-chair", "Cathédrale de chair"]]),
+  ...c("cimetiere", "banner", [["cathedrale", "La cathédrale"], ["ange", "L'ange"], ["crypte", "La crypte"]]),
+  ...c("video", "banner", [["camera-quatre", "Caméra 4"], ["salon", "Le salon"], ["vision-nocturne", "Vision nocturne"]]),
+  ...c("foret", "banner", [["lisiere", "La lisière"], ["bete", "La bête"]]),
+  ...c("machine", "banner", [["matrice", "La matrice"], ["nef-vertebrale", "Nef vertébrale"]]),
 ];
 
 // Map (et non objet) : un identifiant reçu d'un autre appareil ne peut jamais tomber sur « constructor » & co.

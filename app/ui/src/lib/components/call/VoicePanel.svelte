@@ -10,6 +10,7 @@
   import SoundboardButton from "./SoundboardButton.svelte";
   import Popout from "../ui/Popout.svelte";
   import QualityPopout from "./QualityPopout.svelte";
+  import NoisePopout from "./NoisePopout.svelte";
   import ScreenShareModal from "./ScreenShareModal.svelte";
   import SignalBars from "./SignalBars.svelte";
 
@@ -28,6 +29,7 @@
   const camLabel = $derived(call.camera ? "Couper la caméra" : "Activer la caméra");
   const shareLabel = $derived(call.screen ? "Options du partage" : "Partager l'écran");
   let anchor = $state<HTMLButtonElement>();
+  let noiseBtn = $state<HTMLButtonElement>();
   const share = () => ui.openModal(ScreenShareModal);
 
   function open() {
@@ -44,7 +46,7 @@
       <span class="t {tone}" role="status">{title}</span>
       <span class="s ellipsis">{call.title}{server ? ` / ${server.name}` : ""}</span>
     </button>
-    <button class="ic" class:on={ns} type="button" aria-pressed={ns} aria-label="Suppression du bruit" use:tooltip={ns ? "Suppression du bruit activée" : "Suppression du bruit désactivée"} onclick={() => call.toggleNoise()}><AudioLines size={20} /></button>
+    <button class="ic" class:on={ns} type="button" bind:this={noiseBtn} aria-label="Suppression du bruit" aria-haspopup="dialog" aria-expanded={ui.popout === "noise"} use:tooltip={ui.popout === "noise" ? null : ns ? "Suppression du bruit activée" : "Suppression du bruit désactivée"} onclick={() => ui.togglePopout("noise")}><AudioLines size={20} /></button>
     <button class="ic hang" type="button" aria-label="Se déconnecter" use:tooltip={"Se déconnecter"} onclick={() => call.hangUp()}><Phone size={20} fill="currentColor" /></button>
   </div>
   <div class="row">
@@ -56,6 +58,9 @@
   </div>
 </div>
 
+{#if ui.popout === "noise"}
+  <Popout anchor={noiseBtn} side="top" align="start" gap={12} label="Suppression du bruit" onclose={() => (ui.popout = null)}><NoisePopout /></Popout>
+{/if}
 {#if ui.popout === "quality"}
   <Popout {anchor} side="top" align="start" gap={12} label="Détails de la liaison" onclose={() => (ui.popout = null)}><QualityPopout /></Popout>
 {/if}

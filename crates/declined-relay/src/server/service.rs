@@ -983,6 +983,11 @@ impl MailboxService {
                 self.persist().await?;
                 ResponseV1::Ok
             }
+            R::Addresses { mailbox } => {
+                self.lock().owned(&mailbox, &remote)?;
+                let cfg = &self.inner.cfg;
+                ResponseV1::Addresses { url: cfg.advertised_url(cfg.https_bind.port()), onion: cfg.advertised_onion() }
+            }
             R::AccessToken { mailbox } => {
                 let relay_token: [u8; 32] = random_bytes();
                 {

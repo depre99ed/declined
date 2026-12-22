@@ -161,7 +161,14 @@ impl Engine {
         let url = t.relay_url.clone();
         let desc = |token: String| RelayDesc { url: t.relay_url.clone(), token: Some(token), onion: t.onion.clone() };
         let Some(reach) = desc(String::new()).address(self.tor()) else { return Err(TOR_ONLY.into()) };
-        if self.st.lock().await.relays.iter().filter(|r| RelayDesc::parse(&r.desc).is_none_or(|x| x.url != url)).count() >= 3 {
+        // Mon relais a gagné une adresse ordinaire : je garde ma boîte et mes messages, la ligne ne sert pas.
+        if !lent && self.upgrade_relay(&desc(String::new()), *t.mailbox_node.as_bytes()).await? {
+            let st = self.st.lock().await;
+            let r = st.relays.iter().find(|r| url_of(&r.desc) == url.to_string()).ok_or(Fail::from("relais"))?;
+            return Ok(view_relay(r, None, None));
+        }
+        let same = |r: &RelayRec| RelayDesc::parse(&r.desc).is_some_and(|x| x.same(&desc(String::new())));
+        if self.st.lock().await.relays.iter().filter(|r| !same(r)).count() >= 3 {
             return Err("Trois relais au maximum : retires-en un d'abord.".into());
         }
         // Avant d'avoir le vrai jeton, le code d'appairage ouvre le relais. Une boîte prêtée arrive sur un relais
@@ -218,7 +225,7 @@ impl Engine {
             return Err("boîte déjà là".into());
         }
         let d = desc.to_string();
-        st.relays.retain(|r| RelayDesc::parse(&r.desc).is_none_or(|x| x.url != desc.url));
+        st.relays.retain(|r| RelayDesc::parse(&r.desc).is_none_or(|x| !x.same(&desc)));
         // Une seule boîte aux lettres : la plus récente.
         for r in &mut st.relays {
             r.mailbox = None;
@@ -239,6 +246,85 @@ impl Engine {
             self.renew_net().await?;
         }
         Ok(v)
+    }
+
+    /// Un de mes relais n'était joignable que par Tor et `new` lui donne une adresse ordinaire : la prend si elle
+    /// mène bien à lui (`node`, sa boîte aux lettres, le prouve par sa clé). Rend `false` si rien n'est à changer.
+    async fn upgrade_relay(self: &Arc<Self>, new: &RelayDesc, node: [u8; 32]) -> Res<bool> {
+        let better = |s: &str| RelayDesc::parse(s).and_then(|d| d.with_address_of(new));
+        let Some(mut probe) = self.st.lock().await.relays.iter().find_map(|r| better(&r.desc)) else { return Ok(false) };
+        // Avec Tor aussi, c'est l'adresse ordinaire qu'on vérifie, par une sortie de Tor.
+        probe.onion = None;
+        let Some(reach) = probe.address(self.tor()) else { return Ok(false) };
+        let hidden = self.net().is_hidden() && !self.tor();
+        let (net, _rx) = Net::start(rand::random(), NetOptions { relays: vec![probe], tor_proxy: self.tor_proxy.clone(), hidden, ..Default::default() }).await?;
+        let addr = MailboxAddr { relay_url: reach, node: EndpointId::from_bytes(&node).map_err(e)? };
+        let join = async {
+            while MailboxClient::connect(net.endpoint(), &addr).await.is_err() {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        };
+        let ok = tokio::time::timeout(Duration::from_secs(if self.tor() { 60 } else { 15 }), join).await.is_ok();
+        let _ = tokio::time::timeout(Duration::from_secs(3), net.shutdown()).await;
+        if !ok {
+            return Ok(false);
+        }
+        {
+            let mut st = self.st.lock().await;
+            for r in &mut st.relays {
+                if let Some(d) = better(&r.desc) {
+                    r.desc = d.to_string();
+                }
+                if let Some(m) = &mut r.mailbox {
+                    if let Some(d) = better(&m.relay) {
+                        m.relay = d.to_string();
+                    }
+                }
+            }
+            st.store.put("relays", &st.relays)?;
+            st.refresh_card()?;
+            for u in st.everyone() {
+                st.share_mailbox(&u);
+            }
+        }
+        *self.owner.lock().await = None;
+        self.renew_net().await?;
+        Ok(true)
+    }
+
+    /// Mon relais, connu par Tor seulement, a-t-il gagné une adresse ordinaire ? Je ne crois que lui, ou la personne
+    /// qui me l'a donné si je n'y ai pas de boîte. N'importe quel autre ami pourrait m'envoyer chez lui.
+    async fn follow_relays(self: &Arc<Self>) {
+        let (mine, giver) = {
+            let st = self.st.lock().await;
+            let only = |r: &&RelayRec| RelayDesc::parse(&r.desc).is_some_and(|d| d.tor_only());
+            let Some(r) = st.relays.iter().find(only) else { return };
+            (r.clone(), st.store.get::<(String, Uid)>("relay_from").ok().flatten())
+        };
+        let found = match &mine.mailbox {
+            Some(m) => {
+                let Ok((c, id)) = self.owner_client().await else { return };
+                match tokio::time::timeout(Duration::from_secs(10), c.addresses(id)).await {
+                    Ok(Ok((url, onion))) => RelayDesc::parse(&format!("{url}##{}", onion.unwrap_or_default())).map(|d| (d, m.node)),
+                    _ => return,
+                }
+            }
+            None => {
+                let st = self.st.lock().await;
+                giver.filter(|(desc, _)| *desc == mine.desc).and_then(|(_, uid)| {
+                    let c = st.contacts.get(&uid)?;
+                    let old = RelayDesc::parse(&mine.desc)?;
+                    let new = c.card.relays.iter().filter_map(|r| RelayDesc::parse(r)).find(|d| old.with_address_of(d).is_some())?;
+                    Some((new, c.rec.mailbox.as_ref()?.relay_node_id))
+                })
+            }
+        };
+        if let Some((new, node)) = found.filter(|(d, _)| !d.tor_only()) {
+            match self.upgrade_relay(&new, node).await {
+                Ok(done) => tracing::info!("nouvelle adresse de relais : {done}"),
+                Err(x) => tracing::warn!("nouvelle adresse de relais : {x}"),
+            }
+        }
     }
 
     pub async fn remove_relay(&self, url: &str) -> Res<()> {
@@ -325,7 +411,19 @@ impl Engine {
     }
 
     async fn depositor(&self, mb: &MailboxAddress) -> Res<MailboxClient> {
-        self.depositors.client(mb).await
+        self.depositors.client(&self.reachable(mb).await).await
+    }
+
+    /// Boîte annoncée par la seule adresse Tor d'un relais que je connais aussi sous son adresse ordinaire.
+    async fn reachable(&self, mb: &MailboxAddress) -> MailboxAddress {
+        let mut mb = mb.clone();
+        if let Some(d) = RelayDesc::parse(&mb.relay).filter(|d| d.tor_only() && !self.tor()) {
+            let st = self.st.lock().await;
+            if let Some(b) = st.relays.iter().filter_map(|r| RelayDesc::parse(&r.desc)).find_map(|m| d.with_address_of(&m)) {
+                mb.relay = b.to_string();
+            }
+        }
+        mb
     }
 
     pub async fn deposit_raw(&self, mb: &MailboxAddress, id: [u8; 16], wants_ack: bool, items: Vec<Vec<u8>>) -> Res<()> {
@@ -338,7 +436,7 @@ impl Engine {
     }
 
     async fn deposit_env(&self, mb: &MailboxAddress, env: Envelope) -> Res<()> {
-        self.depositors.deposit(mb, env).await
+        self.depositors.deposit(&self.reachable(mb).await, env).await
     }
 
     /// Dépose la file d'attente d'une personne absente dans sa boîte aux lettres.
@@ -458,6 +556,7 @@ impl Engine {
     pub(crate) async fn mailbox_loop(self: Arc<Self>) {
         let mut wait = 1;
         let mut renewed: Option<Instant> = None;
+        let mut followed = Instant::now();
         loop {
             tokio::time::sleep(Duration::from_secs(wait)).await;
             // Mon relais refuse un jeton d'avant, gardé par la liaison : un réseau neuf présente le bon.
@@ -466,6 +565,10 @@ impl Engine {
                 if let Err(x) = self.renew_net().await {
                     tracing::warn!("réseau : {x}");
                 }
+            }
+            if followed.elapsed() > Duration::from_secs(20) {
+                self.follow_relays().await;
+                followed = Instant::now();
             }
             let gift = self.st.lock().await.gift.take();
             if let Some((from, ticket)) = gift {

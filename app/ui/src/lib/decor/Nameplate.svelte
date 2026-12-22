@@ -4,14 +4,14 @@
   import DecorImage from "./DecorImage.svelte";
   import { worn, type Resolved } from "./style.svelte";
 
-  let { decor, resolved, height = 42, play = "hover" }: { decor?: ProfileStyle | null; resolved?: Resolved | null; height?: number; play?: "hover" | "always" | "never" } = $props();
+  let { decor, resolved, height = 42, play = "hover", onready }: { decor?: ProfileStyle | null; resolved?: Resolved | null; height?: number; play?: "hover" | "always" | "never"; onready?: (ok: boolean) => void } = $props();
   const r = $derived(resolved !== undefined ? resolved : worn(decor, "nameplate"));
   const tint = $derived(r?.type === "builtin" ? r.item.tint : undefined);
 </script>
 
 {#if r}
   <span class="plate" style:--tint={tint ?? "transparent"} style:--h="{height}px" aria-hidden="true">
-    <span class="art"><DecorImage decor={r} width={height * 4} {play} fit="cover" /></span>
+    <span class="art"><DecorImage decor={r} width={height * 4} {play} fit="cover" {onready} /></span>
   </span>
 {/if}
 
@@ -47,8 +47,8 @@
   /* Ligne étroite (zone utilisateur, vignettes) : le dessin se retire davantage sous le nom. */
   @container (max-width: 220px) {
     .art {
-      -webkit-mask-image: linear-gradient(90deg, transparent 55%, #000 88%);
-      mask-image: linear-gradient(90deg, transparent 55%, #000 88%);
+      -webkit-mask-image: linear-gradient(90deg, transparent 62%, #000 100%);
+      mask-image: linear-gradient(90deg, transparent 62%, #000 100%);
     }
   }
 </style>

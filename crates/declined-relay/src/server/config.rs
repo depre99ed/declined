@@ -130,6 +130,12 @@ pub struct Config {
     /// without any network). Linux only.
     #[serde(default)]
     pub onion_socket: Option<PathBuf>,
+    /// With `tls = "onion"`: ordinary HTTPS address of this same relay. Apps without Tor use it; those with Tor keep
+    /// the onion address. Reached either through the ports held by `declined-relay porte` (with `cert_path` and `key_path`), or
+    /// through a tunnel (Tailscale Funnel, reverse proxy…) that ends TLS here and hands plain HTTP to `onion_socket`.
+    /// E.g. `https://monrelais.duckdns.org` or `https://maison.exemple.ts.net:10000`.
+    #[serde(default)]
+    pub public_url: Option<String>,
     /// Port seen from the Internet (the one forwarded on the router). Default 443.
     #[serde(default = "d_public_port")]
     pub public_port: u16,
@@ -221,6 +227,7 @@ impl Config {
             onion: None,
             onion_bind: "127.0.0.1:0".parse().expect("valid"),
             onion_socket: None,
+            public_url: None,
             public_port: 0,
             https_bind: "127.0.0.1:0".parse().expect("valid"),
             quic_discovery: false,
@@ -257,6 +264,15 @@ impl Config {
         let bad = |m: &str| Err(ConfigError::Invalid(m.to_owned()));
         if self.onion.as_ref().is_some_and(|o| !crate::common::is_onion(o)) {
             return bad("`onion` doit être une adresse .onion v3 (56 caractères + .onion)");
+        }
+        if let Some(t) = &self.public_url {
+            let ok = t.parse::<iroh::RelayUrl>().is_ok_and(|u| u.scheme() == "https" && matches!(u.path(), "" | "/") && u.query().is_none() && u.username().is_empty() && u.host_str().is_some_and(|h| h.contains('.')));
+            if !ok {
+                return bad("`public_url` doit être une adresse https simple (ex. https://maison.exemple.ts.net:10000)");
+            }
+            if self.tls != TlsMode::Onion {
+                return bad("`public_url` ne sert qu'avec `tls = \"onion\"`");
+            }
         }
         let d = self.host();
         if d.is_empty()
@@ -364,6 +380,16 @@ impl Config {
         }
     }
 
+    /// Address printed in pairing lines: the ordinary one when there is one, else [`Self::public_url`].
+    pub fn advertised_url(&self, bound_port: u16) -> String {
+        self.public_url.clone().unwrap_or_else(|| self.public_url(bound_port))
+    }
+
+    /// Onion address to print next to it, when it is not already the main address.
+    pub fn advertised_onion(&self) -> Option<String> {
+        self.onion.clone().filter(|_| self.tls != TlsMode::Onion || self.public_url.is_some())
+    }
+
     /// URL used by the relay's own mailbox endpoint to reach the relay through loopback.
     pub fn internal_url(&self, bound_port: u16) -> String {
         match self.tls {
@@ -418,6 +444,14 @@ mod tests {
         assert_eq!(c.internal_url(8080), format!("http://{onion}:8080"));
         assert!(Config::parse(&ok.replace("quic_discovery = false\n", "")).is_err());
         assert!(Config::parse("tls = \"onion\"\nquic_discovery = false\n").is_err());
+        // Adresse ordinaire en plus : les deux adresses sont annoncées, l'intérieur ne change pas.
+        assert_eq!((c.advertised_url(8080), c.advertised_onion()), (format!("http://{onion}"), None));
+        let t = Config::parse(&format!("{ok}public_url = \"https://maison.exemple.ts.net:10000\"\n")).unwrap();
+        assert_eq!((t.advertised_url(8080), t.advertised_onion()), ("https://maison.exemple.ts.net:10000".into(), Some(onion.clone())));
+        assert_eq!((t.public_url(8080), t.internal_url(8080)), (c.public_url(8080), c.internal_url(8080)));
+        for bad in ["http://maison.exemple.ts.net", "https://maison.exemple.ts.net/x", "https://a:b@maison.exemple", "maison"] {
+            assert!(Config::parse(&format!("{ok}public_url = \"{bad}\"\n")).is_err(), "{bad}");
+        }
         assert!(Config::parse("quic_discovery = false\n").is_err());
         // Both addresses: the public one stays the name of the relay.
         let c = Config::parse(&format!("domain = \"a.b\"\nonion = \"{onion}\"\n")).unwrap();

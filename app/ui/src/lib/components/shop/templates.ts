@@ -39,6 +39,7 @@ function sniff(b: Uint8Array): { ok: boolean; animated: boolean } {
     for (let i = 0; i + 9 < b.length && frames < 2; i++) if (b[i] === 0x21 && b[i + 1] === 0xf9 && b[i + 2] === 4) frames++;
     return { ok: true, animated: frames > 1 };
   }
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return { ok: true, animated: false }; // JPEG
   if (text(b, 0, 4) === "RIFF" && text(b, 8, 4) === "WEBP") return { ok: true, animated: text(b, 12, 4) === "VP8X" && (b[20] & 2) !== 0 };
   return { ok: false, animated: false };
 }
@@ -49,7 +50,7 @@ const mo = (n: number) => (n / 1024 / 1024).toFixed(1).replace(".", ",");
 export async function check(file: File, kind: CustomKind): Promise<Checked> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const { ok, animated } = sniff(bytes);
-  if (!ok) throw new Error("Format non pris en charge. Choisis une image PNG, APNG, GIF ou WebP.");
+  if (!ok) throw new Error("Format non pris en charge. Choisis une image PNG, JPEG, APNG, GIF ou WebP.");
   if (animated && file.size > MAX_ANIMATED) throw new Error(`Animation trop lourde : ${mo(file.size)} Mo pour 1 Mo au maximum. Réduis sa taille ou son nombre d'images.`);
   const url = URL.createObjectURL(file);
   try {

@@ -245,6 +245,14 @@ impl MailboxClient {
         }
     }
 
+    /// Owner: address the relay goes by, and its onion name if it has one besides.
+    pub async fn addresses(&self, mailbox: MailboxId) -> Result<(String, Option<String>)> {
+        match self.call(RequestV1::Addresses { mailbox }).await? {
+            ResponseV1::Addresses { url, onion } => Ok((url, onion)),
+            _ => Err(ClientError::Unexpected),
+        }
+    }
+
     /// Owner: one page of complete blobs with `seq > after_seq`. Returns `(blobs, more)`.
     pub async fn list(
         &self,

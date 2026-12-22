@@ -7,7 +7,7 @@
   import { liveLayers, stillImage, type LiveLayer } from "./render";
   import type { Resolved } from "./style.svelte";
 
-  let { decor, width, play = "hover", fit = "fill" }: { decor: Resolved; width: number; play?: "hover" | "always" | "never"; fit?: "fill" | "cover" | "contain" } = $props();
+  let { decor, width, play = "hover", fit = "fill", onready }: { decor: Resolved; width: number; play?: "hover" | "always" | "never"; fit?: "fill" | "cover" | "contain"; onready?: (ok: boolean) => void } = $props();
 
   const id = $derived(decor.type === "builtin" ? decor.item.id : null);
   let el = $state<HTMLSpanElement>();
@@ -50,7 +50,17 @@
     live = null;
     if (!want) return;
     let stale = false;
-    stillImage(want, w).then((u) => !stale && (still = u), fail);
+    stillImage(want, w).then(
+      (u) => {
+        if (stale) return;
+        still = u;
+        onready?.(!!u);
+      },
+      (e) => {
+        fail(e);
+        if (!stale) onready?.(false);
+      },
+    );
     return () => (stale = true);
   });
   $effect(() => {
@@ -59,6 +69,13 @@
     let stale = false;
     liveLayers(want, width).then((l) => !stale && l && (live = l), fail);
     return () => (stale = true);
+  });
+
+  // Hors de l'écran depuis un moment : l'image fixe suffit, les calques sont rendus au système.
+  $effect(() => {
+    if (visible || !live) return;
+    const t = setTimeout(() => (live = null), 4000);
+    return () => clearTimeout(t);
   });
 
   // Mouvement par l'API Web Animations : créé une fois, puis mis en pause ou relancé.

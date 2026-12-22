@@ -1,6 +1,6 @@
 # Relais Declined, sans droits d'administrateur et SANS RÉSEAU : il n'a que sa propre boucle locale. Les
-# visiteurs arrivent par une prise Unix, dans un dossier partagé avec Tor seulement. Piraté, il ne pourrait
-# joindre ni Internet, ni la maison, ni lire le dossier personnel.
+# visiteurs arrivent par des prises Unix, que lui passent Tor et la porte publique (declined-porte.service). Il ne
+# doit JAMAIS recevoir une prise réseau de la machine : même sans réseau, il pourrait la retourner vers la maison.
 [Unit]
 Description=Relais Declined (boîte aux lettres chiffrée)
 
@@ -15,7 +15,9 @@ PrivateDevices=yes
 PrivateMounts=yes
 ProtectSystem=strict
 ProtectHome=tmpfs
-BindReadOnlyPaths=%h/declined-relais/bin %h/declined-relais/config.toml
+# Rien de ce que d'autres programmes laissent à portée : prises de Tailscale et de D-Bus, disques montés.
+TemporaryFileSystem=/run:ro /srv:ro /mnt:ro /media:ro /opt:ro
+BindReadOnlyPaths=%h/declined-relais/bin %h/declined-relais/config.toml -%h/declined-relais/certificat
 BindPaths=%h/declined-relais/donnees %h/declined-relais/porte
 ProtectProc=invisible
 ProcSubset=pid
@@ -25,8 +27,6 @@ ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
 NoNewPrivileges=yes
-# Si ce compte pilote Docker ou Podman, leur prise vaudrait un accès administrateur.
-InaccessiblePaths=-/run/docker.sock -/run/podman -/run/containerd
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
@@ -35,9 +35,10 @@ LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
-SystemCallFilter=~@privileged @resources
+SystemCallFilter=~@privileged @resources kill tkill tgkill
 CapabilityBoundingSet=
 UMask=0077
+LimitNOFILE=8192
 MemoryMax=512M
 CPUWeight=20
 IOWeight=20

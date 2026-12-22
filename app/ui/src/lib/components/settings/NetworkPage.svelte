@@ -143,6 +143,12 @@
   {/if}
 </Section>
 
+<Section id="heberger" title="Héberger mon relais" text="Un seul relais suffit pour tout un groupe d'amis. Il tourne sur une machine Linux ou un Raspberry Pi, et tu choisis comment on le joint : un port sur ta box, un tunnel, ou Tor.">
+  <Row label="Guide pas à pas" text="Comparer les options, installer, relier ton appli, et quoi faire si ça ne marche pas." center>
+    {#snippet control()}<Button variant="secondary" size="lg" onclick={() => (ui.pendingLink = "https://github.com/depre99ed/declined/blob/main/docs/RELAY.md")}>Ouvrir le guide</Button>{/snippet}
+  </Row>
+</Section>
+
 <Section id="partage" title="Prêter mon relais">
   <Row label="Une boîte aux lettres pour mes amis" text="Si tu as installé ton propre relais, tes amis et les membres de tes serveurs y reçoivent une boîte automatiquement : leurs messages les attendent, chiffrés, quand leur PC est éteint. Le relais voit leurs heures de connexion, jamais ce qu'ils disent.">
     {#snippet control()}<Toggle label="Une boîte aux lettres pour mes amis" checked={s.shareRelay} onchange={(v) => core.setSettings({ shareRelay: v })} />{/snippet}

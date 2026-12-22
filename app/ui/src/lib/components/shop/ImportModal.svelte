@@ -19,11 +19,16 @@
   import Nameplate from "../../decor/Nameplate.svelte";
   import ProfileCard from "./ProfileCard.svelte";
   import { TEMPLATES, check, type Checked, type CustomKind } from "./templates";
+  import { prepare } from "./prepare";
 
   let { onclose, kind: initial = "avatar_frame" }: { onclose: () => void; kind?: CustomKind } = $props();
   // svelte-ignore state_referenced_locally
   let kind = $state<CustomKind>(initial);
+  /** Image choisie, et ce qui sera vraiment importé (la même, ou mise au gabarit). */
+  let chosen = $state.raw<File | null>(null);
   let file = $state.raw<File | null>(null);
+  let adjust = $state(true);
+  let fixed = $state.raw<string[]>([]);
   let info = $state.raw<Checked | null>(null);
   let url = $state<string | null>(null);
   /** Fichier déposé dans l'appli installée : le système ne donne qu'un chemin, donc pas d'aperçu avant l'ajout. */
@@ -44,7 +49,7 @@
   const t = $derived(TEMPLATES[kind]);
   const kinds = KINDS.filter((k) => k.kind !== "name_style") as { kind: CustomKind; label: string }[];
   const ready = $derived(!!path || (!!file && !!info));
-  const nameError = $derived((file || path) && !name.trim() ? "Donne-lui un nom." : null);
+  const nameError = $derived((chosen || path) && !name.trim() ? "Donne-lui un nom." : null);
 
   // Style d'essai : l'image choisie, pas encore importée.
   const TRY = "apercu";
@@ -59,24 +64,24 @@
   });
   // Le contrôle dépend du genre (proportions, trou) : refait à chaque changement.
   $effect(() => {
-    const f = file;
+    const f = chosen;
     const k = kind;
+    const a = adjust;
     if (!f) return;
     let stale = false;
-    check(f, k).then(
-      (c) => {
+    (async () => {
+      try {
+        const c = await check(f, k);
+        const p = a && !c.animated ? await prepare(f, k).catch(() => null) : null;
+        const c2 = p ? await check(p.file, k) : c;
         if (stale) return;
-        info = c;
-        error = null;
-      },
-      (e) => {
+        [file, info, fixed, error] = [p?.file ?? f, c2, p?.done ?? [], null];
+      } catch (e) {
         if (stale) return;
         error = errorText(e);
-        info = null;
-        file = null;
-        url = null;
-      },
-    );
+        [info, chosen, file, url] = [null, null, null, null];
+      }
+    })();
     return () => (stale = true);
   });
 
@@ -84,11 +89,14 @@
   function choose(f: File | undefined) {
     if (!f) return;
     const { mime } = describePath(f.name);
-    error = /^image\/(png|apng|gif|webp|jpeg)$/.test(mime) ? null : "Format non pris en charge. Choisis une image PNG, APNG, GIF ou WebP.";
+    error = /^image\/(png|apng|gif|webp|jpeg)$/.test(mime) ? null : "Format non pris en charge. Choisis une image PNG, JPEG, APNG, GIF ou WebP.";
     if (error) return;
     info = null;
     path = pathOf(f) ?? null;
-    file = path ? null : f;
+    file = null;
+    fixed = [];
+    adjust = true;
+    chosen = path ? null : f;
     propose(f.name);
   }
   function drop(e: DragEvent) {
@@ -141,13 +149,16 @@
           ondrop={drop}
         >
           <ImagePlus size={24} />
-          <span class="d1 ellipsis">{file ? file.name : path ? describePath(path).name : "Choisir une image ou la déposer ici"}</span>
-          <span class="d2">{path ? "L'aperçu s'affichera une fois l'image ajoutée." : info ? `${info.width} × ${info.height} px${info.animated ? ", animée" : ""}` : "PNG, APNG, GIF ou WebP. 1 Mo au maximum si elle est animée."}</span>
+          <span class="d1 ellipsis">{chosen ? chosen.name : path ? describePath(path).name : "Choisir une image ou la déposer ici"}</span>
+          <span class="d2">{path ? "Déposée telle quelle, sans aperçu. Pour qu'elle s'ajuste au gabarit, choisis-la en cliquant ici." : info ? `${info.width} × ${info.height} px${info.animated ? ", animée" : ""}` : "PNG, JPEG, APNG, GIF ou WebP. 1 Mo au maximum si elle est animée."}</span>
         </button>
-        <input class="file" type="file" accept="image/png,image/apng,image/gif,image/webp" bind:this={input} tabindex="-1" aria-hidden="true" onchange={(e) => { choose(e.currentTarget.files?.[0]); e.currentTarget.value = ""; }} />
+        <input class="file" type="file" accept="image/png,image/jpeg,image/apng,image/gif,image/webp" bind:this={input} tabindex="-1" aria-hidden="true" onchange={(e) => { choose(e.currentTarget.files?.[0]); e.currentTarget.value = ""; }} />
         <p class="tpl">Gabarit : {t.hint}.</p>
       </div>
 
+      {#if fixed.length || (chosen && !adjust)}
+        <div class="tg"><span>Ajuster au gabarit{#if fixed.length}<span class="d2 what">Fait : {fixed.join(", ")}.</span>{/if}</span><Toggle bind:checked={adjust} label="Ajuster au gabarit" /></div>
+      {/if}
       {#if error}<p class="err" role="alert">{error}</p>{:else if info?.advice}<Notice tone="warning">{info.advice}</Notice>{/if}
       <TextInput label="Nom" bind:value={name} maxlength={40} error={nameError} autocomplete="off" placeholder="Visible par toi seul" />
       <div class="tg"><span>Afficher le gabarit</span><Toggle bind:checked={guide} label="Afficher le gabarit" /></div>
@@ -279,6 +290,10 @@
     justify-content: space-between;
     font-size: var(--fs-14);
     font-weight: 500;
+  }
+  .what {
+    display: block;
+    font-weight: 400;
   }
   .file {
     display: none;

@@ -19,6 +19,7 @@ interface Volumes {
   voice: Record<T.Id, number>;
   stream: Record<T.Id, number>;
   muted: Record<T.Id, true>;
+  streamMuted: Record<T.Id, true>;
 }
 
 // Ancien emplacement, en clair sur le disque, avec les identifiants des contacts : effacé sans être relu.
@@ -66,6 +67,10 @@ class CallStore {
   camera = $state.raw<MediaStream | null>(null);
   screen = $state.raw<MediaStream | null>(null);
   thumbs = $state<Record<T.Id, string>>({});
+  /** Caméras que je ne veux pas voir, le temps de l'appel. */
+  hidden = new SvelteSet<T.Id>();
+  /** L'appel occupe tout l'écran. */
+  full = $state(false);
   /** Vignette agrandie. */
   focus = $state<string | null>(null);
   joining = $state<T.Id | null>(null);
@@ -88,7 +93,7 @@ class CallStore {
   engine: MediaEngine | null = null;
   /** Volumes choisis pendant qu'un curseur bouge ; sinon, ceux des réglages. */
   private edited = $state.raw<Volumes | null>(null);
-  private volumes = $derived<Volumes>({ voice: {}, stream: {}, muted: {}, ...(this.edited ?? core.settings?.callVolumes) });
+  private volumes = $derived<Volumes>({ voice: {}, stream: {}, muted: {}, streamMuted: {}, ...(this.edited ?? core.settings?.callVolumes) });
   private volumeTimer: ReturnType<typeof setTimeout> | null = null;
   private wasMuted = false;
   private ringTimer: ReturnType<typeof setTimeout> | null = null;
@@ -96,6 +101,8 @@ class CallStore {
   private attached: T.Id | null = null;
   /** Caméra demandée avant que le moteur soit prêt (« appel vidéo »). */
   private wantCamera = false;
+  /** Partage à ouvrir dès que je suis dans l'appel. */
+  private wantStream: T.Id | null = null;
 
   // ---------- Entrer et sortir ----------
   isIn(channelId: T.Id): boolean {
@@ -188,6 +195,7 @@ class CallStore {
     this.ready = false;
     this.speaking.clear();
     this.watching.clear();
+    this.hidden.clear();
     this.focus = null;
     this.camera = this.screen = null;
     this.thumbs = {};
@@ -260,6 +268,9 @@ class CallStore {
     this.ready = true;
     void devices.refresh(); // les noms des appareils ne sont lisibles qu'après l'autorisation
     sounds.play("join");
+    const stream = this.wantStream;
+    this.wantStream = null;
+    if (stream && this.participants.some((p) => p.userId === stream && p.streaming)) this.watch(stream);
     if (this.wantCamera) {
       this.wantCamera = false;
       void this.toggleCamera();
@@ -296,7 +307,30 @@ class CallStore {
     if (this.engine && this.engine.audio.deafened !== deaf) this.engine.audio.setDeafened(deaf, core.settings?.outputVolume ?? 1);
   }
 
+  /** Avant le test du micro : ce qu'il faudra remettre ensuite, et de quoi l'arrêter. */
+  private hushed: { mic: boolean; deaf: boolean; stop: () => void } | null = null;
+  /** Test du micro : je m'écoute, l'appel ne m'entend plus et je ne l'entends plus. */
+  hush(stop: () => void) {
+    if (!core.call || this.hushed) return;
+    this.hushed = { mic: ui.micMuted, deaf: ui.deafened, stop };
+    ui.micMuted = ui.deafened = true;
+    this.commitMute(null, true);
+  }
+  unhush() {
+    const h = this.hushed;
+    this.hushed = null;
+    if (!h) return;
+    ui.micMuted = h.mic;
+    ui.deafened = h.deaf;
+    this.commitMute(null, true);
+  }
+  /** Un vrai clic sur le micro ou le casque met fin au test, qui remet d'abord les choses en place. */
+  private endTest() {
+    this.hushed?.stop();
+  }
+
   toggleMute() {
+    if (this.hushed) return this.endTest();
     if (this.mine?.serverMute && ui.micMuted) ui.toast("info", "Un modérateur a coupé ton micro dans ce salon.");
     const wasDeaf = ui.deafened;
     ui.micMuted = wasDeaf ? false : !ui.micMuted;
@@ -305,6 +339,7 @@ class CallStore {
   }
 
   toggleDeafen() {
+    if (this.hushed) return this.endTest();
     ui.deafened = !ui.deafened;
     if (ui.deafened) {
       this.wasMuted = ui.micMuted;
@@ -313,9 +348,9 @@ class CallStore {
     this.commitMute(ui.deafened ? "deafen" : "undeafen", true);
   }
 
-  private commitMute(cue: "mute" | "unmute" | "deafen" | "undeafen", deafToo: boolean) {
+  private commitMute(cue: "mute" | "unmute" | "deafen" | "undeafen" | null, deafToo: boolean) {
     this.applyMute();
-    if (core.settings?.notificationSounds !== false || this.channelId) sounds.play(cue);
+    if (cue && (core.settings?.notificationSounds !== false || this.channelId)) sounds.play(cue);
     if (!core.call) return;
     const fail = (e: unknown) => ui.toast("error", errorText(e));
     core.backend.setSelfMute({ muted: ui.micMuted }).catch(fail);
@@ -344,9 +379,9 @@ class CallStore {
     }
   }
 
-  async startScreen(quality: ScreenQuality, withAudio: boolean) {
+  async startScreen(quality: ScreenQuality, withAudio: boolean, source: string | null) {
     const engine = this.engine;
-    if (!engine || !(await engine.startScreen(quality, withAudio))) return;
+    if (!engine || !(await engine.startScreen(quality, withAudio, source))) return;
     this.quality = quality;
     try {
       await core.backend.setScreenShare({ enabled: true });
@@ -382,9 +417,35 @@ class CallStore {
     this.watching.add(userId);
     this.focus = `screen:${userId}`;
   }
+  /** Va voir un partage, d'où qu'on soit : ouvre l'appel, et y entre s'il le faut. */
+  openStream(s: T.VoiceState) {
+    const server = core.serverOfChannel(s.channelId);
+    if (server) nav.openChannel(server.id, s.channelId);
+    else nav.openDm(s.channelId);
+    if (this.isIn(s.channelId)) return this.watch(s.userId);
+    this.wantStream = s.userId;
+    if (server) this.joinChannel(s.channelId);
+    else this.joinDm(s.channelId);
+  }
   unwatch(userId: T.Id) {
     this.watching.delete(userId);
     if (this.focus === `screen:${userId}`) this.focus = null;
+  }
+
+  toggleHidden(userId: T.Id) {
+    if (!this.hidden.delete(userId)) this.hidden.add(userId);
+  }
+
+  async toggleFull() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else {
+        // Toute la page, pas seulement la vidéo : sinon les menus s'ouvrent derrière elle.
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      ui.toast("error", "Le plein écran n'est pas disponible.");
+    }
   }
 
   // ---------- Volumes ----------
@@ -394,8 +455,22 @@ class CallStore {
   isLocallyMuted(userId: T.Id): boolean {
     return !!this.volumes.muted[userId];
   }
+  isStreamMuted(userId: T.Id): boolean {
+    return !!this.volumes.streamMuted[userId];
+  }
+  /** Remonter le curseur rend aussi le son, comme on s'y attend. */
   setVolume(userId: T.Id, v: number, what: "voice" | "stream" = "voice") {
-    this.editVolumes((o) => (o[what][userId] = v), userId);
+    this.editVolumes((o) => {
+      o[what][userId] = v;
+      if (v > 0) delete (what === "voice" ? o.muted : o.streamMuted)[userId];
+    }, userId);
+  }
+  toggleStreamMute(userId: T.Id) {
+    this.editVolumes((o) => {
+      if (o.streamMuted[userId]) delete o.streamMuted[userId];
+      else o.streamMuted[userId] = true;
+      if (!o.streamMuted[userId] && o.stream[userId] === 0) delete o.stream[userId]; // curseur à zéro : on rend un son audible
+    }, userId);
   }
   toggleLocalMute(userId: T.Id) {
     this.editVolumes((o) => {
@@ -418,10 +493,10 @@ class CallStore {
   }
   private pushVolume(userId: T.Id) {
     this.engine?.audio.setVolume(userId, "mic", this.isLocallyMuted(userId) ? 0 : this.volumeOf(userId));
-    this.engine?.audio.setVolume(userId, "screenAudio", this.volumeOf(userId, "stream"));
+    this.engine?.audio.setVolume(userId, "screenAudio", this.isStreamMuted(userId) ? 0 : this.volumeOf(userId, "stream"));
   }
   private pushVolumes() {
-    for (const id of new Set([...Object.keys(this.volumes.voice), ...Object.keys(this.volumes.stream), ...Object.keys(this.volumes.muted)])) this.pushVolume(id);
+    for (const id of new Set([...Object.keys(this.volumes.voice), ...Object.keys(this.volumes.stream), ...Object.keys(this.volumes.muted), ...Object.keys(this.volumes.streamMuted)])) this.pushVolume(id);
   }
 
   // ---------- Réglages et appareils ----------
@@ -439,7 +514,6 @@ class CallStore {
 
   private micKey = "";
   private noise: NoiseMode = "off";
-  private lastNoise: NoiseMode = "strong";
   private voice: T.Settings["voiceChange"] = "off";
   private cameraId: string | null | undefined;
   /** Appelé dès qu'un réglage « Voix et vidéo » change. */
@@ -467,14 +541,7 @@ class CallStore {
       this.micError = null;
     }
     this.voice = s.voiceChange;
-    if (s.noiseSuppression !== "off") this.lastNoise = s.noiseSuppression;
     if (camChanged && this.camera) void e.startCamera(s.videoDeviceId);
-  }
-
-  /** Bouton du panneau vocal : coupe la suppression du bruit, ou remet le dernier niveau choisi. */
-  toggleNoise() {
-    const on = core.settings?.noiseSuppression !== "off";
-    core.setSettings({ noiseSuppression: on ? "off" : this.lastNoise });
   }
 
   private async useSink(id: string | null) {
@@ -511,6 +578,10 @@ class CallStore {
 }
 
 export const call = new CallStore();
+document.addEventListener("fullscreenchange", () => {
+  call.full = !!document.fullscreenElement;
+  document.documentElement.toggleAttribute("data-call-full", call.full);
+});
 
 // Accès pour les essais automatiques : dans un navigateur, ou dans une appli construite avec « --mode essai »
 // (absent de la version livrée).

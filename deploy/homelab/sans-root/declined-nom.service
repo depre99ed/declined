@@ -1,0 +1,31 @@
+# Nom DuckDNS et certificat Let's Encrypt. Avec Tor, le seul programme de Declined à sortir sur Internet : il tourne
+# quelques secondes, ne voit rien des données du relais, et n'est joignable par personne.
+[Unit]
+Description=Nom et certificat du relais Declined
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/declined-relais/bin/declined-relay nom --domaine DOMAINE --jeton %h/declined-relais/nom/jeton --dossier %h/declined-relais/certificat --port PORT_WEB
+TimeoutStartSec=10min
+PrivateUsers=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=%h/declined-relais/bin
+BindPaths=%h/declined-relais/nom %h/declined-relais/certificat
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+InaccessiblePaths=-/run/docker.sock -/run/podman -/run/containerd -/run/tailscale -/run/dbus -/srv -/mnt -/media -/opt
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+UMask=0077
+MemoryMax=128M

@@ -35,11 +35,11 @@ class Sounds {
     const c = this.ctx as AudioContext & { sinkId?: string; setSinkId?(id: string): Promise<void> };
     // Même sortie que les voix : sinon la référence de l'annulation d'écho changerait d'appareil.
     if (c.setSinkId && (c.sinkId ?? "") !== this.sink) c.setSinkId(this.sink).catch(() => {});
-    if (c.state === "suspended") void c.resume();
+    if (c.state === "suspended") c.resume().catch(() => {}); // refermé entre-temps
     // Contexte libéré après 20 s sans son : rien ne tourne au repos.
     this.idle = setTimeout(() => {
       if (this.ringing) return;
-      void this.ctx?.close();
+      this.ctx?.close().catch(() => {});
       this.ctx = null;
     }, 20_000);
     return this.ctx;

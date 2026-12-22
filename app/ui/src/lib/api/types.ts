@@ -510,7 +510,7 @@ export interface Settings {
   relayCalls: boolean;
   voiceChange: "off" | "low" | "high" | "neutral";
   /** Volume choisi pour chaque personne (1 = normal), et personnes muettes pour moi. */
-  callVolumes: { voice?: Record<Id, number>; stream?: Record<Id, number>; muted?: Record<Id, true> };
+  callVolumes: { voice?: Record<Id, number>; stream?: Record<Id, number>; muted?: Record<Id, true>; streamMuted?: Record<Id, true> };
   hideTor: boolean; // défaut vrai ; refusé (« bridges_missing ») si le programme de l'équipe Tor n'est pas livré avec cette copie
   myMessagesExpire: number | null; // secondes
   lockWithWindows: boolean;

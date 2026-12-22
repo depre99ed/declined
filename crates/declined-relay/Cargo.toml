@@ -26,6 +26,14 @@ server = [
     "dep:chacha20poly1305",
     "dep:rustls",
     "dep:n0-error",
+    "dep:noq",
+    "dep:tokio-rustls",
+    "dep:listenfd",
+    "dep:instant-acme",
+    "dep:reqwest",
+    "dep:serde_json",
+    "dep:x509-parser",
+    "dep:rcgen",
     "tokio/signal",
     "tokio/rt-multi-thread",
     "tokio/fs",
@@ -51,6 +59,20 @@ tracing-subscriber = { version = "0.3", optional = true, features = ["env-filter
 chacha20poly1305 = { version = "0.11", optional = true }
 rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std"] }
 n0-error = { version = "1", optional = true }
+# Porte publique : TLS et « voici l'adresse d'où je te vois », sur des prises ouvertes par systemd.
+noq = { version = "1.7", optional = true, default-features = false, features = ["runtime-tokio", "rustls", "ring-ml-kem"] }
+tokio-rustls = { version = "0.26", optional = true, default-features = false, features = ["ring", "tls12"] }
+# Commande « nom » : adresse DuckDNS et certificat Let's Encrypt.
+instant-acme = { version = "0.8", optional = true, default-features = false, features = ["ring", "hyper-rustls", "rcgen"] }
+serde_json = { version = "1", optional = true }
+# Preuve par le port 443 (RFC 8737).
+rcgen = { version = "0.14", optional = true, default-features = false, features = ["ring", "pem"] }
+# Date de fin réelle d'un certificat.
+x509-parser = { version = "0.18", optional = true, default-features = false }
+reqwest = { version = "0.13", optional = true, default-features = false, features = ["rustls-no-provider"] }
+
+[target.'cfg(unix)'.dependencies]
+listenfd = { version = "1", optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full", "test-util"] }

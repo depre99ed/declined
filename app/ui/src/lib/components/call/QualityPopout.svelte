@@ -37,7 +37,7 @@
   const path = $derived.by(() => {
     const l = link?.peers ?? [];
     if (l.some((p) => p.tor)) return "Liaison par un relais et par Tor, plus lente";
-    if (l.length && l.every((p) => p.relay)) return "Liaison par un relais, adresses IP cachées";
+    if (l.length && l.every((p) => p.relay)) return core.settings?.relayCalls ? "Liaison par un relais, adresses IP cachées" : "Liaison par un relais, faute de chemin direct";
     return l.some((p) => p.relay) ? "Liaison directe, ou par un relais pour ceux qui cachent leur adresse IP" : "Liaison directe entre les participants";
   });
   const QUALITY = { good: "Bonne", medium: "Moyenne", bad: "Mauvaise" };

@@ -24,7 +24,6 @@
   let w = $state(0);
   let h = $state(0);
   let strip = $state(true);
-  let full = $state(false);
   let quiet = $state(false);
   let timer: ReturnType<typeof setTimeout>;
 
@@ -48,14 +47,11 @@
   /** Appel privé sans image : des avatars ronds au lieu de grandes vignettes. */
   const plain = $derived(embedded && !call.hasVideo && !call.camera);
 
-  async function toggleFull() {
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await el?.requestFullscreen();
-    } catch {
-      ui.toast("error", "Le plein écran n'est pas disponible.");
-    }
-  }
+  const full = $derived(call.full);
+  // Fin de l'appel ou autre page : on ne laisse pas un plein écran vide.
+  $effect(() => () => {
+    if (untrack(() => call.full)) void document.exitFullscreen().catch(() => {});
+  });
   // Plein écran ou image agrandie : les commandes s'effacent après 3 s sans souris ni clavier.
   function wake() {
     quiet = false;
@@ -70,10 +66,8 @@
   });
 </script>
 
-<svelte:document onfullscreenchange={() => (full = !!el && document.fullscreenElement === el)} />
-
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="stage" class:quiet bind:this={el} bind:clientWidth={w} bind:clientHeight={h} onpointermove={wake} onkeydown={wake}>
+<div class="stage" class:quiet class:full bind:this={el} bind:clientWidth={w} bind:clientHeight={h} onpointermove={wake} onkeydown={wake}>
   {#if plain}
     <CallAvatars />
   {:else if focused}
@@ -106,7 +100,7 @@
           {#if strip}<PanelBottomClose size={22} />{:else}<PanelBottomOpen size={22} />{/if}
         </button>
       {/if}
-      <button class="corner" type="button" aria-label={full ? "Quitter le plein écran" : "Plein écran"} use:tooltip={full ? "Quitter le plein écran" : "Plein écran"} onclick={toggleFull}>
+      <button class="corner" type="button" aria-label={full ? "Quitter le plein écran" : "Plein écran"} use:tooltip={full ? "Quitter le plein écran" : "Plein écran"} onclick={() => call.toggleFull()}>
         {#if full}<Minimize size={22} />{:else}<Maximize size={22} />{/if}
       </button>
     </div>
@@ -125,8 +119,15 @@
     background: var(--bg-app);
     overflow: hidden;
   }
-  .stage:fullscreen {
+  /* Au-dessus de toute l'appli, qu'on cache : menus, fenêtres et messages, affichés à côté, restent visibles. */
+  .stage.full {
+    position: fixed;
+    inset: 0;
+    visibility: visible;
     background: #000;
+  }
+  :global(html[data-call-full] .app) {
+    visibility: hidden;
   }
   .stage.quiet {
     cursor: none;

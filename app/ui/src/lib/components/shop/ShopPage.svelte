@@ -1,16 +1,14 @@
-<!-- Boutique : tout est gratuit et dessiné par l'appli. Catalogue par collection, et « Mes créations ». -->
+<!-- Boutique : tout est gratuit et livré avec l'appli. Vitrine, collections, recherche, et « Mes créations ». -->
 <script lang="ts">
-  import { avatarOf } from "../../util/avatar";
+  import { tick } from "svelte";
   import type { CustomDecoration, DecorationKind } from "../../api/types";
-  import { core, errorText } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
-  import { Search, Store, Trash2, Plus, ImagePlus } from "../../icons";
-  import { COLLECTIONS, ITEMS, KINDS, itemById, kindLabel } from "../../decor/catalog";
+  import { Search, Store, Trash2, Plus, ImagePlus, ChevronDown, X } from "../../icons";
+  import { COLLECTIONS, ITEMS, KINDS, collectionById, kindLabel } from "../../decor/catalog";
   import { creations } from "../../decor/creations.svelte";
-  import DecorImage from "../../decor/DecorImage.svelte";
-  import { resolve, isWorn, wear, FIELD } from "../../decor/style.svelte";
+  import { motion } from "../../decor/motion.svelte";
+  import { isWorn, wear } from "../../decor/style.svelte";
   import type { CollectionId, DecorItem } from "../../decor/types";
-  import Avatar from "../ui/Avatar.svelte";
   import Button from "../ui/Button.svelte";
   import ConfirmModal from "../ui/ConfirmModal.svelte";
   import EmptyState from "../ui/EmptyState.svelte";
@@ -18,41 +16,100 @@
   import Tabs from "../ui/Tabs.svelte";
   import TextInput from "../ui/TextInput.svelte";
   import { tooltip } from "../../actions/tooltip";
+  import CollectionBlock from "./CollectionBlock.svelte";
   import ImportModal from "./ImportModal.svelte";
+  import AiPrompt from "./AiPrompt.svelte";
   import ShopCard from "./ShopCard.svelte";
+  import Showcase from "./Showcase.svelte";
   import TryOnModal from "./TryOnModal.svelte";
   import { TEMPLATES, type CustomKind } from "./templates";
 
+  type Filter = DecorationKind | "all";
   let tab = $state<"catalogue" | "mine">("catalogue");
-  let kind = $state<DecorationKind | "all">("all");
+  let kind = $state<Filter>("all");
   let query = $state("");
-  let heroId = $state<CollectionId>("fonds");
+  let shown = $state<CollectionId>(COLLECTIONS[0].id);
+  /** Collection sous les yeux pendant le défilement. */
+  let here = $state<CollectionId | null>(null);
   let scroller = $state<HTMLDivElement>();
-  const hero = $derived(COLLECTIONS.find((c) => c.id === heroId)!);
-  const me = $derived(core.me!);
+  let bar = $state<HTMLDivElement>();
 
   const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-  const groups = $derived.by(() => {
-    const q = fold(query.trim());
-    return COLLECTIONS.map((c) => ({
-      c,
-      items: ITEMS.filter((i) => i.collection === c.id && (kind === "all" || i.kind === kind) && (!q || fold(`${i.name} ${c.name} ${kindLabel(i.kind)}`).includes(q))),
-    })).filter((g) => g.items.length);
-  });
   const filtering = $derived(kind !== "all" || !!query.trim());
+  /** Résultats rangés par genre : les vignettes d'une même forme restent ensemble. */
+  const results = $derived.by(() => {
+    if (!filtering) return [];
+    const words = fold(query).split(/\s+/).filter(Boolean);
+    return KINDS.filter((k) => kind === "all" || k.kind === kind)
+      .map((k) => ({
+        k,
+        items: ITEMS.filter((i) => {
+          const text = i.kind === k.kind ? fold(`${i.name} ${collectionById(i.collection).name} ${k.label}`) : "";
+          return text && words.every((w) => text.includes(w));
+        }),
+      }))
+      .filter((g) => g.items.length);
+  });
+  const found = $derived(results.reduce((n, g) => n + g.items.length, 0));
+
+  // Filtrer remplace la page par les résultats ; tout effacer rend l'endroit exact où l'on était.
+  let place = 0;
+  let was = false;
+  $effect.pre(() => {
+    const now = filtering;
+    if (now === was) return;
+    was = now;
+    if (now) place = scroller?.scrollTop ?? 0;
+    const to = now ? 0 : place;
+    void tick().then(() => scroller?.scrollTo(0, to));
+  });
+  $effect.pre(() => {
+    void kind;
+    if (scroller && was) scroller.scrollTo(0, 0);
+  });
 
   $effect(() => void creations.load());
 
-  const val = (i: DecorItem) => "builtin:" + i.id;
-  const get = (id: string, k: DecorationKind) => resolve("builtin:" + id, k);
-  function tryOn(i: DecorItem) {
-    ui.openModal(TryOnModal, { value: val(i), kind: i.kind, name: i.name, about: `collection ${COLLECTIONS.find((c) => c.id === i.collection)!.name}` });
+  function spy() {
+    if (!scroller || !bar || filtering || tab !== "catalogue") return;
+    const line = bar.getBoundingClientRect().bottom + 120;
+    let cur: CollectionId | null = null;
+    for (const c of COLLECTIONS) {
+      const el = scroller.querySelector(`#col-${c.id}`);
+      if (el && el.getBoundingClientRect().top < line) cur = c.id;
+    }
+    here = cur;
   }
-  function jump() {
+
+  async function goTo(id: CollectionId) {
+    const back = filtering;
     query = "";
     kind = "all";
-    requestAnimationFrame(() => scroller?.querySelector(`#col-${heroId}`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    if (back) {
+      await tick();
+      await tick();
+    }
+    const el = scroller?.querySelector<HTMLElement>(`#col-${id}`);
+    if (!el || !scroller || !bar) return;
+    const dy = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - bar.offsetHeight - 24;
+    // Défiler à travers dix collections n'apprend rien : au-delà de deux écrans, on y va directement.
+    const far = back || motion.reduced || Math.abs(dy) > scroller.clientHeight * 2;
+    scroller.scrollBy({ top: dy, behavior: far ? "auto" : "smooth" });
+    el.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
   }
+
+  const menuAt = (e: MouseEvent) => (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const pickCollection = (e: MouseEvent) =>
+    ui.openMenuAt(menuAt(e), COLLECTIONS.map((c) => ({ label: c.name, checked: c.id === here, radio: true, onclick: () => void goTo(c.id) })), "Aller à une collection");
+  const filters: { kind: Filter; label: string; long: string }[] = [{ kind: "all", label: "Tout", long: "Tous les genres" }, ...KINDS.map((k) => ({ kind: k.kind as Filter, label: k.short, long: k.plural }))];
+  const pickKind = (e: MouseEvent) => ui.openMenuAt(menuAt(e), filters.map((f) => ({ label: f.long, checked: f.kind === kind, radio: true, onclick: () => (kind = f.kind) })), "Genre");
+  function clear() {
+    query = "";
+    kind = "all";
+  }
+
+  const val = (i: DecorItem) => "builtin:" + i.id;
+  const tryOn = (i: DecorItem) => ui.openModal(TryOnModal, { value: val(i), kind: i.kind, name: i.name, about: `collection ${collectionById(i.collection).name}` });
   const importNew = (k?: CustomKind) => ui.openModal(ImportModal, { kind: k });
   const removeMine = (d: CustomDecoration) =>
     ui.openModal(ConfirmModal, {
@@ -66,7 +123,6 @@
         await creations.remove(d.id);
       },
     });
-  const wornNow = $derived(KINDS.filter((k) => me.style[FIELD[k.kind]]).length);
 </script>
 
 <header class="hdr">
@@ -74,58 +130,45 @@
   <Tabs bind:value={tab} label="Boutique" tabs={[{ value: "catalogue", label: "Catalogue" }, { value: "mine", label: "Mes créations" }]} />
 </header>
 
-<div class="body scroll" bind:this={scroller}>
+<div class="body scroll" bind:this={scroller} onscroll={spy}>
   <div class="in">
     {#if tab === "catalogue"}
-      <section class="hero" aria-label="Collection {hero.name}">
-        {#key heroId}
-          <div class="scene">
-            <DecorImage decor={get(hero.hero.banner, "banner")!} width={1024} play="always" fit="cover" />
-            <div class="who">
-              <Avatar src={avatarOf(me)} size={120} frame={get(hero.hero.frame, "avatar_frame")} play="always" alt="" />
-            </div>
-          </div>
-        {/key}
-        <div class="about">
-          <div>
-            <h2>{hero.name}</h2>
-            <p>{hero.about}</p>
-          </div>
-          <Button size="sm" variant="secondary" onclick={jump}>Voir la collection</Button>
-        </div>
-        <div class="cols" role="tablist" aria-label="Collections">
-          {#each COLLECTIONS as c (c.id)}
-            <button type="button" role="tab" aria-selected={c.id === heroId} class:on={c.id === heroId} onclick={() => (heroId = c.id)}>{c.name}</button>
-          {/each}
-        </div>
-      </section>
+      {#if !filtering}<Showcase bind:id={shown} onsee={goTo} />{/if}
 
-      <div class="tools">
+      <div class="bar" class:top={filtering} bind:this={bar}>
+        <button type="button" class="pick cur" aria-haspopup="menu" onclick={pickCollection}><span class="ellipsis">{here && !filtering ? collectionById(here).name : "Collections"}</span><ChevronDown size={16} /></button>
         <div class="kinds" role="group" aria-label="Filtrer par genre">
-          <button type="button" class:on={kind === "all"} aria-pressed={kind === "all"} onclick={() => (kind = "all")}>Tout</button>
-          {#each KINDS as k (k.kind)}
-            <button type="button" class:on={kind === k.kind} aria-pressed={kind === k.kind} onclick={() => (kind = k.kind)}>{k.plural}</button>
+          {#each filters as f (f.kind)}
+            <button type="button" class:on={kind === f.kind} aria-pressed={kind === f.kind} aria-label={f.long} onclick={() => (kind = f.kind)}>{f.label}</button>
           {/each}
         </div>
-        <div class="search"><TextInput size="sm" icon={Search} bind:value={query} placeholder="Rechercher" aria-label="Rechercher une décoration" /></div>
+        <button type="button" class="pick gen" class:on={kind !== "all"} aria-haspopup="menu" onclick={pickKind}><span class="ellipsis">{filters.find((f) => f.kind === kind)!.long}</span><ChevronDown size={16} /></button>
+        <div class="search">
+          <TextInput size="sm" icon={Search} bind:value={query} placeholder="Rechercher" aria-label="Rechercher une décoration" onkeydown={(e) => e.key === "Escape" && query && (e.stopPropagation(), (query = ""))} />
+          {#if query}<button type="button" class="wipe" aria-label="Effacer la recherche" onclick={() => (query = "")}><X size={16} /></button>{/if}
+        </div>
       </div>
-      <p class="note">Tout est gratuit et livré avec l'appli. Rien n'est téléchargé.{#if wornNow}{" "}Tu portes {wornNow} décoration{wornNow > 1 ? "s" : ""}.{/if}</p>
+      <p class="sr-only" role="status">{filtering ? (found ? `${found} décoration${found > 1 ? "s" : ""}` : "Aucune décoration trouvée") : ""}</p>
 
-      {#each groups as g (g.c.id)}
-        <section class="col" id="col-{g.c.id}">
-          <h2>{g.c.name}</h2>
-          {#if !filtering}<p>{g.c.about}</p>{/if}
-          <div class="grid">
-            {#each g.items as i (i.id)}
-              <ShopCard kind={i.kind} decor={{ type: "builtin", item: i }} name={i.name} worn={isWorn(val(i), i.kind)} onclick={() => tryOn(i)} />
-            {/each}
-          </div>
-        </section>
+      {#if filtering}
+        {#each results as g (g.k.kind)}
+          <section class="res" aria-label={g.k.plural}>
+            {#if kind === "all"}<h2>{g.k.plural}</h2>{/if}
+            <div class="grid {g.k.kind}">
+              {#each g.items as i (i.id)}
+                <ShopCard kind={i.kind} decor={{ type: "builtin", item: i }} name={i.name} value={val(i)} sub={collectionById(i.collection).name} width={420} ontry={() => tryOn(i)} />
+              {/each}
+            </div>
+          </section>
+        {:else}
+          <EmptyState icon={Search} title="Aucune décoration trouvée" text="Essaie un autre mot ou affiche tous les genres.">
+            <Button size="sm" variant="secondary" onclick={clear}>Tout afficher</Button>
+          </EmptyState>
+        {/each}
       {:else}
-        <EmptyState icon={Search} title="Aucune décoration trouvée" text="Essaie un autre mot ou affiche tous les genres.">
-          <Button size="sm" variant="secondary" onclick={() => { query = ""; kind = "all"; }}>Tout afficher</Button>
-        </EmptyState>
-      {/each}
+        {#each COLLECTIONS as c, n (c.id)}<CollectionBlock collection={c} other={n === 0} ontry={tryOn} />{/each}
+        <p class="note">Tout est gratuit et livré avec l'appli. Rien n'est téléchargé.</p>
+      {/if}
     {:else}
       <div class="mhead">
         <div>
@@ -141,17 +184,22 @@
           <Button size="sm" variant="secondary" onclick={() => creations.load(true)}>Réessayer</Button>
         </EmptyState>
       {:else if creations.list.length}
-        <div class="grid">
-          {#each creations.list as d (d.id)}
-            <div class="mine">
-              <ShopCard kind={d.kind} decor={{ type: "custom", id: d.id, url: d.image.url, mime: d.image.mime }} name={d.name} worn={isWorn("custom:" + d.id, d.kind)} onclick={() => ui.openModal(TryOnModal, { value: "custom:" + d.id, kind: d.kind, name: d.name, about: "ta création" })} />
-              <button type="button" class="del" aria-label="Supprimer {d.name}" use:tooltip={"Supprimer"} onclick={() => removeMine(d)}><Trash2 size={16} /></button>
+        {#each KINDS.map((k) => ({ k, list: creations.list.filter((d) => d.kind === k.kind) })).filter((g) => g.list.length) as g (g.k.kind)}
+          <section class="res" aria-label={g.k.plural}>
+            <h3>{g.k.plural}</h3>
+            <div class="grid {g.k.kind}">
+              {#each g.list as d (d.id)}
+                <ShopCard kind={d.kind} decor={{ type: "custom", id: d.id, url: d.image.url, mime: d.image.mime }} name={d.name} value={"custom:" + d.id} width={420} ontry={() => ui.openModal(TryOnModal, { value: "custom:" + d.id, kind: d.kind, name: d.name, about: "ta création" })}>
+                  {#snippet extra()}<button type="button" class="del" aria-label="Supprimer {d.name}" use:tooltip={"Supprimer"} onclick={() => removeMine(d)}><Trash2 size={16} /></button>{/snippet}
+                </ShopCard>
+              {/each}
             </div>
-          {/each}
-        </div>
+          </section>
+        {/each}
       {:else}
         <EmptyState icon={ImagePlus} title="Aucune création pour l'instant" text="Une image PNG suffit. Pour une animation : APNG, GIF ou WebP, 1 Mo au maximum." />
       {/if}
+      <AiPrompt onimport={importNew} />
       <section class="tpls">
         <h3>Tailles des images</h3>
         <dl>
@@ -190,9 +238,11 @@
     min-height: 0;
   }
   .in {
-    max-width: 1120px;
+    box-sizing: content-box;
+    max-width: 1232px;
     margin: 0 auto;
     padding: 24px 24px 32px;
+    container: shop / inline-size;
   }
   h2 {
     font-size: var(--fs-20);
@@ -206,37 +256,28 @@
     line-height: calc(20px * var(--font-scale));
     color: var(--text-muted);
   }
-  .scene {
-    position: relative;
-    height: 264px;
-    border-radius: var(--r-12);
-    overflow: hidden;
-    background: var(--bg-panel);
-    animation: show var(--t-slow) var(--ease);
-  }
-  .who {
-    position: absolute;
-    left: 40px;
-    bottom: 40px;
-  }
-  .about {
+
+  /* Barre qui reste en haut : collection sous les yeux, genre, recherche. */
+  .bar {
+    position: sticky;
+    top: 0;
+    z-index: 5;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 24px;
-    margin-top: 16px;
+    gap: 16px;
+    margin: 20px -8px -36px;
+    padding: 12px 8px;
+    background: var(--bg-chat);
   }
-  .cols,
+  .bar.top {
+    margin: -24px -8px 0;
+  }
   .kinds {
     display: flex;
-    flex-wrap: wrap;
     gap: 4px;
   }
-  .cols {
-    margin: 12px 0 0 -12px;
-  }
-  .cols button,
-  .kinds button {
+  .kinds button,
+  .pick {
     height: 32px;
     padding: 0 12px;
     border-radius: var(--r-8);
@@ -244,47 +285,94 @@
     font-weight: 500;
     color: var(--interactive-normal);
     white-space: nowrap;
+    transition:
+      background-color var(--t-fast) var(--ease),
+      color var(--t-fast) var(--ease);
   }
-  .cols button:hover,
-  .kinds button:hover {
+  .kinds button:hover,
+  .pick:hover {
     background: var(--bg-hover);
     color: var(--interactive-hover);
   }
-  .cols .on,
   .kinds .on {
     background: var(--bg-tab-selected);
     color: var(--interactive-active);
   }
-  .tools {
+  .pick {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
-    margin-top: 32px;
-    padding-top: 24px;
-    border-top: 1px solid var(--line);
+    gap: 8px;
+    min-width: 0;
+    border: 1px solid var(--line-field);
+    color: var(--text-normal);
   }
-  .kinds {
-    margin-left: -12px;
+  .cur {
+    flex: 0 0 184px;
+  }
+  .gen {
+    display: none;
+    flex: 0 1 168px;
   }
   .search {
-    flex: none;
-    width: 200px;
+    position: relative;
+    flex: 0 1 200px;
+    min-width: 0;
+    margin-left: auto;
   }
-  .note {
-    margin-top: 12px;
-    font-size: var(--fs-14);
-    color: var(--text-muted);
+  .search :global(input) {
+    padding-right: 20px;
   }
-  .col {
+  .wipe {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--interactive-normal);
+  }
+  .wipe:hover {
+    color: var(--interactive-hover);
+  }
+
+  .res {
+    margin-top: 16px;
+  }
+  .res + .res {
     margin-top: 32px;
-    scroll-margin-top: 16px;
+  }
+  .res h2,
+  .res h3 {
+    margin-bottom: 12px;
   }
   .grid {
     display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 12px 16px;
+    --pv: 208px;
+  }
+  .grid.banner {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+    --pv: 200px;
+  }
+  .grid.nameplate {
+    grid-template-columns: repeat(auto-fill, minmax(272px, 1fr));
+    --pv: 64px;
+  }
+  .grid.name_style {
     grid-template-columns: repeat(auto-fill, minmax(208px, 1fr));
-    gap: 12px;
-    margin-top: 16px;
+    --pv: 80px;
+  }
+  .grid.profile_effect {
+    --pv: 340px;
+  }
+  .note {
+    margin-top: 48px;
+    font-size: var(--fs-14);
+    color: var(--text-muted);
   }
   .mhead {
     display: flex;
@@ -295,14 +383,12 @@
   .mhead p {
     max-width: 620px;
   }
-  .mine {
-    position: relative;
-    display: grid;
+  .mhead ~ .res {
+    margin-top: 24px;
   }
   .del {
-    position: absolute;
-    right: 8px;
-    bottom: 14px;
+    flex: none;
+    margin-right: 84px;
     width: 32px;
     height: 32px;
     display: flex;
@@ -349,9 +435,15 @@
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
   }
-  @keyframes show {
-    from {
-      opacity: 0;
+  @container shop (max-width: 800px) {
+    .kinds {
+      display: none;
+    }
+    .gen {
+      display: flex;
+    }
+    .bar {
+      gap: 8px;
     }
   }
 </style>

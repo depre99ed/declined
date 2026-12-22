@@ -1,7 +1,7 @@
 // Types internes du catalogue de décorations.
 import type { DecorationKind } from "../api/types";
 
-export type CollectionId = "encre" | "sousbois" | "temps" | "fonds" | "tube" | "celeste" | "vepres" | "bombe";
+export type CollectionId = "asile" | "rituel" | "satanique" | "cimetiere" | "video" | "foret" | "machine";
 
 export interface DecorItem {
   /** Identifiant stable, sans préfixe ; la valeur portée est `builtin:<id>`. Ne jamais renommer. */
@@ -18,6 +18,8 @@ export interface Collection {
   name: string;
   /** Une phrase, pas un slogan. */
   about: string;
+  /** Contenu qui peut heurter, dit simplement (tes amis le verront aussi). */
+  notice?: string;
   /** Bannière et objets mis en avant en tête de boutique. */
   hero: { banner: string; frame: string; effect: string; nameplate: string; nameStyle: string };
 }
@@ -34,9 +36,16 @@ export interface Motion {
   origin?: string;
 }
 
-/** Un calque est dessiné une seule fois (SVG → image), puis seulement déplacé. */
+/** Un calque est dessiné une seule fois (SVG ou image → image à la bonne taille), puis seulement déplacé. */
 export interface Layer {
-  svg: string;
+  /** Dessin au trait, aux gabarits de `peinture.ts`. */
+  svg?: string;
+  /** Ou image livrée avec l'appli (adresse donnée par Vite). */
+  src?: string;
+  /** Retouche de l'image (syntaxe CSS `filter`) : pour en tirer une version éclairée, assombrie… */
+  filter?: string;
+  /** Partie gardée : seules les zones opaques de ce SVG restent visibles. */
+  mask?: string;
   motion?: Motion;
   /** Calque absent de la version fixe (images intermédiaires d'une animation). */
   liveOnly?: boolean;
@@ -46,7 +55,9 @@ export interface Layer {
 export interface EffectArt {
   /** Instant montré quand rien ne bouge. */
   poster: number;
-  create(w: number, h: number): (ctx: CanvasRenderingContext2D, t: number) => void;
+  /** Images à charger avant de dessiner, données ensuite à `create` dans le même ordre. */
+  images?: string[];
+  create(w: number, h: number, images: HTMLImageElement[]): (ctx: CanvasRenderingContext2D, t: number) => void;
 }
 
 /** Contenu d'un module de collection (chargé à la demande). */

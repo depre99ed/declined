@@ -4,6 +4,7 @@ import { AudioEngine, type MicOptions } from "./audio";
 import { cameraPreset, screenPreset, SCREEN_PRESETS, type ScreenQuality } from "./codecs";
 import { CallError, mediaError, type MediaSource } from "./errors";
 import { CONTROL, MEDIA, buildControl, buildFrame, buildRateRequest, isLocal, parseKeyRequest, parseReceived, parseReport, type LinkReport, type VideoKind } from "./frame";
+import { openScreen, type ScreenSize } from "./nativeScreen";
 import { VideoReceiver, VideoSender, keyframeThumb } from "./video";
 
 export interface Peer {
@@ -64,7 +65,7 @@ export class MediaEngine {
   private o: EngineOptions;
   private unsubscribe: (() => void) | null = null;
   private peers = new Map<string, Peer>();
-  private local: Partial<Record<VideoKind, { stream: MediaStream; sender: VideoSender }>> = {};
+  private local: Partial<Record<VideoKind, { stream: MediaStream; sender: VideoSender; resize?: (s: ScreenSize) => void }>> = {};
   private watched = new Map<string, { rx: VideoReceiver; refs: number }>();
   private keyAsked = new Map<string, number>();
   private thumbs = new Map<string, { at: number; url: string | null }>();
@@ -342,21 +343,19 @@ export class MediaEngine {
   }
 
   // ---------- Écran ----------
-  /** Ouvre le sélecteur du système. false : annulé ou refusé. */
-  async startScreen(quality: ScreenQuality, withAudio: boolean): Promise<boolean> {
+  /** Partage `source` (voir nativeScreen). Hors de l'appli, le sélecteur du navigateur. false : annulé ou refusé. */
+  async startScreen(quality: ScreenQuality, withAudio: boolean, source: string | null): Promise<boolean> {
     const p = SCREEN_PRESETS[quality];
     let stream: MediaStream;
+    let resize: ((s: ScreenSize) => void) | undefined;
     try {
-      stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { width: { max: p.width }, height: { max: p.height }, frameRate: { ideal: p.fps, max: p.fps } },
-        // restrictOwnAudio : les voix de l'appel ne repartent pas dans le partage.
-        audio: withAudio ? ({ echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, restrictOwnAudio: true } as MediaTrackConstraints) : false,
-        systemAudio: withAudio ? "include" : "exclude",
-        selfBrowserSurface: "exclude",
-        surfaceSwitching: "exclude",
-      } as DisplayMediaStreamOptions);
+      if (source) {
+        const s = await openScreen(source, { width: p.width, height: p.height, fps: p.fps }, withAudio);
+        ({ stream, resize } = s);
+        if (s.silent) this.o.onError(new CallError("screen", "Le son n'a pas pu être capté : ton partage est muet."));
+      } else stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { max: p.fps } }, audio: withAudio });
     } catch (e) {
-      const err = mediaError("screen", e);
+      const err = source ? new CallError("screen", e instanceof Error ? e.message : String(e)) : mediaError("screen", e);
       if (err) this.o.onError(err);
       return false;
     }
@@ -366,6 +365,7 @@ export class MediaEngine {
     }
     stream.getVideoTracks()[0].contentHint = quality === "text" ? "text" : "motion";
     this.publish("screen", stream, (n) => screenPreset(quality, n), quality === "text");
+    this.local.screen!.resize = resize;
     this.audio.openScreenAudio(stream);
     return true;
   }
@@ -377,7 +377,7 @@ export class MediaEngine {
     const p = SCREEN_PRESETS[quality];
     const track = l.stream.getVideoTracks()[0];
     track.contentHint = quality === "text" ? "text" : "motion";
-    track.applyConstraints({ width: { max: p.width }, height: { max: p.height }, frameRate: { ideal: p.fps, max: p.fps } }).catch(() => {});
+    l.resize?.({ width: p.width, height: p.height, fps: p.fps });
     l.sender.setPreset((n) => screenPreset(quality, n), quality === "text");
   }
 

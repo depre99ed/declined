@@ -29,5 +29,7 @@ n0-error = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
 [dev-dependencies]
+rcgen = "0.14"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 tempfile = "3"
 declined-relay = { path = "../declined-relay", features = ["client", "server"] }

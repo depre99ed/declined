@@ -13,7 +13,7 @@
 </script>
 
 <div class="card" style:--card-bg="var(--bg-elevated)" aria-hidden="true">
-  <ProfileEffect decor={style} />
+  <ProfileEffect decor={style} foot={false} />
   <ProfileHeader seed={me.username} avatar={avatarOf(me)} banner={me.banner?.url} bannerColor={me.bannerColor} status={core.status(me.userId)} decor={style} />
   <div class="body">
     <div class="name ellipsis"><StyledName name={me.displayName} decor={style} play="always" /></div>

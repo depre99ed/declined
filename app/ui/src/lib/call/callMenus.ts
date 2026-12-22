@@ -3,7 +3,7 @@ import type * as T from "../api/types";
 import { core, errorText } from "../state/core.svelte";
 import { ui, type MenuItem } from "../state/ui.svelte";
 import { userMenuItems } from "../menus";
-import { call } from "./call.svelte";
+import { call, type Tile } from "./call.svelte";
 import { SCREEN_PRESETS, type ScreenQuality } from "./codecs";
 import { devices } from "./devices.svelte";
 import type { MediaDevice } from "../api/types";
@@ -13,17 +13,44 @@ const NOISE = { off: "Désactivée", standard: "Standard", strong: "Forte" };
 const VOICE = { off: "Ma vraie voix", low: "Plus grave", high: "Plus aiguë", neutral: "Neutre" };
 const fail = (e: unknown) => ui.toast("error", errorText(e));
 
-export function participantMenu(s: T.VoiceState, serverId?: T.Id | null, stream = false): MenuItem[] {
+/** Menu d'une vignette : ce qu'on peut faire de l'image, puis le menu de la personne. */
+export function tileMenu(tile: Tile, serverId: T.Id | null, change: () => void, openSettings: () => void): MenuItem[] {
+  const s = tile.state;
+  const screen = tile.kind === "screen";
+  const big = call.focus === tile.key;
+  const view: MenuItem[] = [];
+  if (!screen || core.isMe(s.userId) || call.watching.has(s.userId)) view.push({ label: big ? "Revenir à la grille" : "Agrandir", onclick: () => (call.focus = big ? null : tile.key) });
+  view.push({ label: call.full ? "Quitter le plein écran" : "Plein écran", onclick: () => showFull(tile) });
+  if (!core.isMe(s.userId)) return [...participantMenu(s, serverId, screen, view)];
+  const own: MenuItem[] = screen
+    ? screenMenu(change)
+    : [{ label: call.camera ? "Couper la caméra" : "Activer la caméra", onclick: () => void call.toggleCamera() }, { label: "Choisir la caméra", submenu: cameraMenu(openSettings) }];
+  return [...own, { kind: "separator" }, ...view, { kind: "separator" }, ...participantMenu(s, serverId)];
+}
+
+/** Plein écran sur cette image. Un partage pas encore regardé s'ouvre du même coup. */
+export function showFull(tile: Tile) {
+  if (tile.kind === "screen" && !core.isMe(tile.state.userId)) call.watch(tile.state.userId);
+  call.focus = tile.key;
+  void call.toggleFull();
+}
+
+export function participantMenu(s: T.VoiceState, serverId?: T.Id | null, stream = false, view: MenuItem[] = []): MenuItem[] {
   const base = userMenuItems(s.userId, { serverId });
   if (core.isMe(s.userId)) return base;
   const items: MenuItem[] = [];
   if (stream) {
+    if (!call.watching.has(s.userId)) items.push({ label: "Regarder le stream", onclick: () => call.watch(s.userId) });
     items.push({ kind: "slider", title: "Volume du partage", value: call.volumeOf(s.userId, "stream"), min: 0, max: 2, format: pct, oninput: (v) => call.setVolume(s.userId, v, "stream") });
+    items.push({ label: "Couper le son du partage", checked: call.isStreamMuted(s.userId), onclick: () => call.toggleStreamMute(s.userId) });
     if (call.watching.has(s.userId)) items.push({ label: "Arrêter de regarder", onclick: () => call.unwatch(s.userId) });
   } else {
+    if (s.streaming && !call.watching.has(s.userId)) items.push({ label: "Regarder le stream", onclick: () => call.openStream(s) });
     items.push({ kind: "slider", title: "Volume de la personne", value: call.volumeOf(s.userId), min: 0, max: 2, format: pct, oninput: (v) => call.setVolume(s.userId, v) });
     items.push({ label: "Rendre muet pour moi", checked: call.isLocallyMuted(s.userId), onclick: () => call.toggleLocalMute(s.userId) });
+    if (s.video) items.push({ label: "Masquer sa caméra", checked: call.hidden.has(s.userId), onclick: () => call.toggleHidden(s.userId) });
   }
+  if (view.length) items.push({ kind: "separator" }, ...view);
   const [mute, move] = (["MUTE_MEMBERS", "MOVE_MEMBERS"] as const).map((p) => !!serverId && core.canIn(s.channelId, p));
   if (mute || move) {
     items.push({ kind: "separator" });

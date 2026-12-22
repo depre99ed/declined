@@ -1,6 +1,9 @@
 //! Relay server (feature `server`): iroh relay + mailbox service in one process.
 
 pub mod config;
+pub mod door;
+pub mod gate;
+pub mod name;
 pub mod service;
 pub mod store;
 pub mod util;
@@ -249,6 +252,10 @@ pub async fn start(
         Some(u) => Some(u.parse().map_err(|e: iroh::RelayUrlParseError| StartError::Config(e.to_string()))?),
         None => None,
     };
+    let ordinary_url: Option<RelayUrl> = match &cfg.public_url {
+        Some(u) => Some(u.parse().map_err(|e: iroh::RelayUrlParseError| StartError::Config(e.to_string()))?),
+        None => None,
+    };
     // Public address too: the Tor program gets its own plain listener on the *same* relay, so that a
     // friend coming through Tor and another one coming through the open port can meet.
     let onion_listener = match onion_url {
@@ -298,7 +305,7 @@ pub async fn start(
         }
     };
     relay_cfg.relay_urls = Some(
-        RelayUrls::new([public_url.clone(), internal_url.clone()].into_iter().chain(onion_url))
+        RelayUrls::new([public_url.clone(), internal_url.clone()].into_iter().chain(onion_url).chain(ordinary_url))
             .map_err(|e| StartError::Config(e.to_string()))?,
     );
     relay_cfg.min_protocol_version = iroh::RelayProtocolVersion::V3;

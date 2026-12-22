@@ -8,7 +8,7 @@ use declined_core::app::App;
 use declined_core::guard::Drive;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use windows_sys::Win32::Foundation::HANDLE;
-use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW};
+use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW};
 use windows_sys::Win32::System::Power::{PowerRegisterSuspendResumeNotification, DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS};
 use windows_sys::Win32::System::RemoteDesktop::{WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW, WTS_CURRENT_SESSION};
 use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, OpenInputDesktop, SwitchDesktop};
@@ -28,7 +28,6 @@ const RECORDERS: &[(&str, &str)] = &[
     ("fraps.exe", "Fraps"),
     ("xsplit.core.exe", "XSplit"),
     ("medal.exe", "Medal"),
-    ("rewind.exe", "Rewind"),
     ("loom.exe", "Loom"),
     ("camrecorder.exe", "Camtasia"),
     ("camtasiastudio.exe", "Camtasia"),
@@ -41,6 +40,33 @@ const RECORDERS: &[(&str, &str)] = &[
     ("action.exe", "Mirillis Action!"),
     ("dxtory.exe", "Dxtory"),
 ];
+
+/// Rewind laisse Declined hors de ses clips, image et son, à partir de cette version. Avant, il l'enregistre.
+const REWIND_SAFE: [u16; 3] = [0, 4, 22];
+
+fn rewind_records(version: Option<[u16; 3]>) -> bool {
+    version.is_none_or(|v| v < REWIND_SAFE)
+}
+
+/// Numéro de version écrit dans un programme. Rien n'est lancé ni demandé au programme lui-même.
+fn file_version(path: &std::path::Path) -> Option<[u16; 3]> {
+    use std::os::windows::ffi::OsStrExt;
+    let w: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: tampon de la taille demandée par Windows ; la structure rendue vit dans ce tampon.
+    unsafe {
+        let n = GetFileVersionInfoSizeW(w.as_ptr(), std::ptr::null_mut());
+        if n == 0 {
+            return None;
+        }
+        let mut b = vec![0u32; (n as usize).div_ceil(4)];
+        let (mut p, mut len) = (std::ptr::null_mut(), 0u32);
+        if GetFileVersionInfoW(w.as_ptr(), 0, n, b.as_mut_ptr().cast()) == 0 || VerQueryValueW(b.as_ptr().cast(), [b'\\' as u16, 0].as_ptr(), &mut p, &mut len) == 0 || (len as usize) < size_of::<VS_FIXEDFILEINFO>() {
+            return None;
+        }
+        let i = p.cast::<VS_FIXEDFILEINFO>().read_unaligned();
+        Some([(i.dwFileVersionMS >> 16) as u16, i.dwFileVersionMS as u16, (i.dwFileVersionLS >> 16) as u16])
+    }
+}
 
 /// Programmes qui n'existent que pendant une prise de contrôle (ou qu'on ouvre pour ça). Ceux qui
 /// tournent en permanence en arrière-plan sont exclus : une alerte continuelle ne servirait à rien.
@@ -182,13 +208,22 @@ fn drives() -> Vec<Drive> {
 fn programs(sys: &mut System) -> (Vec<String>, Vec<String>) {
     // Seulement la liste des noms : pas de mémoire, de disque ni de processeur par processus.
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
-    let (mut rec, mut remote, mut ask) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut rec, mut remote, mut ask, mut rewind) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for (pid, p) in sys.processes() {
         let name = p.name().to_string_lossy().to_lowercase();
         rec.extend(RECORDERS.iter().find(|(e, _)| *e == name).map(|(_, l)| l.to_string()));
         remote.extend(REMOTE.iter().find(|(e, _)| *e == name).map(|(_, l)| l.to_string()));
         if matches!(name.as_str(), "anydesk.exe" | "rustdesk.exe") {
             ask.push(*pid);
+        }
+        if name == "rewind.exe" {
+            rewind.push(*pid);
+        }
+    }
+    if !rewind.is_empty() {
+        sys.refresh_processes_specifics(ProcessesToUpdate::Some(&rewind), false, ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet));
+        if rewind.iter().filter_map(|i| sys.process(*i)).any(|p| rewind_records(p.exe().and_then(file_version))) {
+            rec.push("Rewind".into());
         }
     }
     if !ask.is_empty() {
@@ -219,6 +254,25 @@ fn programs(sys: &mut System) -> (Vec<String>, Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_old_rewind_is_reported() {
+        assert!(rewind_records(None) && rewind_records(Some([0, 4, 21])) && rewind_records(Some([0, 3, 99])));
+        assert!(!rewind_records(Some(REWIND_SAFE)) && !rewind_records(Some([1, 0, 0])));
+        let shell = std::path::Path::new(&std::env::var_os("SystemRoot").unwrap()).join("explorer.exe");
+        assert!(file_version(&shell).is_some()); // Windows ment sur ses propres numéros aux applis sans manifeste
+        assert_eq!(file_version(std::path::Path::new("C:/rien.exe")), None);
+    }
+
+    /// Voit-on la version d'un Rewind ouvert sur ce PC ? (rien à vérifier s'il n'y en a pas)
+    #[test]
+    fn the_running_rewind_has_a_version() {
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_exe(UpdateKind::Always));
+        for p in sys.processes().values().filter(|p| p.name().eq_ignore_ascii_case("rewind.exe")) {
+            println!("rewind : {:?}", p.exe().and_then(file_version));
+        }
+    }
 
     #[test]
     fn looks_at_this_pc_without_failing() {

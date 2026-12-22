@@ -16,7 +16,7 @@
 </script>
 
 <div class="shell">
-  <header data-tauri-drag-region><WindowControls /></header>
+  <header><WindowControls /></header>
   <div class="scroller scroll" bind:this={scroller}>
     {#key title}
       <main class={{ top }} style:width="{width}px" {@attach focusField}>

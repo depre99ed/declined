@@ -1,0 +1,45 @@
+# Garde les ports publics et passe les octets au relais. C'est le seul programme de Declined à tenir une prise du
+# réseau de la maison en recevant des inconnus : il ne lit rien de ce qui passe, n'ouvre aucun fichier, ne connaît
+# aucun secret. Le relais, qui lui analyse ce que les visiteurs envoient, n'a plus que des prises Unix.
+[Unit]
+Description=Porte publique du relais Declined
+Requires=declined-porte.socket
+After=declined-porte.socket declined-relay.service
+
+[Service]
+ExecStart=%h/declined-relais/bin/declined-relay porte --vers %h/declined-relais/porte
+Restart=on-failure
+RestartSec=3
+PrivateNetwork=yes
+PrivateUsers=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateMounts=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+TemporaryFileSystem=/run:ro /srv:ro /mnt:ro /media:ro /opt:ro
+BindReadOnlyPaths=%h/declined-relais/bin
+BindPaths=%h/declined-relais/porte
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+NoNewPrivileges=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources kill tkill tgkill
+CapabilityBoundingSet=
+UMask=0077
+LimitNOFILE=8192
+MemoryMax=128M
+CPUWeight=20
+TasksMax=16

@@ -1,0 +1,59 @@
+[package]
+name = "declined-relay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Declined : relais iroh auto-hébergé + boîte aux lettres chiffrée (stockage-et-retransmission de blobs déjà chiffrés de bout en bout)."
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "declined-relay"
+path = "src/main.rs"
+required-features = ["server"]
+
+[features]
+default = ["server"]
+# Côté application (declined-core) : `default-features = false, features = ["client"]`.
+client = []
+# Binaire HomeLab : relais iroh + service boîte aux lettres.
+server = [
+    "dep:iroh-relay",
+    "dep:clap",
+    "dep:toml",
+    "dep:tracing-subscriber",
+    "dep:chacha20poly1305",
+    "dep:rustls",
+    "dep:n0-error",
+    "tokio/signal",
+    "tokio/rt-multi-thread",
+    "tokio/fs",
+]
+
+[dependencies]
+declined-proto = { path = "../declined-proto" }
+# Pas de `portmapper` (UPnP/NAT-PMP ouvrirait des ports sur la box tout seul), pas de métriques.
+iroh = { version = "1.7", default-features = false, features = ["tls-ring-ml-kem"] }
+tokio = { version = "1", features = ["io-util", "sync", "time", "macros", "rt"] }
+serde = { version = "1", features = ["derive"] }
+blake3 = "1.8"
+getrandom = "0.4"
+thiserror = "2"
+tracing = "0.1"
+hex = "0.4"
+postcard = { version = "1", features = ["alloc"] }
+
+iroh-relay = { version = "1.7", optional = true, default-features = false, features = ["server", "tls-ring-ml-kem"] }
+clap = { version = "4.6", optional = true, features = ["derive", "env"] }
+toml = { version = "1", optional = true }
+tracing-subscriber = { version = "0.3", optional = true, features = ["env-filter", "fmt"] }
+chacha20poly1305 = { version = "0.11", optional = true }
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std"] }
+n0-error = { version = "1", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full", "test-util"] }
+tempfile = "3"
+rcgen = "0.14"
+declined-relay = { path = ".", features = ["client", "server"] }

@@ -1,0 +1,188 @@
+/*
+  Jetons de design de Declined.
+  Budget couleur : neutres (fonds, textes, filets) + UN accent bleu froid (sélection, action
+  principale, liens, mentions) + couleurs d'état (en ligne, inactif, ne pas déranger, danger,
+  avertissement). Aucune couleur décorative.
+  Mesures relevées sur les captures de référence (100 %, 1 px = 1 px CSS).
+*/
+
+:root {
+  /* ---------- Typographie ---------- */
+  --font-scale: 1; /* réglage « Taille du texte » (Apparence) : tailles et interlignes la suivent */
+  --font: "Hind", "Segoe UI", sans-serif;
+  --font-code: Consolas, "Cascadia Mono", "Andale Mono", "Ubuntu Mono", monospace;
+  --font-emoji: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+  --fs-10: calc(10px * var(--font-scale));
+  --fs-12: calc(12px * var(--font-scale));
+  --fs-14: calc(14px * var(--font-scale));
+  --fs-16: calc(16px * var(--font-scale));
+  --fs-20: calc(20px * var(--font-scale));
+  --fs-24: calc(24px * var(--font-scale));
+  --lh-msg: 1.375; /* 16 px → 22 px */
+
+  /* ---------- Espacements ---------- */
+  --sp-2: 2px;
+  --sp-4: 4px;
+  --sp-8: 8px;
+  --sp-12: 12px;
+  --sp-16: 16px;
+  --sp-24: 24px;
+  --sp-32: 32px;
+
+  /* ---------- Rayons ---------- */
+  --r-4: 4px;
+  --r-8: 8px;
+  --r-12: 12px; /* icônes de serveur (40 px) */
+  --r-round: 999px;
+
+  /* ---------- Durées ---------- */
+  --t-fast: 150ms;
+  --t-mid: 200ms;
+  --t-slow: 250ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* ---------- Dimensions de la mise en page ---------- */
+  --titlebar-h: 32px;
+  --rail-w: 72px;
+  --sidebar-w: 303px; /* largeur mesurée ; redimensionnable */
+  --header-h: 48px;
+  --members-w: 264px;
+  --profile-panel-w: 340px;
+  --userpanel-h: 58px;
+  --server-icon: 40px;
+
+  /* ---------- Couleurs d'état (communes) ---------- */
+  --status-online: #23a55a;
+  --status-idle: #f0b232;
+  --status-dnd: #f23f43;
+  --status-offline: #80848e;
+  --danger: #f23f43;
+  --danger-strong: #d22d39;
+  --danger-text: #ff6b6f;
+  --warning: #f0b232;
+  --success: #23a55a;
+  --white: #ffffff;
+
+  /* ---------- Accent : bleu froid (pas le bleu-violet de Discord) ---------- */
+  --accent: #3b6ef5;
+  --accent-hover: #2f5fdb;
+  --accent-active: #284fbd;
+  --accent-text: #7ea4ff; /* texte accent lisible sur fond noir */
+  --accent-soft: rgba(59, 110, 245, 0.18);
+  --accent-soft-hover: rgba(59, 110, 245, 0.3);
+  --link: #6e9cff;
+  --mention-bg: rgba(59, 110, 245, 0.22);
+  --mention-bg-hover: rgba(59, 110, 245, 0.55);
+  --mention-fg: #a9c1ff;
+  --mention-row-bg: rgba(240, 178, 50, 0.08);
+  --mention-row-bar: #f0b232;
+
+  --shadow-pop: 0 8px 16px rgba(0, 0, 0, 0.32), 0 0 0 1px rgba(0, 0, 0, 0.08);
+  --shadow-high: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+/* ---------- Thème « noir » (par défaut, conforme aux captures) ---------- */
+:root,
+[data-theme="black"] {
+  --bg-app: #000000; /* barre de titre, rail */
+  --bg-sidebar: #000000;
+  --bg-chat: #000000;
+  --bg-panel: #0a0a0c; /* colonne d'activité, cartes */
+  --bg-card: #0a0a0c;
+  --bg-elevated: #121214; /* menus, popouts, barre d'actions */
+  --bg-modal: #0a0a0c;
+  --bg-input: #101013; /* zone de saisie */
+  --bg-input-alt: #000000; /* champs de recherche */
+  --bg-tooltip: #1c1c1f;
+  --bg-hover: #121213; /* survol de ligne, message survolé */
+  --bg-selected: #121213; /* élément actif dans la colonne */
+  --bg-item-hover: #0c0c0d; /* survol d'une ligne de colonne */
+  --bg-tab-selected: #242426;
+  /* Bouton secondaire translucide : #121213 sur noir, #1b1b1e dans une fenêtre (mesures 4 et 31). */
+  --bg-button-secondary: rgba(151, 151, 159, 0.12);
+  --bg-button-secondary-hover: rgba(151, 151, 159, 0.2);
+  --line-button: rgba(151, 151, 159, 0.16);
+  --bg-nav-selected: rgba(151, 151, 159, 0.2);
+  --bg-toggle-off: transparent;
+  --line-toggle: #242428;
+  --bg-nav-hover: rgba(151, 151, 159, 0.08);
+  --bg-icon: #121213; /* icône de serveur au repos */
+  --bg-code: #0e0e10;
+  --bg-reaction: #121213;
+  --bg-reaction-me: rgba(59, 110, 245, 0.16);
+  --bg-overlay: rgba(0, 0, 0, 0.7);
+  --line: #1e1e20; /* séparateurs de colonnes, en-tête */
+  --line-soft: #18181a; /* bord du panneau utilisateur */
+  --line-input: #2b2b2f; /* bord de la zone de saisie */
+  --line-field: #242426; /* bord des champs de recherche */
+  --line-menu: #2c2c30;
+  --bg-menu-hover: #1f1f22;
+  --text-strong: #ffffff;
+  --text-normal: #dcdcdf;
+  --text-message: #d9dadd;
+  --text-muted: #81828a;
+  --text-faint: #73747d;
+  --text-placeholder: #6c6d76;
+  --channel-default: #7a7b83;
+  --interactive-normal: #96979e;
+  --interactive-hover: #dcdcdf;
+  --interactive-active: #ffffff;
+  --interactive-muted: #3f4046;
+  --scrollbar: #2a2a2e;
+  --scrollbar-track: transparent;
+  --status-ring: #000000; /* découpe autour des pastilles de statut */
+  --spoiler: #1f1f22;
+  --spoiler-hover: #29292d;
+}
+
+/* ---------- Thème « sombre » (gris classique) ---------- */
+[data-theme="dark"] {
+  --bg-app: #1e1f22;
+  --bg-sidebar: #2b2d31;
+  --bg-chat: #313338;
+  --bg-panel: #2b2d31;
+  --bg-card: #232428;
+  --bg-elevated: #111214;
+  --bg-modal: #313338;
+  --bg-input: #383a40;
+  --bg-input-alt: #1e1f22;
+  --bg-tooltip: #111214;
+  --bg-hover: #2e3035;
+  --bg-selected: #404249;
+  --bg-item-hover: #35373c;
+  --bg-tab-selected: #404249;
+  --bg-button-secondary: #4e5058;
+  --bg-button-secondary-hover: #6d6f78;
+  --line-button: transparent;
+  --bg-nav-selected: rgba(151, 151, 159, 0.24);
+  --bg-toggle-off: #80848e;
+  --line-toggle: #80848e;
+  --bg-nav-hover: rgba(151, 151, 159, 0.1);
+  --bg-icon: #313338;
+  --bg-code: #2b2d31;
+  --bg-reaction: #2b2d31;
+  --bg-reaction-me: rgba(59, 110, 245, 0.22);
+  --bg-overlay: rgba(0, 0, 0, 0.7);
+  --line: #1f2023;
+  --line-soft: #1f2023;
+  --line-input: #383a40;
+  --line-field: #1e1f22;
+  --line-menu: #2a2b30;
+  --bg-menu-hover: #2e3035;
+  --text-strong: #f2f3f5;
+  --text-normal: #dbdee1;
+  --text-message: #dbdee1;
+  --text-muted: #949ba4;
+  --text-faint: #949ba4;
+  --text-placeholder: #6d6f78;
+  --channel-default: #80848e;
+  --interactive-normal: #b5bac1;
+  --interactive-hover: #dbdee1;
+  --interactive-active: #ffffff;
+  --interactive-muted: #4e5058;
+  --scrollbar: #1a1b1e;
+  --scrollbar-track: transparent;
+  --status-ring: #232428;
+  --spoiler: #1e1f22;
+  --spoiler-hover: #232428;
+}

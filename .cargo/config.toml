@@ -1,0 +1,7 @@
+# La signature post-quantique (ML-DSA) utilise beaucoup de pile, surtout sans optimisation.
+[env]
+RUST_MIN_STACK = "16777216"
+
+# Laisse du processeur au reste du PC, même sans `outils/doux.py`.
+[build]
+jobs = 6

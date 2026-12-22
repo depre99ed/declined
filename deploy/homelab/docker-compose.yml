@@ -1,0 +1,73 @@
+# Relais Declined durci : partie commune. install.sh y ajoute, selon le mode choisi (fichier .env) :
+#   compose.port.yml     port ouvert sur Internet
+#   compose.onion.yml    adresse .onion, par le programme Tor officiel dans un conteneur à part
+# Lancé seul, ce fichier n'ouvre aucun port.
+name: declined-relay
+
+services:
+  declined-relay:
+    build:
+      context: ../..
+      dockerfile: deploy/homelab/Dockerfile
+    image: declined-relay:local
+    container_name: declined-relay
+    restart: unless-stopped
+    command: ["run"]
+
+    # --- Privilèges : aucun ---------------------------------------------------------------
+    user: "65532:65532"            # jamais root
+    read_only: true                # système de fichiers en lecture seule (sauf /data)
+    cap_drop: [ALL]                # aucune capacité Linux (le port 8443 n'en demande pas)
+    security_opt:
+      - no-new-privileges:true     # impossible de regagner des droits (setuid...)
+      # Le profil seccomp par défaut de Docker s'applique (ne jamais mettre « unconfined »).
+    init: false
+    ipc: private
+
+    # --- Ressources limitées (un bug ou une attaque ne peut pas saturer le HomeLab) --------
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+    ulimits:
+      nofile: { soft: 8192, hard: 8192 }
+
+    # --- Réseau : voir compose.port.yml et compose.onion.yml ---------------------------------
+    # DNS public (Quad9) : le conteneur n'interroge jamais la box ni un appareil du réseau local.
+    dns: [9.9.9.9, 149.112.112.112]
+
+    # --- Données ------------------------------------------------------------------------------
+    volumes:
+      - declined-data:/data
+      - ./config.toml:/etc/declined-relay/config.toml:ro
+    environment:
+      DECLINED_RELAY_CONFIG: /etc/declined-relay/config.toml
+
+    healthcheck:
+      test: ["CMD", "/declined-relay", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+    # Journaux limités en taille ; le relais n'y écrit aucune adresse IP par défaut.
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+networks:
+  default:
+    name: declined-net
+    driver: bridge
+    enable_ipv6: false
+    driver_opts:
+      # Nom fixe : le pare-feu (declined-relay.nft) s'y accroche.
+      com.docker.network.bridge.name: br-declined
+      com.docker.network.bridge.enable_icc: "false"
+    ipam:
+      config:
+        - subnet: 172.30.53.0/24
+
+volumes:
+  declined-data:
+    name: declined-relay-data

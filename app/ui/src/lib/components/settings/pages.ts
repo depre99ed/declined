@@ -1,0 +1,135 @@
+// Plan des paramètres utilisateur : groupes, pages, sections (sous-menu) et mots-clés de recherche.
+import type { Component } from "svelte";
+import { UserRound, ShieldIcon, ShieldLock, Network, Bell, Mic, Palette, Keyboard, Info } from "../../icons";
+import AccountPage from "./AccountPage.svelte";
+import PrivacyPage from "./PrivacyPage.svelte";
+import SecurityPage from "./SecurityPage.svelte";
+import NetworkPage from "./NetworkPage.svelte";
+import NotificationsPage from "./NotificationsPage.svelte";
+import VoicePage from "./VoicePage.svelte";
+import AppearancePage from "./AppearancePage.svelte";
+import ShortcutsPage from "./ShortcutsPage.svelte";
+import AboutPage from "./AboutPage.svelte";
+
+export type PageId = "account" | "privacy" | "security" | "network" | "notifications" | "voice" | "appearance" | "shortcuts" | "about";
+
+export interface PageDef {
+  id: PageId;
+  label: string;
+  icon: Component<any>;
+  component: Component<any>;
+  sections: { id: string; label: string; keywords: string }[];
+}
+
+export const GROUPS: { title?: string; pages: PageDef[] }[] = [
+  {
+    pages: [
+      {
+        id: "account",
+        label: "Compte",
+        icon: UserRound,
+        component: AccountPage,
+        sections: [
+          { id: "infos", label: "Infos du compte", keywords: "nom affichage utilisateur empreinte identité" },
+          { id: "motdepasse", label: "Mot de passe", keywords: "changer mot de passe coffre" },
+          { id: "secours", label: "Fichier de secours", keywords: "sauvegarde exporter restaurer backup messages" },
+        ],
+      },
+      {
+        id: "privacy",
+        label: "Données et confidentialité",
+        icon: ShieldIcon,
+        component: PrivacyPage,
+        sections: [
+          { id: "fantome", label: "Mode fantôme", keywords: "ghost préréglage confort équilibré questionnaire tout activer confidentialité" },
+          { id: "reseau", label: "Réseau", keywords: "faux messages leurres tor adresse ip anonymat délai retard taille fichiers surveillance" },
+          { id: "messages", label: "Messages", keywords: "éphémères durée prêt bail jours effacement téléchargement automatique taille pièces jointes" },
+          { id: "appels", label: "Appels", keywords: "relais voix modifiée débit adresse ip" },
+          { id: "pc", label: "Ce PC", keywords: "verrouiller automatique inactivité windows veille presse-papiers copier contrôle à distance teamviewer anydesk erreurs mot de passe" },
+          { id: "visible", label: "Ce que les autres voient", keywords: "en train d'écrire lu accusés lecture présence en ligne statut demandes de message inconnus" },
+          { id: "notifications", label: "Contenu des notifications", keywords: "aperçu discrètes nom salon" },
+        ],
+      },
+      {
+        id: "security",
+        label: "Sécurité",
+        icon: ShieldLock,
+        component: SecurityPage,
+        sections: [
+          { id: "appareil", label: "État de cet appareil", keywords: "capture écran enregistrement contrôle à distance version officielle chiffrement" },
+          { id: "contrainte", label: "Mot de passe de contrainte", keywords: "forcer menace deuxième mot de passe effacer duress" },
+          { id: "cleusb", label: "Clé USB", keywords: "clef usb double authentification" },
+          { id: "cachees", label: "Conversations cachées", keywords: "cacher masquer code secret" },
+          { id: "misesajour", label: "Mises à jour", keywords: "version nouvelle installer rechercher automatique github" },
+          { id: "urgence", label: "Effacement d'urgence", keywords: "panique raccourci tout effacer supprimer" },
+        ],
+      },
+      {
+        id: "network",
+        label: "Relais et réseau",
+        icon: Network,
+        component: NetworkPage,
+        sections: [
+          { id: "relais", label: "Relais", keywords: "boîte aux lettres ticket ajouter serveur homelab" },
+          { id: "partage", label: "Prêter mon relais", keywords: "amis boîte aux lettres partager homelab" },
+          { id: "tor", label: "Tor", keywords: "adresse ip anonymat ponts cacher obfs4 lyrebird" },
+        ],
+      },
+      {
+        id: "notifications",
+        label: "Notifications et fenêtre",
+        icon: Bell,
+        component: NotificationsPage,
+        sections: [
+          { id: "notifications", label: "Notifications", keywords: "bureau sons lancement ouverture" },
+          { id: "fond", label: "En arrière-plan", keywords: "fermer fenêtre zone de notification horloge démarrer windows démarrage" },
+        ],
+      },
+    ],
+  },
+  {
+    title: "Expérience",
+    pages: [
+      {
+        id: "voice",
+        label: "Voix et vidéo",
+        icon: Mic,
+        component: VoicePage,
+        sections: [
+          { id: "voix", label: "Voix", keywords: "micro haut-parleur volume test casque" },
+          { id: "traitement", label: "Traitement du son", keywords: "bruit suppression écho annulation" },
+          { id: "prive", label: "Confidentialité des appels", keywords: "débit constant relais adresse ip homelab voix modifiée grave aiguë neutre anonyme" },
+          { id: "mode", label: "Mode de saisie", keywords: "appuyer pour parler push to talk touche" },
+          { id: "camera", label: "Caméra", keywords: "webcam vidéo aperçu" },
+        ],
+      },
+      {
+        id: "appearance",
+        label: "Apparence",
+        icon: Palette,
+        component: AppearancePage,
+        sections: [
+          { id: "theme", label: "Thème", keywords: "noir sombre couleur" },
+          { id: "texte", label: "Taille du texte", keywords: "police agrandir zoom" },
+          { id: "messages", label: "Messages", keywords: "compact confort affichage" },
+        ],
+      },
+      {
+        id: "shortcuts",
+        label: "Raccourcis",
+        icon: Keyboard,
+        component: ShortcutsPage,
+        sections: [{ id: "raccourcis", label: "Raccourcis clavier", keywords: "touches clavier" }],
+      },
+      {
+        id: "about",
+        label: "À propos",
+        icon: Info,
+        component: AboutPage,
+        sections: [{ id: "apropos", label: "À propos", keywords: "version licence open source crédits composants" }],
+      },
+    ],
+  },
+];
+
+export const PAGES = GROUPS.flatMap((g) => g.pages);

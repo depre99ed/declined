@@ -1,0 +1,432 @@
+//! Configuration file (TOML) of the relay.
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+/// How the HTTPS certificate is obtained.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TlsMode {
+    /// Let's Encrypt, `tls-alpn-01` challenge on the HTTPS port (no port 80 needed).
+    Acme,
+    /// PEM files given by `cert_path` / `key_path`.
+    Manual,
+    /// No certificate: the relay is only reachable through Tor (`onion` is then required). The
+    /// onion address authenticates the relay and Tor encrypts up to the Tor program next to it.
+    /// The only listener is then `onion_bind`.
+    Onion,
+    /// Plain HTTP, **only** allowed on a loopback address (tests, local development).
+    InsecureLocalHttp,
+}
+
+/// Who may use the iroh relay (forwarding of encrypted packets).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RelayAccess {
+    /// Only endpoints presenting a valid relay access token (or a pending pairing code).
+    Token,
+    /// Anyone (not recommended: strangers can use your bandwidth).
+    Open,
+}
+
+/// An endpoint pre-authorised to create a mailbox without a pairing code.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnerEntry {
+    /// iroh `EndpointId` (z-base-32 or hex).
+    pub node_id: String,
+    /// Free text, for you only.
+    #[serde(default)]
+    pub label: String,
+}
+
+/// Limits. Every value has a safe default.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Limits {
+    /// Max lifetime of a blob (days, 1..=14).
+    pub max_ttl_days: u32,
+    /// Total disk space for all mailboxes (MiB).
+    pub disk_quota_mib: u64,
+    /// Space per mailbox (MiB).
+    pub mailbox_quota_mib: u64,
+    /// Max size of one blob (MiB).
+    pub max_blob_mib: u64,
+    /// Max number of mailboxes on this relay.
+    pub max_mailboxes: u32,
+    /// Max registered tokens per mailbox (<= 1500).
+    pub max_tokens_per_mailbox: u32,
+    /// Max blobs per mailbox.
+    pub max_blobs_per_mailbox: u32,
+    /// Unfinished deposits are deleted after this many hours.
+    pub partial_upload_ttl_hours: u32,
+    /// Validity of a pairing code (minutes).
+    pub pairing_code_minutes: u32,
+    /// Max simultaneous connections to the mailbox service.
+    pub max_mailbox_connections: u32,
+    /// Max simultaneous mailbox connections from one iroh endpoint.
+    pub max_mailbox_connections_per_node: u32,
+    /// Max simultaneous requests (streams) per mailbox connection.
+    pub max_streams_per_connection: u32,
+    /// Requests per minute per token (deposits).
+    pub requests_per_minute_per_token: u32,
+    /// Requests per minute per connecting endpoint.
+    pub requests_per_minute_per_node: u32,
+    /// Pairing attempts per minute (whole relay).
+    pub pairing_attempts_per_minute: u32,
+    /// Max simultaneous relay clients (iroh endpoints) in total.
+    pub max_relay_clients: u32,
+    /// Max simultaneous relay connections per iroh endpoint.
+    pub max_relay_connections_per_node: u32,
+    /// Per-client receive rate limit of the relay (KiB/s, 0 = unlimited).
+    pub relay_client_rx_kib_per_second: u32,
+    /// Seconds without progress before a transfer is abandoned.
+    pub transfer_idle_secs: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_ttl_days: 14,
+            disk_quota_mib: 20 * 1024,
+            mailbox_quota_mib: 5 * 1024,
+            max_blob_mib: 4 * 1024,
+            max_mailboxes: 64,
+            max_tokens_per_mailbox: 1000,
+            max_blobs_per_mailbox: 20_000,
+            partial_upload_ttl_hours: 24,
+            pairing_code_minutes: 15,
+            max_mailbox_connections: 512,
+            max_mailbox_connections_per_node: 8,
+            max_streams_per_connection: 16,
+            requests_per_minute_per_token: 240,
+            requests_per_minute_per_node: 600,
+            pairing_attempts_per_minute: 10,
+            max_relay_clients: 2000,
+            max_relay_connections_per_node: 4,
+            relay_client_rx_kib_per_second: 8 * 1024,
+            transfer_idle_secs: 60,
+        }
+    }
+}
+
+/// The whole configuration file.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// Public DNS name of the relay, e.g. `monrelais.duckdns.org`. Unused with `tls = "onion"`.
+    #[serde(default)]
+    pub domain: String,
+    /// Onion address given by the Tor program running next to the relay. Works with every `tls` mode.
+    #[serde(default)]
+    pub onion: Option<String>,
+    /// Where the relay waits for that Tor program: plain HTTP, to be reachable by it alone.
+    /// Default `127.0.0.1:8080`.
+    #[serde(default = "d_onion_bind")]
+    pub onion_bind: SocketAddr,
+    /// Unix socket the relay also opens for that Tor program, when both only share a directory (relay kept
+    /// without any network). Linux only.
+    #[serde(default)]
+    pub onion_socket: Option<PathBuf>,
+    /// Port seen from the Internet (the one forwarded on the router). Default 443.
+    #[serde(default = "d_public_port")]
+    pub public_port: u16,
+    /// Where the relay listens for HTTPS inside the container/host. Default `[::]:8443`.
+    #[serde(default = "d_https_bind")]
+    pub https_bind: SocketAddr,
+    /// QUIC address discovery (helps apps find a direct path for calls). Default true.
+    #[serde(default = "d_true")]
+    pub quic_discovery: bool,
+    /// Where QUIC address discovery listens (UDP). Default `[::]:7842`.
+    #[serde(default = "d_quic_bind")]
+    pub quic_bind: SocketAddr,
+    /// Data directory (keys, state, blobs). Default `/data`.
+    #[serde(default = "d_data_dir")]
+    pub data_dir: PathBuf,
+    /// Certificate mode. Default `acme`.
+    #[serde(default = "d_tls")]
+    pub tls: TlsMode,
+    /// Use Let's Encrypt production (true) or staging (false, for trials).
+    #[serde(default = "d_true")]
+    pub acme_production: bool,
+    /// Optional contact e-mail for Let's Encrypt (without `mailto:`).
+    #[serde(default)]
+    pub acme_contact: Option<String>,
+    /// PEM certificate chain (mode `manual`).
+    #[serde(default)]
+    pub cert_path: Option<PathBuf>,
+    /// PEM private key (mode `manual`).
+    #[serde(default)]
+    pub key_path: Option<PathBuf>,
+    /// Who may use the relay. Default `token`.
+    #[serde(default = "d_access")]
+    pub relay_access: RelayAccess,
+    /// Log filter (tracing `EnvFilter` syntax). IPs are never logged at the default level.
+    #[serde(default = "d_log")]
+    pub log: String,
+    /// Limits.
+    #[serde(default)]
+    pub limits: Limits,
+    /// Endpoints allowed to create a mailbox without a pairing code.
+    #[serde(default)]
+    pub owners: Vec<OwnerEntry>,
+}
+
+fn d_public_port() -> u16 {
+    443
+}
+fn d_https_bind() -> SocketAddr {
+    "[::]:8443".parse().expect("valid")
+}
+fn d_onion_bind() -> SocketAddr {
+    "127.0.0.1:8080".parse().expect("valid")
+}
+fn d_quic_bind() -> SocketAddr {
+    "[::]:7842".parse().expect("valid")
+}
+fn d_data_dir() -> PathBuf {
+    PathBuf::from("/data")
+}
+fn d_tls() -> TlsMode {
+    TlsMode::Acme
+}
+fn d_true() -> bool {
+    true
+}
+fn d_access() -> RelayAccess {
+    RelayAccess::Token
+}
+fn d_log() -> String {
+    "warn,declined_relay=info,iroh=error,iroh_relay=error,noq=error,noq_proto=error".into()
+}
+
+/// Configuration errors.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("lecture de {0}: {1}")]
+    Read(PathBuf, std::io::Error),
+    #[error("syntaxe TOML: {0}")]
+    Parse(#[from] toml::de::Error),
+    #[error("configuration invalide: {0}")]
+    Invalid(String),
+}
+
+impl Config {
+    /// Minimal config for local tests: plain HTTP on loopback, no QUIC discovery.
+    pub fn local_test(data_dir: PathBuf) -> Self {
+        Self {
+            domain: "localhost".into(),
+            onion: None,
+            onion_bind: "127.0.0.1:0".parse().expect("valid"),
+            onion_socket: None,
+            public_port: 0,
+            https_bind: "127.0.0.1:0".parse().expect("valid"),
+            quic_discovery: false,
+            quic_bind: d_quic_bind(),
+            data_dir,
+            tls: TlsMode::InsecureLocalHttp,
+            acme_production: false,
+            acme_contact: None,
+            cert_path: None,
+            key_path: None,
+            relay_access: RelayAccess::Token,
+            log: d_log(),
+            limits: Limits::default(),
+            owners: Vec::new(),
+        }
+    }
+
+    /// Reads and validates a TOML file.
+    pub fn load(path: &std::path::Path) -> Result<Self, ConfigError> {
+        let text =
+            std::fs::read_to_string(path).map_err(|e| ConfigError::Read(path.to_owned(), e))?;
+        Self::parse(&text)
+    }
+
+    /// Parses and validates TOML text.
+    pub fn parse(text: &str) -> Result<Self, ConfigError> {
+        let c: Config = toml::from_str(text)?;
+        c.validate()?;
+        Ok(c)
+    }
+
+    /// Checks every value; fails closed on anything doubtful.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        let bad = |m: &str| Err(ConfigError::Invalid(m.to_owned()));
+        if self.onion.as_ref().is_some_and(|o| !crate::common::is_onion(o)) {
+            return bad("`onion` doit être une adresse .onion v3 (56 caractères + .onion)");
+        }
+        let d = self.host();
+        if d.is_empty()
+            || d.len() > 253
+            || !d
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+        {
+            return bad("`domain` doit être un nom DNS simple (ex. monrelais.duckdns.org)");
+        }
+        let l = &self.limits;
+        if !(1..=14).contains(&l.max_ttl_days) {
+            return bad("`limits.max_ttl_days` doit être entre 1 et 14");
+        }
+        if l.max_tokens_per_mailbox == 0 || l.max_tokens_per_mailbox > 1500 {
+            return bad("`limits.max_tokens_per_mailbox` doit être entre 1 et 1500");
+        }
+        if l.disk_quota_mib == 0 || l.mailbox_quota_mib == 0 || l.max_blob_mib == 0 {
+            return bad("les quotas doivent être > 0");
+        }
+        if l.max_mailboxes == 0
+            || l.max_blobs_per_mailbox == 0
+            || l.max_mailbox_connections == 0
+            || l.max_mailbox_connections_per_node == 0
+            || l.max_streams_per_connection == 0
+            || l.requests_per_minute_per_token == 0
+            || l.requests_per_minute_per_node == 0
+            || l.pairing_attempts_per_minute == 0
+            || l.max_relay_clients == 0
+            || l.max_relay_connections_per_node == 0
+            || l.pairing_code_minutes == 0
+            || l.partial_upload_ttl_hours == 0
+            || l.transfer_idle_secs < 5
+        {
+            return bad("une limite vaut 0 (ou transfer_idle_secs < 5)");
+        }
+        match self.tls {
+            TlsMode::InsecureLocalHttp => {
+                if !self.https_bind.ip().is_loopback() {
+                    return bad(
+                        "`tls = \"insecure-local-http\"` n'est permis que sur 127.0.0.1 / ::1",
+                    );
+                }
+                if self.quic_discovery {
+                    return bad("la découverte QUIC exige TLS");
+                }
+            }
+            TlsMode::Onion => {
+                if self.onion.is_none() {
+                    return bad("`tls = \"onion\"` exige `onion`");
+                }
+                if self.quic_discovery {
+                    return bad("`quic_discovery` doit valoir false sans port ouvert");
+                }
+            }
+            TlsMode::Manual => {
+                if self.cert_path.is_none() || self.key_path.is_none() {
+                    return bad("`tls = \"manual\"` exige `cert_path` et `key_path`");
+                }
+            }
+            TlsMode::Acme => {
+                if d == "localhost" || !d.contains('.') {
+                    return bad("Let's Encrypt exige un vrai nom DNS public");
+                }
+            }
+        }
+        for o in &self.owners {
+            if parse_node_id(&o.node_id).is_none() {
+                return bad(&format!("`owners`: identifiant invalide {}", o.node_id));
+            }
+        }
+        Ok(())
+    }
+
+    /// Main listening address.
+    pub fn main_bind(&self) -> SocketAddr {
+        if self.tls == TlsMode::Onion { self.onion_bind } else { self.https_bind }
+    }
+
+    /// URL of the onion address, if there is one.
+    pub fn onion_url(&self) -> Option<String> {
+        self.onion.as_ref().map(|o| format!("http://{o}"))
+    }
+
+    /// Name under which apps know this relay.
+    pub fn host(&self) -> &str {
+        match (self.tls, &self.onion) {
+            (TlsMode::Onion, Some(o)) => o,
+            _ => &self.domain,
+        }
+    }
+
+    /// Public URL that apps use, e.g. `https://monrelais.duckdns.org`.
+    pub fn public_url(&self, bound_port: u16) -> String {
+        match self.tls {
+            TlsMode::InsecureLocalHttp => {
+                format!(
+                    "http://{}",
+                    std::net::SocketAddr::new(self.https_bind.ip(), bound_port)
+                )
+            }
+            TlsMode::Onion => format!("http://{}", self.host()),
+            _ if self.public_port == 443 => format!("https://{}", self.domain),
+            _ => format!("https://{}:{}", self.domain, self.public_port),
+        }
+    }
+
+    /// URL used by the relay's own mailbox endpoint to reach the relay through loopback.
+    pub fn internal_url(&self, bound_port: u16) -> String {
+        match self.tls {
+            TlsMode::InsecureLocalHttp => self.public_url(bound_port),
+            TlsMode::Onion => format!("http://{}:{}", self.host(), bound_port),
+            _ => format!("https://{}:{}", self.domain, bound_port),
+        }
+    }
+
+    /// Example file, commented in French.
+    pub fn example() -> &'static str {
+        include_str!("../../config.example.toml")
+    }
+}
+
+/// Parses an iroh endpoint id written as z-base-32 or hex.
+pub fn parse_node_id(s: &str) -> Option<iroh::EndpointId> {
+    let s = s.trim();
+    if let Ok(k) = iroh::EndpointId::from_z32(s) {
+        return Some(k);
+    }
+    s.parse::<iroh::EndpointId>().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn example_parses() {
+        let c = Config::parse(Config::example()).unwrap();
+        assert_eq!(c.public_port, 443);
+        assert_eq!(c.public_url(8443), "https://monrelais.duckdns.org");
+        assert_eq!(c.internal_url(8443), "https://monrelais.duckdns.org:8443");
+    }
+
+    #[test]
+    fn insecure_http_needs_loopback() {
+        let mut c = Config::local_test("x".into());
+        c.validate().unwrap();
+        c.https_bind = "0.0.0.0:80".parse().unwrap();
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn onion_only_needs_no_domain() {
+        let onion = "a".repeat(56) + ".onion";
+        let ok = format!("tls = \"onion\"\nquic_discovery = false\nonion = \"{onion}\"\n");
+        let c = Config::parse(&ok).unwrap();
+        assert_eq!(c.public_url(8080), format!("http://{onion}"));
+        assert_eq!(c.main_bind().port(), 8080);
+        assert_eq!(c.internal_url(8080), format!("http://{onion}:8080"));
+        assert!(Config::parse(&ok.replace("quic_discovery = false\n", "")).is_err());
+        assert!(Config::parse("tls = \"onion\"\nquic_discovery = false\n").is_err());
+        assert!(Config::parse("quic_discovery = false\n").is_err());
+        // Both addresses: the public one stays the name of the relay.
+        let c = Config::parse(&format!("domain = \"a.b\"\nonion = \"{onion}\"\n")).unwrap();
+        assert_eq!(c.public_url(8443), "https://a.b");
+        assert!(Config::parse("domain = \"a.b\"\nonion = \"court.onion\"\n").is_err());
+    }
+
+    #[test]
+    fn unknown_field_refused() {
+        assert!(Config::parse("domain = \"a.b\"\nfoo = 1\n").is_err());
+    }
+}

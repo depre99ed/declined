@@ -1,0 +1,83 @@
+//! Outil de publication (à lancer sur une machine de confiance, hors ligne de préférence).
+//!
+//! ```text
+//! cargo run -p declined-crypto --example release_tool -- keygen <dossier>
+//!     écrit <dossier>/release-key.secret (64 octets, À GARDER HORS LIGNE, jamais dans le dépôt)
+//!     et    <dossier>/release-key.pub    (2624 octets, à copier dans crates/declined-crypto/release-key.pub)
+//! cargo run -p declined-crypto --example release_tool -- sign <release-key.secret> <fichier>
+//!     écrit <fichier>.sig (4691 octets)
+//! cargo run -p declined-crypto --example release_tool -- verify <release-key.pub> <fichier>
+//!     vérifie <fichier>.sig
+//! cargo run -p declined-crypto --example release_tool -- manifest <release-key.secret> <installeur> <version> <adresse> <nouveautés.txt> <latest.json>
+//!     écrit l'annonce signée que les applis installées iront lire
+//! ```
+
+use declined_crypto::HybridSignature;
+use declined_crypto::release::{ReleasePublicKey, ReleaseSecretKey, generate_keypair, hash_build, sign, sign_update, update_digest, verify};
+use std::path::Path;
+use std::{env, fs, process};
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn run(args: &[String]) -> Result<(), String> {
+    match args {
+        [cmd, dir] if cmd == "keygen" => {
+            let dir = Path::new(dir);
+            let (secret, public) = (dir.join("release-key.secret"), dir.join("release-key.pub"));
+            if secret.exists() || public.exists() {
+                return Err("une clé existe déjà dans ce dossier : je ne l'écrase pas".into());
+            }
+            let (sk, pk) = generate_keypair();
+            fs::write(&secret, sk.to_secret_bytes().expose()).map_err(|e| e.to_string())?;
+            fs::write(&public, pk.to_bytes()).map_err(|e| e.to_string())?;
+            println!("clé secrète  : {} (à garder hors ligne)", secret.display());
+            println!("clé publique : {}", public.display());
+            println!("empreinte    : {}", hex(&pk.fingerprint()));
+            Ok(())
+        }
+        [cmd, key, file] if cmd == "sign" => {
+            let sk = ReleaseSecretKey::from_secret_bytes(&fs::read(key).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            let hash = hash_build(&fs::read(file).map_err(|e| e.to_string())?);
+            let sig = sign(&sk, &hash);
+            verify(&sk.public(), &hash, &sig).map_err(|e| e.to_string())?;
+            fs::write(format!("{file}.sig"), sig.as_bytes()).map_err(|e| e.to_string())?;
+            println!("empreinte du build : {}", hex(&hash));
+            println!("signature          : {file}.sig");
+            Ok(())
+        }
+        [cmd, key, file] if cmd == "verify" => {
+            let pk = ReleasePublicKey::from_bytes(&fs::read(key).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            let hash = hash_build(&fs::read(file).map_err(|e| e.to_string())?);
+            let sig = HybridSignature::from_bytes(&fs::read(format!("{file}.sig")).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            verify(&pk, &hash, &sig).map_err(|e| e.to_string())?;
+            println!("signature valide (Ed25519 + ML-DSA-87)");
+            Ok(())
+        }
+        [cmd, key, file, version, url, notes, out] if cmd == "manifest" => {
+            let sk = ReleaseSecretKey::from_secret_bytes(&fs::read(key).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            let exe = fs::read(file).map_err(|e| e.to_string())?;
+            let notes = fs::read_to_string(notes).map_err(|e| e.to_string())?.replace("\r\n", "\n");
+            let (notes, hash, size) = (notes.trim(), hash_build(&exe), exe.len() as u64);
+            let sig = sign_update(&sk, &update_digest(version, url, size, &hash, notes));
+            let m = serde_json::json!({ "version": version, "url": url, "size": size, "hash": hex(&hash), "notes": notes, "signature": hex(sig.as_bytes()) });
+            fs::write(out, m.to_string()).map_err(|e| e.to_string())?;
+            println!("annonce signée : {out}");
+            Ok(())
+        }
+        _ => Err("usage : release_tool keygen <dossier> | sign <clé secrète> <fichier> | verify <clé publique> <fichier> | manifest <clé secrète> <installeur> <version> <adresse> <nouveautés> <latest.json>".into()),
+    }
+}
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if let Err(e) = run(&args) {
+        eprintln!("erreur : {e}");
+        process::exit(1);
+    }
+}

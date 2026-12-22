@@ -1,0 +1,10 @@
+# Mode « port » : le relais est joignable depuis Internet. Seuls ces deux ports sont publiés.
+# Sur la box : TCP 443 (externe) -> HomeLab:8443, et UDP 7842 -> HomeLab:7842 (facultatif, aide les
+# appels directs).
+services:
+  declined-relay:
+    ports:
+      - "8443:8443/tcp"
+      - "7842:7842/udp"
+    networks:
+      default: {}

@@ -1,0 +1,42 @@
+[package]
+name = "declined-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "declined_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "declined"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+declined-core = { path = "../../crates/declined-core" }
+declined-crypto = { path = "../../crates/declined-crypto" }
+declined-proto = { path = "../../crates/declined-proto" }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "process"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Diagnostics_Debug", "Win32_System_StationsAndDesktops", "Win32_Security", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
+# Retirer nos notifications du centre de notifications (déjà utilisé par Tauri).
+windows = { version = "0.62", default-features = false, features = ["UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+# Mises à jour : même client web que le réseau (déjà dans l'appli), chiffrement ring.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+semver = "1"
+tracing = "0.1"
+serde = { version = "1", features = ["derive"] }
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+# Tor officiel en Rust : compilé dans l'appli, démarré seulement si l'option est activée.
+# Joint les .onion (avec « vanguards » et la preuve de travail anti-saturation) et passe par des ponts.
+arti-client = { version = "0.49", default-features = false, features = ["tokio", "rustls", "compression", "onion-service-client", "hs-pow-full", "pt-client", "vanguards"] }
+tor-rtcompat = { version = "0.49", default-features = false }

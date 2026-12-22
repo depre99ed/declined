@@ -1,0 +1,72 @@
+# Mode « onion » : le programme Tor officiel publie une adresse .onion et transmet au relais.
+# Aucun port n'est ouvert. Seul (sans compose.port.yml), le relais n'a même pas accès à Internet : pris
+# par un attaquant, il ne pourrait pas révéler l'adresse IP de la maison en se connectant ailleurs.
+services:
+  declined-relay:
+    networks:
+      onion:
+        ipv4_address: 172.30.54.2
+
+  tor:
+    build:
+      context: ./tor
+      args:
+        # Change chaque jour où install.sh tourne : sinon Docker garderait une vieille version de Tor.
+        JOUR: "${DECLINED_JOUR:-}"
+    image: declined-tor:local
+    container_name: declined-tor
+    restart: unless-stopped
+    user: "65533:65533"            # ni root, ni l'utilisateur du relais
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ipc: private
+    mem_limit: 384m
+    memswap_limit: 384m
+    cpus: 1.0
+    pids_limit: 64
+    ulimits:
+      nofile: { soft: 8192, hard: 8192 }
+    networks:
+      onion:
+        ipv4_address: 172.30.54.3
+      tor: {}
+    volumes:
+      # Contient la clé de l'adresse .onion : la perdre change l'adresse, la voler permet de l'usurper.
+      - tor-data:/var/lib/tor
+    healthcheck:
+      test: ["CMD", "test", "-s", "/var/lib/tor/declined/hostname"]
+      interval: 60s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
+
+networks:
+  # Entre Tor et le relais, sans sortie.
+  onion:
+    name: declined-onion-net
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.name: br-declined-onion
+    ipam:
+      config:
+        - subnet: 172.30.54.0/28
+          gateway: 172.30.54.1
+  # Sortie de Tor vers Internet (le pare-feu interdit le réseau local).
+  tor:
+    name: declined-tor-net
+    driver: bridge
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.name: br-declined-tor
+      com.docker.network.bridge.enable_icc: "false"
+
+volumes:
+  tor-data:
+    name: declined-tor-data

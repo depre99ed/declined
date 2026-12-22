@@ -1,0 +1,494 @@
+//! Stockage local. Une base SQLite où CHAQUE valeur est scellée par le coffre (chiffrement
+//! authentifié lié à la table et à la ligne) et où les identifiants qui diraient « qui parle à
+//! qui » (personnes, salons, serveurs) sont remplacés par des index aveugles (MAC avec une clé
+//! du coffre). Sans le mot de passe, il ne reste que du bruit et un nombre de lignes.
+//!
+//! Les fichiers sont gardés tels qu'ils voyagent (chiffrés par blocs) dans `blobs/`, leur clé
+//! étant scellée dans la base.
+
+use std::path::{Path, PathBuf};
+
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{de::DeserializeOwned, Serialize};
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("base : {0}")]
+    Db(#[from] rusqlite::Error),
+    #[error("disque : {0}")]
+    Io(#[from] std::io::Error),
+    #[error("format : {0}")]
+    Codec(#[from] postcard::Error),
+    #[error("déchiffrement impossible (données altérées ou mauvaise clé)")]
+    Open,
+}
+
+pub type Result<T> = std::result::Result<T, StoreError>;
+
+/// Scellement par le coffre.
+pub trait Sealer: Send + Sync {
+    fn seal(&self, purpose: &str, row_id: &[u8], data: &[u8]) -> Vec<u8>;
+    fn open(&self, purpose: &str, row_id: &[u8], sealed: &[u8]) -> Option<Vec<u8>>;
+    /// Index aveugle : déterministe pour ce coffre, inexploitable sans lui.
+    fn index(&self, purpose: &str, value: &[u8]) -> [u8; 32];
+}
+
+impl Sealer for declined_crypto::vault::Vault {
+    fn seal(&self, purpose: &str, row_id: &[u8], data: &[u8]) -> Vec<u8> {
+        declined_crypto::vault::Vault::seal(self, purpose, row_id, data)
+    }
+    fn open(&self, purpose: &str, row_id: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
+        declined_crypto::vault::Vault::open(self, purpose, row_id, sealed).ok()
+    }
+    fn index(&self, purpose: &str, value: &[u8]) -> [u8; 32] {
+        self.blind_index(purpose, value)
+    }
+}
+
+/// Ligne d'un journal de messages.
+pub struct OpRow {
+    pub op_id: String,
+    pub lease: Option<String>,
+    pub payload: Vec<u8>,
+}
+
+pub struct Store {
+    conn: Connection,
+    sealer: std::sync::Arc<dyn Sealer>,
+    dir: PathBuf,
+    depth: std::cell::Cell<u32>,
+}
+
+const SCHEMA: &str = r#"
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+PRAGMA secure_delete = ON;
+PRAGMA cache_size = -2000;
+CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v BLOB NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS server_ops (
+  server BLOB NOT NULL, op_id TEXT NOT NULL, v BLOB NOT NULL, PRIMARY KEY (server, op_id));
+CREATE TABLE IF NOT EXISTS channel_ops (
+  chan BLOB NOT NULL, op_id TEXT NOT NULL, author BLOB NOT NULL, lease BLOB, v BLOB NOT NULL,
+  PRIMARY KEY (chan, op_id));
+CREATE INDEX IF NOT EXISTS channel_ops_author ON channel_ops(author);
+CREATE INDEX IF NOT EXISTS channel_ops_lease ON channel_ops(lease);
+CREATE TABLE IF NOT EXISTS records (
+  kind TEXT NOT NULL, id BLOB NOT NULL, v BLOB NOT NULL, PRIMARY KEY (kind, id));
+"#;
+
+impl Store {
+    /// Ouvre (ou crée) la base dans `dir`.
+    pub fn open(dir: &Path, sealer: std::sync::Arc<dyn Sealer>) -> Result<Self> {
+        std::fs::create_dir_all(dir.join("blobs"))?;
+        let conn = Connection::open(dir.join("declined.db"))?;
+        conn.execute_batch(SCHEMA)?;
+        Ok(Store { conn, sealer, dir: dir.to_path_buf(), depth: Default::default() })
+    }
+
+    /// Base vide en mémoire : remplace la vraie pour que ses fichiers puissent être effacés.
+    pub fn memory() -> Result<Self> {
+        struct Blank;
+        impl Sealer for Blank {
+            fn seal(&self, _: &str, _: &[u8], _: &[u8]) -> Vec<u8> {
+                Vec::new()
+            }
+            fn open(&self, _: &str, _: &[u8], _: &[u8]) -> Option<Vec<u8>> {
+                None
+            }
+            fn index(&self, _: &str, _: &[u8]) -> [u8; 32] {
+                [0; 32]
+            }
+        }
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch(SCHEMA)?;
+        Ok(Store { conn, sealer: std::sync::Arc::new(Blank), dir: std::env::temp_dir().join("declined-vide"), depth: Default::default() })
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn ix(&self, what: &str, v: &str) -> [u8; 32] {
+        self.sealer.index(what, v.as_bytes())
+    }
+
+    fn seal<T: Serialize + ?Sized>(&self, purpose: &str, row: &str, v: &T) -> Result<Vec<u8>> {
+        Ok(self.sealer.seal(purpose, row.as_bytes(), &postcard::to_allocvec(v)?))
+    }
+
+    fn unseal<T: DeserializeOwned>(&self, purpose: &str, row: &str, sealed: &[u8]) -> Result<T> {
+        let bytes = self.sealer.open(purpose, row.as_bytes(), sealed).ok_or(StoreError::Open)?;
+        Ok(postcard::from_bytes(&bytes)?)
+    }
+
+    /// Ouvre un bloc d'écritures (imbricable) : rien n'est visible sur le disque avant `commit`.
+    pub fn begin(&self) -> Result<()> {
+        if self.depth.get() == 0 {
+            self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        }
+        self.depth.set(self.depth.get() + 1);
+        Ok(())
+    }
+
+    pub fn commit(&self) -> Result<()> {
+        self.depth.set(self.depth.get().saturating_sub(1));
+        if self.depth.get() == 0 {
+            self.conn.execute_batch("COMMIT")?;
+        }
+        Ok(())
+    }
+
+    /// Repère dans le bloc ouvert, pour annuler la suite sans perdre ce qui précède.
+    pub fn savepoint(&self) -> Result<()> {
+        Ok(self.conn.execute_batch("SAVEPOINT message")?)
+    }
+
+    /// Revient au repère. À n'appeler que du niveau qui l'a posé (une panique a pu laisser des
+    /// blocs imbriqués ouverts).
+    pub fn rollback_to_savepoint(&self) -> Result<()> {
+        self.conn.execute_batch("ROLLBACK TO message")?;
+        self.depth.set(1);
+        Ok(())
+    }
+
+    /// Regroupe plusieurs écritures (bien plus rapide).
+    pub fn batch<R>(&self, f: impl FnOnce(&Self) -> Result<R>) -> Result<R> {
+        self.begin()?;
+        let r = f(self);
+        self.commit()?;
+        r
+    }
+
+    // ---- clé/valeur (profil, réglages, identité… : noms fixes, sans information)
+
+    pub fn put<T: Serialize + ?Sized>(&self, key: &str, v: &T) -> Result<()> {
+        let s = self.seal("kv", key, v)?;
+        self.conn.execute(
+            "INSERT INTO kv(k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+            params![key, s],
+        )?;
+        Ok(())
+    }
+
+    pub fn get<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
+        let row: Option<Vec<u8>> = self.conn.query_row("SELECT v FROM kv WHERE k = ?1", [key], |r| r.get(0)).optional()?;
+        row.map(|s| self.unseal("kv", key, &s)).transpose()
+    }
+
+    // ---- enregistrements typés (contacts, sessions, MP, invitations, baux…)
+
+    pub fn put_record<T: Serialize + ?Sized>(&self, kind: &str, id: &str, v: &T) -> Result<()> {
+        let s = self.seal("record", &format!("{kind}/{id}"), &(id, v))?;
+        // L'identifiant réel est scellé avec la valeur ; `idv` lie la ligne à son index.
+        self.conn.execute(
+            "INSERT INTO records(kind, id, v) VALUES (?1, ?2, ?3) ON CONFLICT(kind, id) DO UPDATE SET v = excluded.v",
+            params![kind, self.ix(kind, id), [self.seal("record-id", kind, id)?, s].iter().fold(Vec::new(), |mut a, p| {
+                a.extend_from_slice(&(p.len() as u32).to_le_bytes());
+                a.extend_from_slice(p);
+                a
+            })],
+        )?;
+        Ok(())
+    }
+
+    fn split(raw: &[u8]) -> Result<(&[u8], &[u8])> {
+        let take = |b: &[u8]| -> Option<usize> { Some(u32::from_le_bytes(b.get(..4)?.try_into().ok()?) as usize) };
+        let n = take(raw).ok_or(StoreError::Open)?;
+        let id = raw.get(4..4 + n).ok_or(StoreError::Open)?;
+        let rest = &raw[4 + n..];
+        let m = take(rest).ok_or(StoreError::Open)?;
+        Ok((id, rest.get(4..4 + m).ok_or(StoreError::Open)?))
+    }
+
+    pub fn get_record<T: DeserializeOwned>(&self, kind: &str, id: &str) -> Result<Option<T>> {
+        let row: Option<Vec<u8>> = self
+            .conn
+            .query_row("SELECT v FROM records WHERE kind = ?1 AND id = ?2", params![kind, self.ix(kind, id)], |r| r.get(0))
+            .optional()?;
+        let Some(raw) = row else { return Ok(None) };
+        let (_, s) = Self::split(&raw)?;
+        let (_, v): (String, T) = self.unseal("record", &format!("{kind}/{id}"), s)?;
+        Ok(Some(v))
+    }
+
+    pub fn list_records<T: DeserializeOwned>(&self, kind: &str) -> Result<Vec<(String, T)>> {
+        let mut stmt = self.conn.prepare_cached("SELECT v FROM records WHERE kind = ?1")?;
+        let rows = stmt.query_map([kind], |r| r.get::<_, Vec<u8>>(0))?;
+        let mut out = Vec::new();
+        for raw in rows {
+            let raw = raw?;
+            let (i, s) = Self::split(&raw)?;
+            let id: String = self.unseal("record-id", kind, i)?;
+            out.push(self.unseal("record", &format!("{kind}/{id}"), s)?);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_record(&self, kind: &str, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM records WHERE kind = ?1 AND id = ?2", params![kind, self.ix(kind, id)])?;
+        Ok(())
+    }
+
+    // ---- journaux de serveurs
+
+    pub fn append_server_op<T: Serialize>(&self, server: &str, op_id: &str, op: &T) -> Result<()> {
+        let s = self.seal("server_op", &format!("{server}/{op_id}"), op)?;
+        self.conn.execute(
+            "INSERT OR IGNORE INTO server_ops(server, op_id, v) VALUES (?1, ?2, ?3)",
+            params![self.ix("server", server), op_id, s],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_server_ops<T: DeserializeOwned>(&self, server: &str) -> Result<Vec<T>> {
+        let mut stmt = self.conn.prepare_cached("SELECT op_id, v FROM server_ops WHERE server = ?1")?;
+        let rows = stmt.query_map([self.ix("server", server)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (op_id, s) = row?;
+            out.push(self.unseal("server_op", &format!("{server}/{op_id}"), &s)?);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_server(&self, server: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM server_ops WHERE server = ?1", [self.ix("server", server)])?;
+        Ok(())
+    }
+
+    // ---- journaux de messages
+    //
+    // `payload` est déjà scellé par la clé de bail de l'auteur quand l'auteur n'est pas moi :
+    // si le bail expire ou est révoqué, la clé disparaît et ces lignes deviennent illisibles.
+
+    pub fn append_channel_op(&self, chan: &str, op_id: &str, author: &str, lease: Option<&str>, payload: &[u8]) -> Result<()> {
+        let s = self.seal("channel_op", &format!("{chan}/{op_id}"), &(lease, payload))?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO channel_ops(chan, op_id, author, lease, v) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![self.ix("chan", chan), op_id, self.ix("user", author), lease.map(|l| self.ix("lease", l)), s],
+        )?;
+        Ok(())
+    }
+
+    fn op_row(&self, chan: &str, op_id: String, s: &[u8]) -> Result<OpRow> {
+        let (lease, payload) = self.unseal("channel_op", &format!("{chan}/{op_id}"), s)?;
+        Ok(OpRow { op_id, lease, payload })
+    }
+
+    pub fn load_channel_ops(&self, chan: &str) -> Result<Vec<OpRow>> {
+        let mut stmt = self.conn.prepare_cached("SELECT op_id, v FROM channel_ops WHERE chan = ?1")?;
+        let rows = stmt.query_map([self.ix("chan", chan)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (op_id, s) = row?;
+            out.push(self.op_row(chan, op_id, &s)?);
+        }
+        Ok(out)
+    }
+
+    pub fn load_channel_op(&self, chan: &str, op_id: &str) -> Result<Option<OpRow>> {
+        let row: Option<Vec<u8>> = self
+            .conn
+            .prepare_cached("SELECT v FROM channel_ops WHERE chan = ?1 AND op_id = ?2")?
+            .query_row(params![self.ix("chan", chan), op_id], |r| r.get(0))
+            .optional()?;
+        row.map(|s| self.op_row(chan, op_id.to_string(), &s)).transpose()
+    }
+
+    pub fn delete_channel_op(&self, chan: &str, op_id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM channel_ops WHERE chan = ?1 AND op_id = ?2", params![self.ix("chan", chan), op_id])?;
+        Ok(())
+    }
+
+    pub fn delete_channel(&self, chan: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM channel_ops WHERE chan = ?1", [self.ix("chan", chan)])?;
+        Ok(())
+    }
+
+    /// Bail expiré ou révoqué : tout ce qui était scellé par lui disparaît.
+    pub fn delete_by_lease(&self, lease: &str) -> Result<usize> {
+        Ok(self.conn.execute("DELETE FROM channel_ops WHERE lease = ?1", [self.ix("lease", lease)])?)
+    }
+
+    // ---- fichiers
+
+    pub fn blob_path(&self, blob_id: &str) -> PathBuf {
+        blob_path(&self.dir, blob_id)
+    }
+
+    pub fn delete_blob(&self, blob_id: &str) {
+        let p = self.blob_path(blob_id);
+        if p.exists() {
+            let _ = overwrite_then_remove(&p);
+        }
+    }
+
+    /// Vide le journal de la base : les lignes supprimées (déjà écrasées par secure_delete) n'y
+    /// traînent plus.
+    pub fn flush_deleted(&self) -> Result<()> {
+        if self.depth.get() == 0 {
+            self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        }
+        Ok(())
+    }
+
+    /// Réduit la place prise par les lignes supprimées (déjà écrasées par secure_delete).
+    pub fn compact(&self) -> Result<()> {
+        if self.depth.get() == 0 {
+            self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;")?;
+        }
+        Ok(())
+    }
+}
+
+pub fn blob_path(dir: &Path, blob_id: &str) -> PathBuf {
+    let safe: String = blob_id.chars().filter(|c| c.is_ascii_alphanumeric()).take(80).collect();
+    dir.join("blobs").join(safe)
+}
+
+/// Bouton panique : efface tout le dossier de données. On écrase d'abord le contenu des
+/// fichiers (utile sur disque dur ; sur SSD, c'est le chiffrement qui protège : l'en-tête du
+/// coffre, écrasé en premier, contient la seule copie de la clé maîtresse).
+pub fn wipe_dir(dir: &Path) -> std::io::Result<()> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    let mut files = Vec::new();
+    walk(dir, &mut files)?;
+    files.sort_by_key(|p| (p.extension().is_none_or(|e| e != "header"), std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)));
+    let mut left = Vec::new();
+    for mut f in files {
+        // L'en-tête change de nom avant d'être écrasé : une coupure en plein milieu ne laisse jamais un
+        // coffre « verrouillé » mais illisible.
+        if f.extension().is_some_and(|e| e == "header") {
+            let gone = f.with_extension("gone");
+            if std::fs::rename(&f, &gone).is_ok() {
+                f = gone;
+            }
+        }
+        if overwrite_then_remove(&f).is_err() {
+            left.push(f);
+        }
+    }
+    // Un fichier encore ouvert (journal SQLite) peut résister un instant.
+    for _ in 0..20 {
+        left.retain(|f| f.exists() && std::fs::remove_file(f).is_err());
+        if left.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+    if left.is_empty() { Ok(()) } else { Err(std::io::Error::other("fichiers encore ouverts")) }
+}
+
+fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let p = e?.path();
+        if p.is_dir() { walk(&p, out)? } else { out.push(p) }
+    }
+    Ok(())
+}
+
+/// Écrase au plus les 64 premiers Mio : au-delà, le contenu est de toute façon chiffré avec une
+/// clé déjà détruite, et la rapidité compte.
+pub fn overwrite_then_remove(p: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    let len = std::fs::metadata(p)?.len().min(64 << 20);
+    {
+        let mut f = std::fs::OpenOptions::new().write(true).open(p)?;
+        let mut buf = vec![0u8; 1 << 16];
+        let mut left = len;
+        while left > 0 {
+            let n = left.min(buf.len() as u64) as usize;
+            rand::fill(&mut buf[..n]);
+            f.write_all(&buf[..n])?;
+            left -= n as u64;
+        }
+        f.sync_all()?;
+    }
+    std::fs::remove_file(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use declined_crypto::vault::{KdfParams, Vault};
+
+    use super::*;
+
+    fn vault() -> Arc<Vault> {
+        Arc::new(Vault::create_with_params("mot de passe", KdfParams::MINIMUM).unwrap().0)
+    }
+
+    #[test]
+    fn values_are_bound_to_their_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path(), vault()).unwrap();
+        s.put("profile", &("Alice".to_string(), 3u32)).unwrap();
+        let v: (String, u32) = s.get("profile").unwrap().unwrap();
+        assert_eq!(v.0, "Alice");
+        // Déplacer une valeur scellée vers une autre ligne doit échouer.
+        s.conn.execute("INSERT INTO kv(k, v) SELECT 'other', v FROM kv WHERE k = 'profile'", []).unwrap();
+        assert!(s.get::<(String, u32)>("other").is_err());
+    }
+
+    #[test]
+    fn records_roundtrip_and_wrong_key_cannot_read() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let s = Store::open(dir.path(), vault()).unwrap();
+            s.put_record("contact", "u1", &"Bob".to_string()).unwrap();
+            s.put_record("contact", "u2", &"Zoé".to_string()).unwrap();
+            let mut l = s.list_records::<String>("contact").unwrap();
+            l.sort();
+            assert_eq!(l, vec![("u1".into(), "Bob".into()), ("u2".into(), "Zoé".into())]);
+            s.delete_record("contact", "u2").unwrap();
+            assert!(s.get_record::<String>("contact", "u2").unwrap().is_none());
+        }
+        let s = Store::open(dir.path(), vault()).unwrap(); // autre coffre
+        assert!(s.list_records::<String>("contact").is_err());
+    }
+
+    #[test]
+    fn nothing_readable_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path(), vault()).unwrap();
+        s.put_record("contact", "identifiant-de-bob", &"Bob Martin".to_string()).unwrap();
+        s.append_channel_op("salon-prive", "op1", "identifiant-de-bob", Some("bail-1"), b"message secret").unwrap();
+        s.compact().unwrap();
+        let mut files = Vec::new();
+        walk(dir.path(), &mut files).unwrap();
+        let all: Vec<u8> = files.iter().flat_map(|f| std::fs::read(f).unwrap_or_default()).collect();
+        for needle in ["identifiant-de-bob", "Bob Martin", "message secret", "salon-prive", "bail-1"] {
+            assert!(!all.windows(needle.len()).any(|w| w == needle.as_bytes()), "« {needle} » lisible sur le disque");
+        }
+    }
+
+    #[test]
+    fn channel_ops_and_leases() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path(), vault()).unwrap();
+        s.append_channel_op("c", "o1", "alice", Some("L1"), b"a").unwrap();
+        s.append_channel_op("c", "o2", "bob", Some("L2"), b"b").unwrap();
+        s.append_channel_op("d", "o3", "bob", Some("L2"), b"c").unwrap();
+        assert_eq!(s.load_channel_ops("c").unwrap().len(), 2);
+        assert_eq!(s.load_channel_op("c", "o1").unwrap().unwrap().payload, b"a");
+        assert_eq!(s.delete_by_lease("L2").unwrap(), 2);
+        assert_eq!(s.load_channel_ops("c").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn wipe_removes_everything() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        {
+            let s = Store::open(&data, vault()).unwrap();
+            s.put("x", &1u8).unwrap();
+            std::fs::write(s.blob_path("abc"), vec![1u8; 100_000]).unwrap();
+        }
+        wipe_dir(&data).unwrap();
+        assert!(!data.exists());
+    }
+}

@@ -1,0 +1,18 @@
+# Tor du relais Declined, variante systemd (instance « declined » du paquet tor de Debian/Ubuntu).
+# À copier dans /etc/tor/instances/declined/torrc. Mêmes choix que ../tor/torrc, expliqués là-bas.
+SocksPort 0
+ControlPort 0
+ORPort 0
+NoExec 1
+SafeLogging 1
+AvoidDiskWrites 1
+VanguardsLiteEnabled 1
+ConnectionPadding 1
+
+HiddenServiceDir /var/lib/tor-instances/declined/declined
+HiddenServiceVersion 3
+HiddenServicePort 80 127.0.0.1:8080
+HiddenServiceEnableIntroDoSDefense 1
+HiddenServicePoWDefensesEnabled 1
+HiddenServiceMaxStreams 64
+HiddenServiceMaxStreamsCloseCircuit 1

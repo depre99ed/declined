@@ -1,0 +1,282 @@
+//! Table de sons : ce qu'un fichier de son a le droit d'être, et qui peut en jouer.
+//!
+//! Un son reçu vient d'un inconnu possible. Il n'est accepté que sous une forme unique (Opus dans Ogg,
+//! réécrit par [`clean`]) : ni nom, ni date, ni réglage de volume caché, ni durée qui mente.
+
+use std::time::{Duration, Instant};
+
+use declined_proto::wire::VoiceMsg;
+
+use super::state::*;
+use super::voice::Peer;
+use crate::ids;
+use crate::model::*;
+
+pub const MAX_SOUND: usize = 512 << 10;
+const MAX_SOUND_MS: u64 = 5_000;
+/// Livrés avec l'appli : tout le monde les a.
+pub const BUILTIN: [&str; 6] = ["builtin:goutte", "builtin:ressort", "builtin:victoire", "builtin:rate", "builtin:suspense", "builtin:grillons"];
+/// Un son par seconde et par personne ; un peu moins à l'envoi, pour que le réseau ait le droit de varier.
+const GAP: Duration = Duration::from_secs(1);
+const MY_GAP: Duration = Duration::from_millis(1_200);
+
+const RATE_MS: u64 = 48;
+const MAX_PACKET: usize = 8 << 10;
+const MAX_SKIP: u16 = 5_760;
+
+struct Opus {
+    channels: u8,
+    skip: u16,
+    packets: Vec<Vec<u8>>,
+    /// Position annoncée de la fin, en échantillons.
+    end: u64,
+}
+
+/// Durée d'un paquet Opus en échantillons (RFC 6716, § 3).
+fn samples(p: &[u8]) -> Option<u64> {
+    let toc = *p.first()?;
+    let (config, size) = (toc >> 3, (toc >> 3 & 3) as usize);
+    let one: u64 = match config {
+        0..=11 => [480, 960, 1920, 2880][size],
+        12..=15 => [480, 960][size & 1],
+        _ => [120, 240, 480, 960][size],
+    };
+    let n = match toc & 3 {
+        0 => 1,
+        1 | 2 => 2,
+        _ => (*p.get(1)? & 0x3f) as u64,
+    };
+    (n > 0 && n * one <= 5_760).then_some(n * one)
+}
+
+fn read(b: &[u8]) -> Option<Opus> {
+    let (mut packets, mut part, mut serial, mut end, mut at) = (Vec::new(), Vec::new(), None, 0, 0);
+    while at < b.len() {
+        let h = b.get(at..at + 27)?;
+        if &h[..5] != b"OggS\0" || *serial.get_or_insert(&h[14..18]) != &h[14..18] || (h[5] & 1 == 1) != !part.is_empty() {
+            return None;
+        }
+        let granule = u64::from_le_bytes(h[6..14].try_into().ok()?);
+        let lacing = b.get(at + 27..at + 27 + h[26] as usize)?;
+        at += 27 + lacing.len();
+        for l in lacing {
+            part.extend_from_slice(b.get(at..at + *l as usize)?);
+            at += *l as usize;
+            if part.len() > MAX_PACKET && packets.len() != 1 {
+                return None;
+            }
+            if *l < 255 {
+                packets.push(std::mem::take(&mut part));
+            }
+        }
+        // −1 : aucun paquet ne finit dans cette page.
+        if granule != u64::MAX {
+            end = granule;
+        }
+    }
+    if packets.len() < 3 || !part.is_empty() {
+        return None;
+    }
+    let audio = packets.split_off(2);
+    let head = &packets[0];
+    // Une seule voie ou deux, sans table de canaux.
+    let ok = head.len() == 19 && head.starts_with(b"OpusHead") && head[8] & 0xf0 == 0 && (1..=2).contains(&head[9]) && head[18] == 0 && packets[1].starts_with(b"OpusTags");
+    let skip = u16::from_le_bytes([*head.get(10)?, *head.get(11)?]);
+    (ok && skip <= MAX_SKIP).then(|| Opus { channels: head[9], skip, packets: audio, end })
+}
+
+fn crc(b: &[u8]) -> u32 {
+    b.iter().fold(0u32, |c, x| (0..8).fold(c ^ (*x as u32) << 24, |c, _| if c >> 31 == 1 { c << 1 ^ 0x04c1_1db7 } else { c << 1 }))
+}
+
+fn page(out: &mut Vec<u8>, flags: u8, granule: u64, seq: &mut u32, packets: &[&[u8]]) {
+    let start = out.len();
+    out.extend_from_slice(b"OggS\0");
+    out.push(flags);
+    out.extend_from_slice(&granule.to_le_bytes());
+    out.extend_from_slice(b"dcld");
+    out.extend_from_slice(&seq.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    let lacing: Vec<u8> = packets.iter().flat_map(|p| std::iter::repeat_n(255, p.len() / 255).chain([(p.len() % 255) as u8])).collect();
+    out.push(lacing.len() as u8);
+    out.extend_from_slice(&lacing);
+    packets.iter().for_each(|p| out.extend_from_slice(p));
+    let sum = crc(&out[start..]);
+    out[start + 22..start + 26].copy_from_slice(&sum.to_le_bytes());
+    *seq += 1;
+}
+
+/// Réécrit un fichier Ogg Opus : même son, rien d'autre. Rend aussi sa durée (ms).
+pub fn rewrite(b: &[u8], max_ms: u64) -> Res<(Vec<u8>, u64)> {
+    let bad = || Fail::from("Ce fichier audio n'est pas lisible.");
+    let mut o = read(b).ok_or_else(bad)?;
+    let mut durations = o.packets.iter().map(|p| samples(p)).collect::<Option<Vec<u64>>>().ok_or_else(bad)?;
+    let mut total: u64 = durations.iter().sum();
+    let end = o.end.min(total);
+    // Les encodeurs ajoutent un ou deux paquets de silence après la fin annoncée : ils ne servent à rien.
+    while let Some(last) = durations.last().copied().filter(|d| total - d >= end) {
+        total -= last;
+        durations.pop();
+        o.packets.pop();
+    }
+    let heard = end.saturating_sub(o.skip as u64);
+    if heard == 0 {
+        return Err(bad());
+    }
+    if heard > max_ms * RATE_MS {
+        return Err("Ce son est trop long.".into());
+    }
+    let (mut out, mut seq) = (Vec::with_capacity(b.len()), 0);
+    let mut head = b"OpusHead\x01".to_vec();
+    head.push(o.channels);
+    head.extend_from_slice(&o.skip.to_le_bytes());
+    head.extend_from_slice(&48_000u32.to_le_bytes());
+    head.extend_from_slice(&[0, 0, 0]);
+    page(&mut out, 2, 0, &mut seq, &[&head]);
+    page(&mut out, 0, 0, &mut seq, &[b"OpusTags\0\0\0\0\0\0\0\0"]);
+    let (mut group, mut slots, mut pos) = (Vec::<&[u8]>::new(), 0, 0);
+    for (i, p) in o.packets.iter().enumerate() {
+        let need = p.len() / 255 + 1;
+        if slots + need > 255 {
+            page(&mut out, 0, pos, &mut seq, &group);
+            group.clear();
+            slots = 0;
+        }
+        group.push(p);
+        slots += need;
+        pos += durations[i];
+    }
+    page(&mut out, 4, end, &mut seq, &group);
+    Ok((out, heard / RATE_MS))
+}
+
+/// Son à ajouter à la table.
+pub fn clean(b: &[u8]) -> Res<Vec<u8>> {
+    let (out, _) = rewrite(b, MAX_SOUND_MS).map_err(|e| if e.0.contains("long") { "Un son dure 5 secondes au plus.".into() } else { e })?;
+    if out.len() > MAX_SOUND { Err("Ce son est trop lourd : 512 Kio au plus.".into()) } else { Ok(out) }
+}
+
+/// Un son reçu doit être exactement ce que [`clean`] aurait produit.
+pub fn is_sound(b: &[u8]) -> bool {
+    b.len() <= MAX_SOUND && b.starts_with(b"OggS") && clean(b).is_ok_and(|c| c == b)
+}
+
+impl State {
+    /// Les règles de la voix : ce qui fait taire quelqu'un fait taire ses sons.
+    fn may_play(&self, uid: &str, chan: &str, p: &Peer) -> bool {
+        !p.mute && !p.deaf && !p.server_mute && self.grants(uid, chan).has(Permission::Speak)
+    }
+
+    /// Un son livré avec l'appli, ou du serveur où se passe l'appel : nommer celui d'un autre serveur
+    /// dirait que j'y suis.
+    fn knows_sound(&self, space: &str, id: &str) -> bool {
+        BUILTIN.contains(&id) || (ids::valid(id, "n") && self.spaces.get(space).is_some_and(|s| s.log.state().sounds.contains_key(id)))
+    }
+
+    /// Vrai si cette personne n'a rien joué depuis `gap`.
+    fn sound_turn(&mut self, uid: &str, gap: Duration) -> bool {
+        if self.voice.sounds_at.get(uid).is_some_and(|t| t.elapsed() < gap) {
+            return false;
+        }
+        self.voice.sounds_at.retain(|_, t| t.elapsed() < MY_GAP);
+        self.voice.sounds_at.insert(uid.into(), Instant::now());
+        true
+    }
+
+    pub fn play_sound(&mut self, id: &str) -> Res<()> {
+        let m = self.voice.mine.as_ref().ok_or(Fail::from("Rejoins un appel pour jouer un son."))?;
+        let (chan, space, peer) = (m.chan.clone(), m.space.clone(), m.me.clone());
+        let me = self.me.clone();
+        if !self.knows_sound(&space, id) {
+            return Err("Ce son n'est pas disponible dans cet appel.".into());
+        }
+        if !self.may_play(&me, &chan, &peer) {
+            return Err("Réactive ton micro et ton casque pour jouer un son.".into());
+        }
+        if !self.sound_turn(&me, MY_GAP) {
+            return Ok(());
+        }
+        for u in self.call_peers() {
+            self.voice_send(&u, &chan, &space, VoiceMsg::Sound { id: id.into() });
+        }
+        self.emit(CoreEvent::SoundPlayed { channel_id: chan, user_id: me, sound_id: id.into() });
+        Ok(())
+    }
+
+    /// Quelqu'un joue un son dans mon appel : je joue MA copie.
+    pub fn on_sound(&mut self, from: &str, chan: &str, id: &str) {
+        let Some(m) = self.voice.mine.as_ref().filter(|m| m.chan == chan) else { return };
+        let space = m.space.clone();
+        let Some(p) = self.voice.rooms.get(chan).and_then(|r| r.get(from)).cloned() else { return };
+        if self.may_play(from, chan, &p) && self.knows_sound(&space, id) && self.sound_turn(from, GAP) {
+            self.emit(CoreEvent::SoundPlayed { channel_id: chan.into(), user_id: from.into(), sound_id: id.into() });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Paquets CELT de 20 ms, au contenu quelconque : seule l'enveloppe est lue ici.
+    fn file(packets: usize, tags: &[u8]) -> Vec<u8> {
+        let (mut out, mut seq) = (Vec::new(), 0);
+        page(&mut out, 2, 0, &mut seq, &[b"OpusHead\x01\x01\x38\x01\x80\xbb\0\0\0\0\0"]);
+        page(&mut out, 0, 0, &mut seq, &[tags]);
+        let p: Vec<Vec<u8>> = (0..packets).map(|i| [vec![0xf8], vec![i as u8; 200 + i % 90]].concat()).collect();
+        for (i, g) in p.chunks(40).enumerate() {
+            let done = ((i * 40 + g.len()) * 960) as u64;
+            page(&mut out, 0, done, &mut seq, &g.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        }
+        out
+    }
+
+    #[test]
+    fn a_sound_is_rewritten_without_anything_else() {
+        let raw = file(100, b"OpusTags\x04\0\0\0Zoom\x01\0\0\0\x10\0\0\0ARTIST=Camille !");
+        let c = clean(&raw).unwrap();
+        assert!(!is_sound(&raw) && is_sound(&c) && clean(&c).unwrap() == c);
+        assert!(!c.windows(7).any(|w| w == b"Camille") && !c.windows(4).any(|w| w == b"Zoom"));
+        let (a, b) = (read(&raw).unwrap(), read(&c).unwrap());
+        assert!(a.packets == b.packets && a.skip == b.skip);
+    }
+
+    #[test]
+    fn hostile_sounds_are_refused_without_a_crash() {
+        let good = clean(&file(60, b"OpusTags\0\0\0\0\0\0\0\0")).unwrap();
+        // Coupé n'importe où, ou un seul octet changé n'importe où.
+        for i in 0..good.len() {
+            assert!(!is_sound(&good[..i]), "coupé à {i}");
+        }
+        for i in (0..600).chain((600..good.len()).step_by(7)) {
+            let mut b = good.clone();
+            b[i] ^= 0x41;
+            let _ = clean(&b);
+            assert!(!is_sound(&b), "octet {i}");
+        }
+        assert!(clean(&file(252, b"OpusTags\0\0\0\0\0\0\0\0")).is_err(), "plus de cinq secondes");
+        assert!(clean(&file(250, b"OpusTags\0\0\0\0\0\0\0\0")).is_ok());
+        // Paquets de trop après la fin annoncée : ce que produit l'encodeur du navigateur.
+        let (mut long, mut seq) = (Vec::new(), 0);
+        page(&mut long, 2, 0, &mut seq, &[b"OpusHead\x01\x01\x38\x01\x80\xbb\0\0\0\0\0"]);
+        page(&mut long, 0, 0, &mut seq, &[b"OpusTags\0\0\0\0\0\0\0\0"]);
+        for i in 0..4 {
+            page(&mut long, 0, [60_480, 120_960, 181_440, 240_312][i], &mut seq, &[&[0xf8u8, 1, 2][..]; 63]);
+        }
+        let (c, ms) = rewrite(&long, 5_000).unwrap();
+        assert!(ms == 5_000 && read(&c).unwrap().packets.len() == 251 && is_sound(&c));
+        assert!(!is_sound(&[good.clone(), vec![0; 30]].concat()) && !is_sound(&[good.clone(), good].concat()));
+        assert!(!is_sound(b"") && !is_sound(&vec![0xff; 100_000]));
+    }
+
+    #[test]
+    fn packet_lengths_follow_the_standard() {
+        assert_eq!(samples(&[0xf8]), Some(960)); // CELT 20 ms
+        assert_eq!(samples(&[0x08]), Some(960)); // SILK 20 ms
+        assert_eq!(samples(&[0x18]), Some(2880));
+        assert_eq!(samples(&[0xfb, 3]), Some(2880));
+        assert_eq!(samples(&[0xfb, 0]), None);
+        assert_eq!(samples(&[0x1b, 48]), None, "plus de 120 ms");
+        assert_eq!(samples(&[]), None);
+    }
+}

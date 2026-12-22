@@ -1,0 +1,42 @@
+# Tor officiel : publie l'adresse .onion. Il sort vers Internet, n'écoute sur aucun port, et ne voit du
+# dossier personnel que le sien.
+[Unit]
+Description=Tor pour le relais Declined
+After=declined-relay.service
+
+[Service]
+ExecStart=%h/declined-relais/tor/tor -f %h/declined-relais/torrc
+Environment=LD_LIBRARY_PATH=%h/declined-relais/tor
+Restart=on-failure
+RestartSec=5
+PrivateUsers=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=%h/declined-relais/tor %h/declined-relais/torrc %h/declined-relais/porte
+BindPaths=%h/declined-relais/tor-donnees
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+NoNewPrivileges=yes
+# Si ce compte pilote Docker ou Podman, leur prise vaudrait un accès administrateur.
+InaccessiblePaths=-/run/docker.sock -/run/podman -/run/containerd
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+UMask=0077
+MemoryMax=512M
+CPUWeight=20
+TasksMax=64
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,15 @@
+# Contexte de construction de l'image du relais (BuildKit lit ce fichier car il porte le nom
+# du Dockerfile). On n'envoie JAMAIS au moteur Docker les captures privées ni les secrets.
+.git
+**/target
+target*
+references
+**/node_modules
+**/dist
+app/ui
+**/.env*
+**/*.db
+**/*.declined-backup
+deploy/homelab/config.toml
+deploy/homelab/data
+docs

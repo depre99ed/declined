@@ -1,0 +1,127 @@
+<!--
+  Élément de la colonne des serveurs : icône 40 px (carré arrondi), pastille blanche à gauche
+  (8 px = non lu, 20 px = survol, 40 px = sélectionné), badge de mentions, info-bulle à droite.
+-->
+<script lang="ts">
+  import type { Snippet } from "svelte";
+  import { tooltip } from "../../actions/tooltip";
+  import { EyeOff } from "../../icons";
+  import NumberBadge from "../ui/NumberBadge.svelte";
+
+  let {
+    label,
+    selected = false,
+    unread = false,
+    mentions = 0,
+    accent = false,
+    hidden = false,
+    onclick,
+    oncontextmenu,
+    children,
+  }: {
+    label: string;
+    selected?: boolean;
+    unread?: boolean;
+    mentions?: number;
+    accent?: boolean;
+    /** Serveur caché, visible seulement parce que le code a été saisi. */
+    hidden?: boolean;
+    onclick?: () => void;
+    oncontextmenu?: (e: MouseEvent) => void;
+    children: Snippet;
+  } = $props();
+  let hover = $state(false);
+  const pill = $derived(selected ? 40 : hover ? 20 : unread ? 8 : 0);
+</script>
+
+<div class="item" role="listitem">
+  <span class="pill" style:height="{pill}px" style:opacity={pill ? 1 : 0} aria-hidden="true"></span>
+  <button
+    type="button"
+    class="icon"
+    class:selected
+    class:accent
+    aria-label={label + (hidden ? ", serveur caché" : "") + (mentions ? `, ${mentions} mentions` : unread ? ", non lu" : "")}
+    aria-current={selected ? "page" : undefined}
+    use:tooltip={{ text: label, side: "right" }}
+    onmouseenter={() => (hover = true)}
+    onmouseleave={() => (hover = false)}
+    {onclick}
+    {oncontextmenu}
+  >
+    {@render children()}
+  </button>
+  {#if hidden}<span class="hid" aria-hidden="true"><EyeOff size={12} /></span>{/if}
+  {#if mentions > 0}
+    <span class="badge"><NumberBadge count={mentions} ring /></span>
+  {/if}
+</div>
+
+<style>
+  .item {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    width: var(--rail-w);
+    margin-bottom: 8px;
+  }
+  .pill {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    width: 4px;
+    margin-top: 0;
+    transform: translateY(-50%);
+    border-radius: 0 4px 4px 0;
+    background: var(--text-strong);
+    transition:
+      height var(--t-mid) var(--ease),
+      opacity var(--t-mid) var(--ease);
+  }
+  .icon {
+    width: var(--server-icon);
+    height: var(--server-icon);
+    border-radius: var(--r-12);
+    background: var(--bg-icon);
+    color: var(--text-normal);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    font-size: calc(14px * var(--font-scale));
+    font-weight: 500;
+    transition:
+      background-color var(--t-fast) var(--ease),
+      color var(--t-fast) var(--ease);
+  }
+  .icon:hover,
+  .icon.selected {
+    background: var(--accent);
+    color: var(--white);
+  }
+  .icon.accent:hover {
+    background: var(--status-online);
+  }
+  .icon :global(img) {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .hid {
+    position: absolute;
+    right: 10px;
+    top: -4px;
+    display: flex;
+    padding: 2px;
+    border-radius: 50%;
+    background: var(--bg-app);
+    color: var(--interactive-normal);
+    pointer-events: none;
+  }
+  .badge {
+    position: absolute;
+    right: 12px;
+    bottom: -4px;
+    pointer-events: none;
+  }
+</style>

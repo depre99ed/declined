@@ -1,0 +1,33 @@
+// Points d'entrée des écrans et fenêtres (paramètres, création, modération) : un seul endroit à appeler.
+import type * as T from "./api/types";
+import { ui } from "./state/ui.svelte";
+import UserSettings from "./components/settings/UserSettings.svelte";
+import type { PageId } from "./components/settings/pages";
+import ProfileEditor from "./components/profile/ProfileEditor.svelte";
+import type { EditorPanel } from "./components/profile/editor";
+import ServerSettings from "./components/server/settings/ServerSettings.svelte";
+import type { ServerPageId } from "./components/server/settings/ServerSettings.svelte";
+import ChannelSettings from "./components/server/settings/ChannelSettings.svelte";
+import CategorySettings from "./components/server/settings/CategorySettings.svelte";
+import AddServerModal from "./components/server/AddServerModal.svelte";
+import CreateChannelModal from "./components/server/CreateChannelModal.svelte";
+import CreateCategoryModal from "./components/server/CreateCategoryModal.svelte";
+import NicknameModal from "./components/server/NicknameModal.svelte";
+import KickModal from "./components/server/KickModal.svelte";
+import BanModal from "./components/server/BanModal.svelte";
+import TransferModal from "./components/server/TransferModal.svelte";
+import MemberRolesModal from "./components/server/MemberRolesModal.svelte";
+
+export const openUserSettings = (page?: PageId, section?: string) => ui.openModal(UserSettings, { page, section });
+export const openProfileEditor = (panel?: EditorPanel) => ui.openModal(ProfileEditor, { panel });
+export const openServerSettings = (serverId: T.Id, page?: ServerPageId) => ui.openModal(ServerSettings, { serverId, page });
+export const openChannelSettings = (channelId: T.Id) => ui.openModal(ChannelSettings, { channelId });
+export const openCategorySettings = (serverId: T.Id, categoryId: T.Id) => ui.openModal(CategorySettings, { serverId, categoryId });
+export const openAddServer = () => ui.openModal(AddServerModal, {});
+export const openCreateChannel = (serverId: T.Id, categoryId: T.Id | null = null, kind: T.ChannelKind = "text") => ui.openModal(CreateChannelModal, { serverId, categoryId, kind });
+export const openCreateCategory = (serverId: T.Id) => ui.openModal(CreateCategoryModal, { serverId });
+export const openNickname = (serverId: T.Id, userId: T.Id) => ui.openModal(NicknameModal, { serverId, userId });
+export const openKick = (serverId: T.Id, userId: T.Id) => ui.openModal(KickModal, { serverId, userId });
+export const openBan = (serverId: T.Id, userId: T.Id) => ui.openModal(BanModal, { serverId, userId });
+export const openTransfer = (serverId: T.Id, userId: T.Id) => ui.openModal(TransferModal, { serverId, userId });
+export const openMemberRoles = (serverId: T.Id, userId: T.Id) => ui.openModal(MemberRolesModal, { serverId, userId });

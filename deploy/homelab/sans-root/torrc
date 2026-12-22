@@ -1,0 +1,20 @@
+# Tor du relais Declined, sans droits d'administrateur. DOSSIER est rempli par installer.sh.
+# Mêmes choix que ../tor/torrc, expliqués là-bas.
+DataDirectory DOSSIER/tor-donnees
+SocksPort 0
+ControlPort 0
+ORPort 0
+NoExec 1
+Log notice stdout
+SafeLogging 1
+AvoidDiskWrites 1
+VanguardsLiteEnabled 1
+ConnectionPadding 1
+
+HiddenServiceDir DOSSIER/tor-donnees/onion
+HiddenServiceVersion 3
+HiddenServicePort 80 unix:DOSSIER/porte/relais.sock
+HiddenServiceEnableIntroDoSDefense 1
+HiddenServicePoWDefensesEnabled 1
+HiddenServiceMaxStreams 64
+HiddenServiceMaxStreamsCloseCircuit 1

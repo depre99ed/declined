@@ -1,0 +1,16 @@
+[Unit]
+Description=Pare-feu du relais Declined (isole le conteneur du réseau local)
+# Chargé avant Docker (et démarré avec lui). On ne bloque pas Docker si le chargement échoue,
+# pour ne pas casser tes autres conteneurs : vérifie avec  sudo ./verifier.sh
+Before=docker.service
+Wants=network-pre.target
+After=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/declined-relay/declined-relay.nft
+ExecStop=/usr/sbin/nft delete table inet declined_relay
+
+[Install]
+WantedBy=multi-user.target docker.service

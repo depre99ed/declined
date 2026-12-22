@@ -1,0 +1,68 @@
+# Configuration du relais Declined (relais iroh + boîte aux lettres chiffrée).
+# Toutes les lignes commentées (#) ont déjà la valeur indiquée par défaut.
+
+# Nom DNS public du relais (ex. un nom gratuit DuckDNS). Obligatoire, sauf avec tls = "onion".
+domain = "monrelais.duckdns.org"
+
+# Adresse .onion donnée par le programme Tor installé à côté (install.sh la remplit).
+# onion = "….onion"
+# Où le relais attend ce programme Tor (sans chiffrement : lui seul doit pouvoir y accéder).
+# onion_bind = "127.0.0.1:8080"
+# Ou une prise Unix, quand le relais tourne sans aucun réseau (voir deploy/homelab/sans-root).
+# onion_socket = "/chemin/relais.sock"
+
+# Port vu depuis Internet (celui que tu rediriges sur ta box).
+# public_port = 443
+
+# Où le relais écoute dans le conteneur / sur la machine (HTTPS + relais).
+# La box redirige TCP 443 (Internet) -> ce port sur le HomeLab.
+# https_bind = "[::]:8443"
+
+# Découverte d'adresse QUIC (aide les applis à trouver un chemin direct pour les appels).
+# Rediriger aussi UDP 7842 sur la box pour en profiter ; sinon mettre false.
+# quic_discovery = true
+# quic_bind = "[::]:7842"
+
+# Dossier des données (clés, état, messages chiffrés).
+# data_dir = "/data"
+
+# Certificat : "acme" (Let's Encrypt automatique, port 443 seulement),
+# "manual" (fichiers PEM cert_path / key_path), "onion" (aucun port ouvert, Tor seulement :
+# `onion` devient obligatoire et quic_discovery doit valoir false),
+# "insecure-local-http" (tests sur 127.0.0.1).
+# tls = "acme"
+# acme_production = true          # false = serveur de test Let's Encrypt (pour essayer)
+# acme_contact = "moi@example.org" # facultatif
+
+# Qui peut utiliser le relais : "token" (seulement les applis qui ont le jeton d'accès
+# donné à l'appairage, partagé avec tes contacts) ou "open" (tout le monde, déconseillé).
+# relay_access = "token"
+
+# Journal. Par défaut aucune adresse IP n'est écrite.
+# log = "warn,declined_relay=info,iroh=error,iroh_relay=error,noq=error,noq_proto=error"
+
+[limits]
+# max_ttl_days = 14                 # durée de vie max d'un message (1 à 14 jours)
+# disk_quota_mib = 20480            # 20 Gio pour tout le relais
+# mailbox_quota_mib = 5120          # 5 Gio par boîte aux lettres
+# max_blob_mib = 4096               # 4 Gio par fichier déposé
+# max_mailboxes = 64
+# max_tokens_per_mailbox = 1000
+# max_blobs_per_mailbox = 20000
+# partial_upload_ttl_hours = 24     # dépôts inachevés effacés après 24 h
+# pairing_code_minutes = 15
+# max_mailbox_connections = 512
+# max_mailbox_connections_per_node = 8
+# max_streams_per_connection = 16
+# requests_per_minute_per_token = 240
+# requests_per_minute_per_node = 600
+# pairing_attempts_per_minute = 10
+# max_relay_clients = 2000
+# max_relay_connections_per_node = 4
+# relay_client_rx_kib_per_second = 8192
+# transfer_idle_secs = 60
+
+# Appareils autorisés à créer une boîte SANS code d'appairage (facultatif).
+# [[owners]]
+# node_id = "identifiant iroh de l'appareil"
+# label = "PC de Camille"

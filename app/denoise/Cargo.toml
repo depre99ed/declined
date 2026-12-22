@@ -1,0 +1,20 @@
+[package]
+name = "declined-denoise"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Suppression de bruit locale de Declined : moteur sans dépendance, compilé en WebAssembly SIMD"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# Espace de travail à part : ne touche pas à celui de l'appli.
+[workspace]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

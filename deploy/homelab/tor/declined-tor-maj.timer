@@ -1,0 +1,11 @@
+# Tor corrige souvent des failles graves : on ne compte pas sur la mémoire de quelqu'un.
+[Unit]
+Description=Mise à jour hebdomadaire du programme Tor du relais Declined
+
+[Timer]
+OnCalendar=weekly
+RandomizedDelaySec=2d
+Persistent=true
+
+[Install]
+WantedBy=timers.target

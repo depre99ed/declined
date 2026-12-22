@@ -1,0 +1,630 @@
+//! Appels et salons vocaux.
+//!
+//! Chacun chiffre ce qu'il émet avec SA clé, envoyée à chaque participant par sa session
+//! privée. Quelqu'un arrive : la clé avance (il ne peut pas lire ce qui précède). Quelqu'un
+//! part : nouvelle clé au hasard (il ne peut pas lire ce qui suit). Leur transport est dans [`media`].
+//!
+//! **Chemin.** Par défaut, une liaison directe et rien d'autre. Si l'un des deux cache son adresse IP
+//! (réglage « par le relais », ou Tor), seulement un relais : il annonce où le joindre ([`CallVia`]),
+//! n'a aucune prise UDP, et c'est l'autre qui se connecte. Avec Tor, trop lent pour bien s'entendre,
+//! un appareil éphémère se branche en direct sur MON relais le temps de l'appel ; sur le relais de
+//! quelqu'un d'autre, qui verrait mon adresse, on reste à travers Tor.
+
+pub mod media;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use declined_crypto::CallKey;
+use declined_proto::wire::*;
+use declined_proto::{decode, encode, ALPN_CALL};
+use iroh::endpoint::Connection;
+
+pub use media::Hub;
+
+use super::{state::*, Engine};
+use crate::channel_log::MsgOpKind;
+use crate::model::*;
+use crate::net::{self, Inbound, Net, NetOptions, RelayDesc};
+
+#[derive(Clone, Default)]
+pub struct Peer {
+    pub joined_at: i64,
+    pub mute: bool,
+    pub deaf: bool,
+    pub video: bool,
+    pub streaming: bool,
+    pub server_mute: bool,
+    /// Cette personne cache son adresse : où la joindre.
+    pub via: Option<CallVia>,
+}
+
+/// Mon chemin pour un appel, quand je cache mon adresse.
+pub struct Route {
+    pub via: CallVia,
+    /// Appareil éphémère, s'il en a fallu un.
+    pub net: Option<Net>,
+}
+
+pub struct Mine {
+    pub chan: String,
+    pub space: String,
+    pub me: Peer,
+    pub key: CallKey,
+    /// J'ai lancé cet appel privé : c'est mon appli qui écrit « a commencé un appel ».
+    pub caller: bool,
+    pub ever: BTreeSet<Uid>,
+    /// Personnes chez qui ça a déjà sonné.
+    pub rung: BTreeSet<Uid>,
+    pub declined: BTreeSet<Uid>,
+}
+
+#[derive(Default)]
+pub struct Voice {
+    pub rooms: BTreeMap<String, BTreeMap<Uid, Peer>>,
+    pub mine: Option<Mine>,
+    pub ringing: BTreeMap<String, Uid>,
+    pub hub: Arc<Mutex<Hub>>,
+    /// Préparé pour l'appel que je vais rejoindre, puis utilisé.
+    pub next: Option<Route>,
+    pub route: Option<Route>,
+    /// À fermer (voir call_tick).
+    pub closing: Vec<Net>,
+    /// Dernier son joué par chacun.
+    pub sounds_at: BTreeMap<Uid, Instant>,
+}
+
+impl State {
+    pub(super) fn voice_send(&mut self, to: &str, chan: &str, space: &str, msg: VoiceMsg) {
+        let scope = Scope { space: space.into(), chan: chan.into() };
+        self.enqueue(to, &AppPayload::Voice { scope, msg }, false, None);
+    }
+
+    fn my_state_msg(&self) -> Option<(String, String, VoiceMsg)> {
+        let m = self.voice.mine.as_ref()?;
+        Some((
+            m.chan.clone(),
+            m.space.clone(),
+            VoiceMsg::State { joined_at: m.me.joined_at, mute: m.me.mute, deaf: m.me.deaf, video: m.me.video, streaming: m.me.streaming, via: m.me.via.clone() },
+        ))
+    }
+
+    /// Autres participants de mon appel.
+    pub fn call_peers(&self) -> Vec<Uid> {
+        let Some(m) = &self.voice.mine else { return Vec::new() };
+        self.voice.rooms.get(&m.chan).map(|r| r.keys().filter(|u| **u != self.me).cloned().collect()).unwrap_or_default()
+    }
+
+    fn announce(&mut self) {
+        let Some((chan, space, msg)) = self.my_state_msg() else { return };
+        for u in self.recipients(&chan) {
+            self.voice_send(&u, &chan, &space, msg.clone());
+        }
+        let p = self.voice.mine.as_ref().expect("présent").me.clone();
+        self.voice.rooms.entry(chan.clone()).or_default().insert(self.me.clone(), p);
+        self.emit_voice(&chan);
+    }
+
+    fn send_key(&mut self, to: &[Uid]) {
+        let Some(m) = &self.voice.mine else { return };
+        let (chan, space) = (m.chan.clone(), m.space.clone());
+        let Ok(key) = encode(&m.key) else { return };
+        for u in to {
+            self.voice_send(u, &chan, &space, VoiceMsg::Key { key: key.clone() });
+        }
+        self.voice.hub.lock().unwrap().set_key(&self.voice.mine.as_ref().expect("présent").key);
+    }
+
+    /// Appareil derrière lequel se trouve cette personne : le sien, ou celui annoncé pour l'appel.
+    pub fn call_uid(&self, node: &[u8; 32]) -> Option<Uid> {
+        let room = self.voice.mine.as_ref().and_then(|m| self.voice.rooms.get(&m.chan));
+        let there = room.and_then(|r| r.iter().find(|(u, p)| **u != self.me && p.via.as_ref().is_some_and(|v| v.node == *node)));
+        self.by_node.get(node).cloned().or_else(|| there.map(|(u, _)| u.clone()))
+    }
+
+    /// Les personnes que c'est à moi de joindre : celle qui cache son adresse attend l'autre.
+    pub fn call_targets(&self) -> BTreeMap<Uid, Option<CallVia>> {
+        let Some(m) = &self.voice.mine else { return BTreeMap::new() };
+        let Some(r) = self.voice.rooms.get(&m.chan) else { return BTreeMap::new() };
+        let mine = |u: &Uid, p: &Peer| match (&m.me.via, &p.via) {
+            (None, Some(_)) => true,
+            (Some(_), None) => false,
+            _ => self.me < *u,
+        };
+        r.iter().filter(|(u, p)| **u != self.me && mine(u, p)).map(|(u, p)| (u.clone(), p.via.clone())).collect()
+    }
+
+    /// Dit au transport qui n'est joignable que par un relais. Une liaison de l'autre genre est fermée.
+    fn set_paths(&mut self) {
+        let Some(m) = &self.voice.mine else { return };
+        let Some(r) = self.voice.rooms.get(&m.chan) else { return };
+        let mut hub = self.voice.hub.lock().unwrap();
+        for (uid, p) in hub.peers.iter_mut() {
+            let theirs = r.get(uid).and_then(|p| p.via.as_ref());
+            let relay = [m.me.via.as_ref(), theirs].into_iter().flatten().map(|v| v.tor).reduce(|a, b| a || b);
+            if relay.is_some() != p.relay.is_some() {
+                if let Some(c) = p.conn.take() {
+                    c.close(0u32.into(), b"");
+                }
+                p.since = Instant::now();
+            }
+            p.relay = relay;
+        }
+    }
+
+    pub fn voice_join(&mut self, chan: &str, caller: bool, video: bool, tor: bool) -> Res<CallSession> {
+        let mut next = self.voice.next.take();
+        let r = self.join(chan, caller, video, tor, &mut next);
+        self.voice.closing.extend(next.and_then(|r| r.net));
+        r
+    }
+
+    fn join(&mut self, chan: &str, caller: bool, video: bool, tor: bool, next: &mut Option<Route>) -> Res<CallSession> {
+        if tor && next.is_none() {
+            return Err(NO_RELAY.into());
+        }
+        let (space, parent) = self.locate(chan).ok_or(Fail::from("salon introuvable"))?;
+        if let Some(d) = self.dms.get(&space) {
+            let p = d.peer.clone();
+            self.can_talk(&p)?;
+        }
+        if self.spaces.get(&space).is_some_and(|s| s.log.state().timeout_until(&self.me, now_ms()).is_some()) {
+            return Err("Tu es exclu temporairement : tu ne peux pas rejoindre de salon vocal.".into());
+        }
+        if !self.grants(&self.me, chan).has(Permission::Connect) {
+            return Err("Tu n'as pas la permission de rejoindre ce salon.".into());
+        }
+        if self.voice.mine.as_ref().is_some_and(|m| m.chan == chan) {
+            return self.view_call().ok_or("appel".into());
+        }
+        let limit = self.spaces.get(&space).and_then(|s| s.log.state().channels.get(&parent)).map(|c| c.user_limit).unwrap_or(0);
+        let here = self.voice.rooms.get(chan).map(|r| r.len()).unwrap_or(0) as u32;
+        if limit > 0 && here >= limit && !self.grants(&self.me, chan).has(Permission::MoveMembers) {
+            return Err("Ce salon vocal est complet.".into());
+        }
+        self.voice_leave();
+        self.voice.ringing.remove(chan);
+        self.voice.mine = Some(Mine {
+            chan: chan.into(),
+            space: space.clone(),
+            me: Peer { joined_at: now_ms(), video, via: next.as_ref().map(|r| r.via.clone()), ..Default::default() },
+            key: CallKey::generate(0),
+            caller,
+            ever: [self.me.clone()].into(),
+            rung: BTreeSet::new(),
+            declined: BTreeSet::new(),
+        });
+        self.voice.route = next.take();
+        let others = self.voice.rooms.get(chan).map(|r| r.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
+        self.announce();
+        self.send_key(&others);
+        {
+            let mut hub = self.voice.hub.lock().unwrap();
+            for u in &others {
+                hub.peers.entry(u.clone()).or_default();
+            }
+        }
+        self.set_paths();
+        if let Some(m) = &mut self.voice.mine {
+            m.ever.extend(others);
+        }
+        for u in self.recipients(chan) {
+            self.ring(&u);
+        }
+        self.wake.notify_one();
+        self.emit_call();
+        self.view_call().ok_or("appel".into())
+    }
+
+    /// Fait sonner chez une personne, une seule fois. Si elle n'est pas encore joignable (elle ou moi
+    /// venons d'ouvrir l'appli), ça sonnera à sa connexion, pendant la première minute de l'appel.
+    fn ring(&mut self, uid: &str) {
+        let online = self.contacts.get(uid).is_some_and(|c| c.online);
+        let Some(m) = &mut self.voice.mine else { return };
+        if !m.caller || !online || now_ms() - m.me.joined_at > 60_000 || !m.rung.insert(uid.into()) {
+            return;
+        }
+        let (chan, space, video) = (m.chan.clone(), m.space.clone(), m.me.video);
+        self.voice_send(uid, &chan, &space, VoiceMsg::Ring { video });
+    }
+
+    pub fn voice_leave(&mut self) {
+        let Some(m) = self.voice.mine.take() else { return };
+        for u in self.recipients(&m.chan) {
+            self.voice_send(&u, &m.chan, &m.space, VoiceMsg::Leave);
+        }
+        self.voice.hub.lock().unwrap().close();
+        self.voice.closing.extend(self.voice.route.take().and_then(|r| r.net));
+        if let Some(r) = self.voice.rooms.get_mut(&m.chan) {
+            r.remove(&self.me);
+            if r.is_empty() {
+                self.voice.rooms.remove(&m.chan);
+            }
+        }
+        self.emit_voice(&m.chan);
+        self.emit(CoreEvent::CallUpdated { call: None });
+        if m.caller {
+            let answered = m.ever.len() > 1;
+            let dur = answered.then(|| (now_ms() - m.me.joined_at).max(0) as u64);
+            let ttl = self.chan_ttl(&m.chan);
+            let _ = self.publish(
+                &m.chan,
+                MsgOpKind::Post {
+                    content: String::new(),
+                    reply_to: None,
+                    attachments: Vec::new(),
+                    mention_everyone: false,
+                    mentions: Vec::new(),
+                    call: Some((dur, m.ever.into_iter().collect())),
+                    ttl,
+                    once: false,
+                    poll: None,
+                },
+            );
+        }
+    }
+
+    pub fn voice_set(&mut self, f: impl FnOnce(&mut Peer)) -> Res<()> {
+        let Some(m) = &self.voice.mine else { return Ok(()) };
+        let g = self.grants(&self.me, &m.chan.clone());
+        let m = self.voice.mine.as_mut().expect("présent");
+        let before = m.me.clone();
+        f(&mut m.me);
+        if (m.me.video && !before.video || m.me.streaming && !before.streaming) && !g.has(Permission::Video) {
+            m.me = before;
+            return Err("La vidéo n'est pas autorisée dans ce salon.".into());
+        }
+        self.voice.hub.lock().unwrap().muted = m.me.mute || m.me.deaf || m.me.server_mute || !g.has(Permission::Speak);
+        self.announce();
+        self.emit_call();
+        Ok(())
+    }
+
+    pub fn voice_moderate(&mut self, chan: &str, user: &str, msg: VoiceMsg) -> Res<()> {
+        let need = if matches!(msg, VoiceMsg::Disconnect { .. }) { Permission::MoveMembers } else { Permission::MuteMembers };
+        if !self.may_moderate(&self.me, chan, user, need) {
+            return Err("Tu n'as pas la permission de faire cela.".into());
+        }
+        let (space, _) = self.locate(chan).ok_or(Fail::from("salon"))?;
+        for u in self.recipients(chan) {
+            self.voice_send(&u, chan, &space, msg.clone());
+        }
+        let me = self.me.clone();
+        self.apply_moderation(&me, chan, &msg);
+        Ok(())
+    }
+
+    fn may_moderate(&self, by: &str, chan: &str, target: &str, need: Permission) -> bool {
+        let Some((space, _)) = self.locate(chan) else { return false };
+        let Some(st) = self.spaces.get(&space).map(|s| s.log.state()) else { return false };
+        !st.is_group && self.grants(by, chan).has(need) && (by == target || by == st.owner || (target != st.owner && st.top_rank(by) < st.top_rank(target)))
+    }
+
+    fn apply_moderation(&mut self, by: &str, chan: &str, msg: &VoiceMsg) {
+        match msg {
+            VoiceMsg::ServerMute { user, muted } if self.may_moderate(by, chan, user, Permission::MuteMembers) => {
+                if let Some(p) = self.voice.rooms.get_mut(chan).and_then(|r| r.get_mut(user)) {
+                    p.server_mute = *muted;
+                }
+                if *user == self.me {
+                    if let Some(m) = &mut self.voice.mine {
+                        m.me.server_mute = *muted;
+                    }
+                    let _ = self.voice_set(|_| {});
+                } else if let Some(p) = self.voice.hub.lock().unwrap().peers.get_mut(user) {
+                    p.muted = *muted;
+                }
+                self.emit_voice(chan);
+                self.emit_call();
+            }
+            VoiceMsg::Disconnect { user } if self.may_moderate(by, chan, user, Permission::MoveMembers) => {
+                if *user == self.me && self.voice.mine.as_ref().is_some_and(|m| m.chan == chan) {
+                    self.voice_leave();
+                    self.toast("info", "Un modérateur t'a déconnecté du salon vocal.");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn on_voice(&mut self, from: &str, scope: Scope, msg: VoiceMsg) {
+        let chan = scope.chan.as_str();
+        if self.check_scope(from, &scope).is_err() || !self.grants(from, chan).has(Permission::Connect) {
+            return;
+        }
+        let space = scope.space.clone();
+        let same = self.voice.mine.as_ref().is_some_and(|m| m.chan == chan);
+        match msg {
+            VoiceMsg::Ring { video: _ } => {
+                let friend = self.contacts.get(from).is_some_and(|c| c.rec.rel == Relationship::Friend);
+                if space.starts_with('s') || same || (space.starts_with('d') && !friend) || self.status == Status::Dnd {
+                    return;
+                }
+                self.voice.ringing.insert(chan.into(), from.into());
+                if let Some(d) = self.dms.get_mut(chan) {
+                    d.open = true;
+                    self.save_dm(chan);
+                    self.emit_space(chan);
+                }
+                self.emit(CoreEvent::CallIncoming { dm_id: chan.into(), from_user_id: from.into() });
+            }
+            VoiceMsg::Decline => {
+                if same {
+                    let n = self.name_of(from);
+                    self.toast("info", format!("{n} a refusé l'appel."));
+                    if let Some(m) = &mut self.voice.mine {
+                        m.declined.insert(from.into());
+                    }
+                    self.emit_call();
+                }
+            }
+            VoiceMsg::State { joined_at, mute, deaf, video, streaming, via } => {
+                // Personne ne se fait passer, dans l'appel, pour l'appareil d'un autre.
+                if via.as_ref().is_some_and(|v| self.by_node.get(&v.node).is_some_and(|u| u != from) || v.node == *self.device.node_id() || v.relays.is_empty() || v.relays.len() > 3 || v.relays.iter().any(|r| r.len() > 400)) {
+                    return;
+                }
+                // Une personne n'est que dans un salon à la fois.
+                let elsewhere: Vec<String> = self.voice.rooms.iter().filter(|(c, r)| c.as_str() != chan && r.contains_key(from)).map(|(c, _)| c.clone()).collect();
+                for c in elsewhere {
+                    self.peer_left(from, &c);
+                }
+                let room = self.voice.rooms.entry(chan.into()).or_default();
+                let old = room.insert(from.into(), Peer { joined_at, mute, deaf, video, streaming, server_mute: false, via });
+                if let (Some(o), Some(p)) = (&old, room.get_mut(from)) {
+                    p.server_mute = o.server_mute;
+                }
+                if same && old.is_none() {
+                    // Arrivée : ma clé avance, tout le monde reçoit la nouvelle.
+                    if let Some(m) = &mut self.voice.mine {
+                        m.key = m.key.advance();
+                        m.ever.insert(from.into());
+                    }
+                    self.voice.hub.lock().unwrap().peers.entry(from.into()).or_default();
+                    if let Some((c, s, st)) = self.my_state_msg() {
+                        self.voice_send(from, &c, &s, st);
+                    }
+                    let peers = self.call_peers();
+                    self.send_key(&peers);
+                    self.wake.notify_one();
+                }
+                if same {
+                    self.set_paths();
+                }
+                self.emit_voice(chan);
+                if same {
+                    self.emit_call();
+                }
+            }
+            VoiceMsg::Leave => {
+                if self.voice.ringing.get(chan).is_some_and(|u| u == from) {
+                    self.voice.ringing.remove(chan);
+                    self.emit(CoreEvent::CallIncoming { dm_id: chan.into(), from_user_id: String::new() });
+                }
+                self.peer_left(from, chan);
+            }
+            VoiceMsg::Key { key } => {
+                if !same {
+                    return;
+                }
+                let Ok(key) = decode::<CallKey>(&key) else { return };
+                self.voice.hub.lock().unwrap().add_key(from, &key);
+            }
+            VoiceMsg::Sound { id } => self.on_sound(from, chan, &id),
+            m @ (VoiceMsg::ServerMute { .. } | VoiceMsg::Disconnect { .. }) => self.apply_moderation(from, chan, &m),
+        }
+    }
+
+    pub(super) fn peer_left(&mut self, uid: &str, chan: &str) {
+        let Some(r) = self.voice.rooms.get_mut(chan) else { return };
+        if r.remove(uid).is_none() {
+            return;
+        }
+        if r.is_empty() {
+            self.voice.rooms.remove(chan);
+        }
+        if self.voice.mine.as_ref().is_some_and(|m| m.chan == chan) {
+            if let Some(c) = self.voice.hub.lock().unwrap().peers.remove(uid).and_then(|p| p.conn) {
+                c.close(0u32.into(), b"");
+            }
+            // Départ : clé toute neuve, que la personne partie ne peut pas calculer.
+            if let Some(m) = &mut self.voice.mine {
+                m.key = CallKey::generate(m.key.generation().wrapping_add(1));
+            }
+            let peers = self.call_peers();
+            self.send_key(&peers);
+            self.emit_call();
+        }
+        self.emit_voice(chan);
+    }
+
+    /// Quelqu'un s'est déconnecté, ou a quitté un serveur.
+    pub fn voice_forget(&mut self, uid: &str, space: Option<&str>) {
+        let rooms: Vec<String> = self.voice.rooms.iter().filter(|(_, r)| r.contains_key(uid)).map(|(c, _)| c.clone()).collect();
+        for c in rooms {
+            if space.is_none_or(|s| self.locate(&c).is_none_or(|(x, _)| x == s)) {
+                self.peer_left(uid, &c);
+            }
+        }
+        self.voice.ringing.retain(|_, u| u != uid);
+    }
+
+    /// Une personne se connecte : lui dire si je suis dans un vocal qu'elle voit.
+    pub fn voice_connected(&mut self, uid: &str) {
+        let Some((chan, space, msg)) = self.my_state_msg() else { return };
+        if self.recipients(&chan).iter().any(|u| u == uid) {
+            self.voice_send(uid, &chan, &space, msg);
+            self.ring(uid);
+        }
+    }
+
+    // ------------------------------------------------------------ vues
+
+    fn peer_view(&self, chan: &str, uid: &str, p: &Peer) -> VoiceState {
+        let hub = self.voice.hub.lock().unwrap();
+        VoiceState {
+            user_id: uid.into(),
+            channel_id: chan.into(),
+            self_mute: p.mute,
+            self_deaf: p.deaf,
+            server_mute: p.server_mute,
+            server_deaf: false,
+            video: p.video,
+            streaming: p.streaming,
+            speaking: false,
+            joined_at: p.joined_at,
+            direct_unavailable: hub.peers.get(uid).is_some_and(|m| m.warned),
+        }
+    }
+
+    pub fn view_voice(&self, chan: &str) -> Vec<VoiceState> {
+        let mut v: Vec<_> = self.voice.rooms.get(chan).map(|r| r.iter().map(|(u, p)| self.peer_view(chan, u, p)).collect()).unwrap_or_default();
+        v.sort_by(|a: &VoiceState, b| (a.joined_at, &a.user_id).cmp(&(b.joined_at, &b.user_id)));
+        v
+    }
+
+    pub fn view_call(&self) -> Option<CallSession> {
+        let m = self.voice.mine.as_ref()?;
+        let participants = self.view_voice(&m.chan);
+        let ping = {
+            let hub = self.voice.hub.lock().unwrap();
+            hub.peers.values().filter_map(|p| p.conn.as_ref().and_then(net::rtt_ms)).max()
+        };
+        Some(CallSession {
+            channel_id: m.chan.clone(),
+            server_id: m.space.starts_with('s').then(|| m.space.clone()),
+            started_at: participants.iter().map(|p| p.joined_at).min().unwrap_or(m.me.joined_at),
+            participants,
+            ping,
+            quality: match ping {
+                Some(p) if p > 250 => "bad",
+                Some(p) if p > 120 => "medium",
+                _ => "good",
+            }
+            .into(),
+            ringing: self.audience(&m.chan).into_iter().filter(|u| m.caller && !m.ever.contains(u) && !m.declined.contains(u)).collect(),
+            declined: m.declined.iter().cloned().collect(),
+            answered: m.ever.len() > 1,
+        })
+    }
+
+    pub fn emit_voice(&self, chan: &str) {
+        self.emit(CoreEvent::VoiceUpdated { channel_id: chan.into(), states: self.view_voice(chan) });
+    }
+
+    pub fn emit_call(&self) {
+        self.emit(CoreEvent::CallUpdated { call: self.view_call() });
+    }
+}
+
+const NO_RELAY: &str = "Pour cacher ton adresse IP pendant un appel, il faut un relais. Ajoute-en un dans Paramètres, Relais et réseau.";
+
+impl Engine {
+    /// Avant de rejoindre un appel : si je cache mon adresse, prépare le chemin par un relais.
+    pub async fn open_route(self: &Arc<Self>) -> Res<()> {
+        let tor = self.tor_proxy.is_some();
+        let (hide, relays) = {
+            let st = self.st.lock().await;
+            (st.settings.relay_calls, st.relays.iter().map(|r| (r.desc.clone(), r.mailbox.as_ref().is_some_and(|m| !m.lent))).collect::<Vec<_>>())
+        };
+        if !hide && !tor {
+            return Ok(());
+        }
+        // Avec Tor, seul un relais où j'ai mon accès peut voir mon adresse, pas celui d'un ami (repris ou prêté).
+        let open: Vec<RelayDesc> = relays.iter().filter(|(_, mine)| *mine || !tor).filter_map(|(d, _)| RelayDesc::parse(d)).filter(|d| !d.tor_only()).collect();
+        let main = self.net();
+        let route = if open.is_empty() && tor && !relays.is_empty() || main.is_hidden() && !tor && !open.is_empty() {
+            let relays = relays.into_iter().map(|(d, _)| d).filter(|d| d.len() <= 400).take(3).collect();
+            Route { via: CallVia { node: main.node_id(), relays, tor }, net: None }
+        } else if open.is_empty() {
+            return Err(NO_RELAY.into());
+        } else {
+            let via = |node| CallVia { node, relays: open.iter().map(ToString::to_string).filter(|d| d.len() <= 400).take(3).collect(), tor: false };
+            let (net, mut rx) = Net::start(rand::random(), NetOptions { relays: open.clone(), hidden: true, ..Default::default() }).await?;
+            let me = self.clone();
+            self.spawn(async move {
+                while let Some(ev) = rx.recv().await {
+                    if let Inbound::Connection { from, alpn, conn } = ev {
+                        if alpn == ALPN_CALL {
+                            me.spawn(me.clone().accept_call(from, conn));
+                        }
+                    }
+                }
+            });
+            // Branché au relais avant de l'annoncer : sinon les premiers paquets de l'autre se perdent.
+            let t = Instant::now();
+            while !net.relay_connected() && t.elapsed() < Duration::from_secs(3) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Route { via: via(net.node_id()), net: Some(net) }
+        };
+        let mut st = self.st.lock().await;
+        let old = st.voice.next.replace(route);
+        st.voice.closing.extend(old.and_then(|r| r.net));
+        Ok(())
+    }
+
+    pub(super) async fn dial_call(&self, uid: &str, via: Option<CallVia>) -> Res<Connection> {
+        let Some(v) = via else { return self.dial(uid, ALPN_CALL).await };
+        let urls = |l: &[String]| l.iter().filter_map(|r| Some(RelayDesc::parse(r)?.url)).collect::<Vec<_>>();
+        // Même relais que moi : par mon appareil éphémère. Sinon par ma connexion habituelle (Tor compris).
+        let mut relays = v.relays.clone();
+        let shared = {
+            let st = self.st.lock().await;
+            let r = st.voice.route.as_ref();
+            // (Relais ajouté depuis peu : ma connexion habituelle n'est pas encore cachée, elle ne sert pas.)
+            r.filter(|r| !self.net().is_hidden() || urls(&r.via.relays).iter().any(|u| urls(&v.relays).contains(u))).and_then(|r| r.net.clone())
+        };
+        if shared.is_some() {
+            // Cet appareil éphémère sort sans Tor : il ne va que vers les relais que J'AI choisis, jamais vers
+            // un autre glissé dans l'annonce.
+            let st = self.st.lock().await;
+            let mine = st.voice.route.as_ref().map(|r| urls(&r.via.relays)).unwrap_or_default();
+            relays.retain(|r| RelayDesc::parse(r).is_some_and(|d| mine.contains(&d.url)));
+        }
+        let net = shared.unwrap_or_else(|| self.net());
+        net.add_peer(v.node, &relays, &[]).await;
+        Ok(net.dial(v.node, ALPN_CALL).await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use declined_proto::ALPN_FILE;
+
+    /// Par la vraie couche réseau : celui qui appelle ET celui qui reçoit la connexion mesurent la
+    /// liaison et règlent leur débit. Une connexion de fichiers garde son fonctionnement habituel.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn both_ends_of_a_call_control_their_rate() {
+        let (a, _ra) = Net::start([1; 32], NetOptions::default()).await.unwrap();
+        let (b, mut rb) = Net::start([2; 32], NetOptions::default()).await.unwrap();
+        let port = b.endpoint().bound_sockets().into_iter().find(|s| s.is_ipv4()).unwrap().port();
+        a.add_peer(b.node_id(), &[], &[format!("127.0.0.1:{port}")]).await;
+        for (alpn, call) in [(ALPN_CALL, true), (ALPN_FILE, false)] {
+            let ca = a.dial(b.node_id(), alpn).await.unwrap();
+            let cb = loop {
+                if let Some(Inbound::Connection { conn, .. }) = rb.recv().await {
+                    break conn;
+                }
+            };
+            if call {
+                for c in [&ca, &cb] {
+                    let hub = Arc::new(Mutex::new(Hub::default()));
+                    hub.lock().unwrap().peers.insert("aa".into(), Default::default());
+                    media::attach(&hub, "aa", c.clone());
+                }
+            }
+            for _ in 0..20 {
+                for c in [&ca, &cb] {
+                    c.send_datagram(vec![0u8; 200].into()).unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            for (who, c) in [("appelant", &ca), ("appelé", &cb)] {
+                let (rtt, on) = media::measured(c).unwrap_or_else(|| panic!("{who} : débit non contrôlé"));
+                assert!(on == call && rtt < Duration::from_millis(60), "{who} : {rtt:?}, appel : {on}");
+            }
+        }
+    }
+}

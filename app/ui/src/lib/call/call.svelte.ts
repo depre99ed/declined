@@ -1,0 +1,514 @@
+// État de l'appel pour l'interface : relie le cœur (qui est là, muet, vidéo…), le moteur média et l'écran.
+import { SvelteSet } from "svelte/reactivity";
+import type * as T from "../api/types";
+import { isTauri } from "../api";
+import { core, errorText } from "../state/core.svelte";
+import { nav } from "../state/nav.svelte";
+import { ui } from "../state/ui.svelte";
+import { SCREEN_PRESETS, type ScreenQuality } from "./codecs";
+import { devices } from "./devices.svelte";
+import type { NoiseMode } from "./denoise";
+import { MediaEngine, type Link } from "./engine";
+import { hexId, hexToBytes, type VideoKind } from "./frame";
+import { sounds } from "./sounds";
+
+const NOTICE_KEY = "declined.callIpNotice";
+const RING_MS = 45_000;
+
+interface Volumes {
+  voice: Record<T.Id, number>;
+  stream: Record<T.Id, number>;
+  muted: Record<T.Id, true>;
+}
+
+// Ancien emplacement, en clair sur le disque, avec les identifiants des contacts : effacé sans être relu.
+// Les volumes sont maintenant dans les réglages chiffrés.
+localStorage.removeItem("declined.callVolumes");
+
+/** Une vignette : la personne (caméra ou avatar) ou son partage d'écran. */
+export interface Tile {
+  key: string;
+  kind: VideoKind;
+  state: T.VoiceState;
+}
+
+/** Conversion identité ↔ 32 octets ; remplacée par demo.ts hors de l'appli. */
+interface Ids {
+  decode(b: Uint8Array): string;
+  encode(id: string): Uint8Array | null;
+}
+
+class CallStore {
+  readonly channelId = $derived(core.call?.channelId ?? null);
+  readonly participants = $derived<T.VoiceState[]>(core.call ? (core.voice[core.call.channelId] ?? core.call.participants) : []);
+  readonly mine = $derived(this.participants.find((s) => core.isMe(s.userId)));
+  readonly dm = $derived(core.dm(this.channelId));
+  readonly server = $derived(this.channelId ? core.serverOfChannel(this.channelId) : undefined);
+  readonly title = $derived(this.dm ? core.dmTitle(this.dm) : (core.channel(this.channelId)?.name ?? "Appel"));
+  readonly hasVideo = $derived(this.participants.some((s) => s.video || s.streaming));
+  readonly tiles = $derived.by<Tile[]>(() => {
+    const p = this.participants;
+    const user = (state: T.VoiceState): Tile => ({ key: `camera:${state.userId}`, kind: "camera", state });
+    return [...p.filter((s) => s.streaming).map((state): Tile => ({ key: `screen:${state.userId}`, kind: "screen", state })), ...p.filter((s) => s.video).map(user), ...p.filter((s) => !s.video).map(user)];
+  });
+
+  /** Appel privé où je suis seul : ça sonne encore, refusé, sans réponse, ou l'autre n'y est plus. */
+  readonly alone = $derived.by<"ringing" | "declined" | "unanswered" | "left" | null>(() => {
+    const c = core.call;
+    if (!c || !this.dm || this.participants.length > 1) return null;
+    if (c.answered) return "left";
+    if (c.ringing.length) return core.now - (this.mine?.joinedAt ?? c.startedAt) < RING_MS ? "ringing" : "unanswered";
+    return c.declined.length ? "declined" : "left";
+  });
+
+  speaking = new SvelteSet<T.Id>();
+  watching = new SvelteSet<T.Id>();
+  camera = $state.raw<MediaStream | null>(null);
+  screen = $state.raw<MediaStream | null>(null);
+  thumbs = $state<Record<T.Id, string>>({});
+  /** Vignette agrandie. */
+  focus = $state<string | null>(null);
+  joining = $state<T.Id | null>(null);
+  /** Dernières mesures de ping (60 au plus), pour la courbe des détails. */
+  pings = $state.raw<number[]>([]);
+  /** État mesuré de la liaison (ping, pertes), rafraîchi chaque seconde ; null avant la première mesure. */
+  link = $state.raw<Link | null>(null);
+  /** Qui regarde mon partage d'écran. En mémoire seulement, et connu de moi seul. */
+  viewers = $state.raw<T.Id[]>([]);
+  /** Moteur prêt : tant que c'est faux, le panneau affiche « Connexion ». */
+  ready = $state(false);
+  micError = $state<string | null>(null);
+  incoming = $state<{ dmId: T.Id; fromUserId: T.Id } | null>(null);
+  quality = $state<ScreenQuality>("1080p30");
+  /** Ouvre l'avertissement « adresse IP » ; posé par CallHost. */
+  askNotice: ((then: () => void) => void) | null = null;
+
+  engine: MediaEngine | null = null;
+  /** Volumes choisis pendant qu'un curseur bouge ; sinon, ceux des réglages. */
+  private edited = $state.raw<Volumes | null>(null);
+  private volumes = $derived<Volumes>({ voice: {}, stream: {}, muted: {}, ...(this.edited ?? core.settings?.callVolumes) });
+  private volumeTimer: ReturnType<typeof setTimeout> | null = null;
+  private wasMuted = false;
+  private ringTimer: ReturnType<typeof setTimeout> | null = null;
+  private known = new Map<T.Id, { streaming: boolean }>();
+  private attached: T.Id | null = null;
+  /** Caméra demandée avant que le moteur soit prêt (« appel vidéo »). */
+  private wantCamera = false;
+
+  // ---------- Entrer et sortir ----------
+  isIn(channelId: T.Id): boolean {
+    return this.channelId === channelId;
+  }
+
+  /** Parle-t-elle ? Mesuré ici dans mon appel ; ailleurs, on suit ce que dit le cœur. */
+  isSpeaking(s: T.VoiceState): boolean {
+    if (s.selfMute || s.serverMute || (s.directUnavailable && !core.isMe(s.userId))) return false;
+    return s.speaking || (this.channelId === s.channelId && this.speaking.has(s.userId));
+  }
+
+  private withNotice(then: () => void) {
+    // Adresse IP déjà cachée : rien à annoncer.
+    if (localStorage.getItem(NOTICE_KEY) || !this.askNotice || core.settings?.relayCalls || core.settings?.torEnabled) then();
+    else
+      this.askNotice(() => {
+        localStorage.setItem(NOTICE_KEY, "1");
+        then();
+      });
+  }
+
+  joinChannel(channelId: T.Id) {
+    this.enter(channelId, () => core.backend.joinVoice({ channelId }));
+  }
+
+  startDm(dmId: T.Id, video: boolean) {
+    nav.openDm(dmId);
+    this.enter(dmId, () => core.backend.startDmCall({ dmId, video }), video);
+  }
+
+  joinDm(dmId: T.Id) {
+    this.enter(dmId, () => core.backend.joinVoice({ channelId: dmId }));
+  }
+
+  accept(video: boolean) {
+    const c = this.incoming;
+    if (!c) return;
+    this.withNotice(() => {
+      this.clearIncoming();
+      nav.openDm(c.dmId);
+      this.enter(c.dmId, () => core.backend.acceptCall({ dmId: c.dmId }), video);
+    });
+  }
+
+  decline() {
+    const c = this.incoming;
+    this.clearIncoming();
+    if (c) core.backend.declineCall({ dmId: c.dmId }).catch((e) => ui.toast("error", errorText(e)));
+  }
+
+  private enter(id: T.Id, connect: () => Promise<T.CallSession>, video = false) {
+    if (this.isIn(id) || this.joining) return;
+    this.withNotice(async () => {
+      this.joining = id;
+      try {
+        if (core.call) await core.backend.leaveVoice();
+        const session = await connect();
+        if (core.call?.channelId !== session.channelId) core.call = session;
+        this.wantCamera = video;
+        this.attach(id);
+        if (ui.deafened) await core.backend.setSelfDeaf({ deafened: true });
+        if (ui.micMuted) await core.backend.setSelfMute({ muted: true });
+      } catch (e) {
+        ui.toast("error", errorText(e));
+      } finally {
+        this.joining = null;
+      }
+    });
+  }
+
+  async hangUp() {
+    try {
+      await core.backend.leaveVoice();
+    } catch (e) {
+      ui.toast("error", errorText(e));
+    }
+    core.call = null; // quoi qu'il arrive, le micro et la caméra se ferment
+    this.attach(null);
+  }
+
+  /** Démarre ou arrête le moteur selon l'appel vu par le cœur (idempotent). */
+  attach(id: T.Id | null) {
+    if (id === this.attached) return;
+    const old = this.engine;
+    if (this.attached) sounds.play("hangup");
+    this.attached = id;
+    this.engine = null;
+    this.ready = false;
+    this.speaking.clear();
+    this.watching.clear();
+    this.focus = null;
+    this.camera = this.screen = null;
+    this.thumbs = {};
+    this.micError = null;
+    this.known.clear();
+    this.pings = [];
+    this.link = null;
+    this.viewers = [];
+    sounds.stopRing();
+    void old?.stop();
+    const s = core.settings;
+    if (!id || !s || !core.me) return;
+    void this.boot(id, s, core.me.userId);
+  }
+
+  private async boot(id: T.Id, s: T.Settings, me: T.Id) {
+    let ids: Ids = { decode: hexId, encode: hexToBytes };
+    if (!isTauri) {
+      const d = await import("./demo");
+      ids = { decode: d.demoIdFrom, encode: d.demoIdBytes };
+    }
+    if (this.attached !== id) return;
+    const engine = new MediaEngine({
+      me,
+      send: (f) => core.backend.sendMediaFrame(f),
+      subscribe: (cb) => core.backend.subscribeMedia(cb),
+      decodeId: ids.decode,
+      encodeId: ids.encode,
+      onSpeaking: (u, on) => {
+        if (on) this.speaking.add(u);
+        else this.speaking.delete(u);
+      },
+      onLocalVideo: (kind, stream) => (this[kind] = stream),
+      onScreenThumb: (u, url) => {
+        if (url) this.thumbs[u] = url;
+        else delete this.thumbs[u];
+      },
+      onError: (e) => {
+        if (e.source === "mic") this.micError = e.message;
+        // Dans l'écran d'appel, l'avertissement permanent suffit.
+        if (e.source !== "mic" || nav.channelId !== id) ui.toast("error", e.message, 8000);
+      },
+      onEnded: (source) => this.ended(source),
+      onLink: (l) => {
+        this.link = l;
+        if (l.ping !== null) this.pings = [...this.pings.slice(-59), l.ping];
+      },
+      onViewers: (ids) => (this.viewers = ids),
+      onDenoiseFailed: () => ui.toast("error", "La suppression du bruit s'est arrêtée. Ton micro continue sans elle.", 8000),
+      onVoiceFailed: () => {
+        this.micError = "La modification de ta voix s'est arrêtée. Ton micro est coupé pour ne pas laisser passer ta vraie voix. Choisis une autre voix dans le menu du micro.";
+        ui.toast("error", this.micError, 8000);
+      },
+      onWake: () => void this.reopenMic(),
+    });
+    this.engine = engine;
+    engine.audio.setConstant(s.constantCallRate);
+    this.applyMute();
+    this.syncPeers();
+    try {
+      await engine.start({ mic: this.micOptions(s), outputId: s.outputDeviceId, outputVolume: s.outputVolume });
+    } catch {
+      if (this.engine === engine) ui.toast("error", "Le son de l'appel n'a pas pu démarrer. Vérifie ta sortie audio, puis rejoins l'appel.", 8000);
+      return;
+    }
+    if (this.engine !== engine) return;
+    engine.audio.setDeafened(ui.deafened, s.outputVolume);
+    this.applyMute();
+    this.pushVolumes();
+    this.ready = true;
+    void devices.refresh(); // les noms des appareils ne sont lisibles qu'après l'autorisation
+    sounds.play("join");
+    if (this.wantCamera) {
+      this.wantCamera = false;
+      void this.toggleCamera();
+    }
+  }
+
+  // ---------- Participants ----------
+  /** À chaque changement du salon : moteur, sons d'arrivée et de départ. */
+  syncPeers() {
+    const list = this.participants;
+    this.engine?.setPeers(list);
+    const next = new Map(list.map((p) => [p.userId, { streaming: p.streaming }]));
+    if (this.known.size && this.ready) {
+      let cue: "join" | "leave" | "streamStart" | "streamStop" | null = null;
+      for (const [id, p] of next) {
+        const before = this.known.get(id);
+        if (!before) cue = "join";
+        else if (before.streaming !== p.streaming) cue ??= p.streaming ? "streamStart" : "streamStop";
+      }
+      for (const id of this.known.keys()) if (!next.has(id)) cue ??= "leave";
+      if (cue) sounds.play(cue);
+    }
+    this.known = next;
+    for (const id of this.watching) if (!next.get(id)?.streaming) this.watching.delete(id);
+    if (this.focus && !this.tiles.some((t) => t.key === this.focus)) this.focus = null;
+    // Un modérateur m'a rendu muet ou sourd.
+    this.applyMute();
+  }
+
+  // ---------- Micro et casque ----------
+  private applyMute() {
+    this.engine?.audio.setLive(!ui.micMuted && !this.mine?.serverMute);
+    const deaf = ui.deafened || !!this.mine?.serverDeaf;
+    if (this.engine && this.engine.audio.deafened !== deaf) this.engine.audio.setDeafened(deaf, core.settings?.outputVolume ?? 1);
+  }
+
+  toggleMute() {
+    if (this.mine?.serverMute && ui.micMuted) ui.toast("info", "Un modérateur a coupé ton micro dans ce salon.");
+    const wasDeaf = ui.deafened;
+    ui.micMuted = wasDeaf ? false : !ui.micMuted;
+    ui.deafened = false;
+    this.commitMute(ui.micMuted ? "mute" : "unmute", wasDeaf);
+  }
+
+  toggleDeafen() {
+    ui.deafened = !ui.deafened;
+    if (ui.deafened) {
+      this.wasMuted = ui.micMuted;
+      ui.micMuted = true;
+    } else ui.micMuted = this.wasMuted;
+    this.commitMute(ui.deafened ? "deafen" : "undeafen", true);
+  }
+
+  private commitMute(cue: "mute" | "unmute" | "deafen" | "undeafen", deafToo: boolean) {
+    this.applyMute();
+    if (core.settings?.notificationSounds !== false || this.channelId) sounds.play(cue);
+    if (!core.call) return;
+    const fail = (e: unknown) => ui.toast("error", errorText(e));
+    core.backend.setSelfMute({ muted: ui.micMuted }).catch(fail);
+    if (deafToo) core.backend.setSelfDeaf({ deafened: ui.deafened }).catch(fail);
+  }
+
+  // ---------- Vidéo et écran ----------
+  private busyCamera = false;
+  async toggleCamera() {
+    const engine = this.engine;
+    if (!engine || this.busyCamera) return;
+    this.busyCamera = true;
+    try {
+      if (this.camera) {
+        engine.stopVideo("camera");
+        await core.backend.setVideo({ enabled: false });
+      } else if (await engine.startCamera(core.settings?.videoDeviceId ?? null)) {
+        void devices.refresh();
+        await core.backend.setVideo({ enabled: true });
+      }
+    } catch (e) {
+      engine.stopVideo("camera");
+      ui.toast("error", errorText(e));
+    } finally {
+      this.busyCamera = false;
+    }
+  }
+
+  async startScreen(quality: ScreenQuality, withAudio: boolean) {
+    const engine = this.engine;
+    if (!engine || !(await engine.startScreen(quality, withAudio))) return;
+    this.quality = quality;
+    try {
+      await core.backend.setScreenShare({ enabled: true });
+      sounds.play("streamStart");
+    } catch (e) {
+      engine.stopVideo("screen");
+      ui.toast("error", errorText(e));
+    }
+  }
+
+  setScreenQuality(q: ScreenQuality) {
+    this.quality = q;
+    this.engine?.setScreenQuality(q);
+    ui.toast("info", `Partage en ${SCREEN_PRESETS[q].label}.`);
+  }
+
+  stopScreen() {
+    this.engine?.stopVideo("screen");
+    sounds.play("streamStop");
+    core.backend.setScreenShare({ enabled: false }).catch((e) => ui.toast("error", errorText(e)));
+  }
+
+  private ended(source: "mic" | "camera" | "screen") {
+    if (source === "screen") this.stopScreen();
+    else if (source === "camera") {
+      this.engine?.stopVideo("camera");
+      core.backend.setVideo({ enabled: false }).catch(() => {});
+      ui.toast("info", "La caméra s'est déconnectée.");
+    } else setTimeout(() => this.reopenMic(), 500); // micro débranché : on reprend celui par défaut
+  }
+
+  watch(userId: T.Id) {
+    this.watching.add(userId);
+    this.focus = `screen:${userId}`;
+  }
+  unwatch(userId: T.Id) {
+    this.watching.delete(userId);
+    if (this.focus === `screen:${userId}`) this.focus = null;
+  }
+
+  // ---------- Volumes ----------
+  volumeOf(userId: T.Id, what: "voice" | "stream" = "voice"): number {
+    return this.volumes[what][userId] ?? 1;
+  }
+  isLocallyMuted(userId: T.Id): boolean {
+    return !!this.volumes.muted[userId];
+  }
+  setVolume(userId: T.Id, v: number, what: "voice" | "stream" = "voice") {
+    this.editVolumes((o) => (o[what][userId] = v), userId);
+  }
+  toggleLocalMute(userId: T.Id) {
+    this.editVolumes((o) => {
+      if (o.muted[userId]) delete o.muted[userId];
+      else o.muted[userId] = true;
+    }, userId);
+  }
+  /** Effet immédiat, enregistrement une seule fois quand le curseur s'arrête. */
+  private editVolumes(change: (v: Volumes) => void, userId: T.Id) {
+    const v = $state.snapshot(this.volumes) as Volumes;
+    change(v);
+    for (const m of [v.voice, v.stream]) if (m[userId] === 1) delete m[userId];
+    this.edited = v;
+    this.pushVolume(userId);
+    if (this.volumeTimer) clearTimeout(this.volumeTimer);
+    this.volumeTimer = setTimeout(async () => {
+      await core.setSettings({ callVolumes: v });
+      if (this.edited === v) this.edited = null;
+    }, 400);
+  }
+  private pushVolume(userId: T.Id) {
+    this.engine?.audio.setVolume(userId, "mic", this.isLocallyMuted(userId) ? 0 : this.volumeOf(userId));
+    this.engine?.audio.setVolume(userId, "screenAudio", this.volumeOf(userId, "stream"));
+  }
+  private pushVolumes() {
+    for (const id of new Set([...Object.keys(this.volumes.voice), ...Object.keys(this.volumes.stream), ...Object.keys(this.volumes.muted)])) this.pushVolume(id);
+  }
+
+  // ---------- Réglages et appareils ----------
+  private micOptions(s: T.Settings) {
+    return { deviceId: s.inputDeviceId, echoCancellation: s.echoCancellation, noiseSuppression: s.noiseSuppression, voiceChange: s.voiceChange, autoGainControl: true, volume: s.inputVolume };
+  }
+
+  async reopenMic() {
+    const s = core.settings;
+    if (!this.engine || !this.ready || !s) return;
+    this.micError = null;
+    await this.engine.openMic(this.micOptions(s));
+    this.applyMute();
+  }
+
+  private micKey = "";
+  private noise: NoiseMode = "off";
+  private lastNoise: NoiseMode = "strong";
+  private voice: T.Settings["voiceChange"] = "off";
+  private cameraId: string | null | undefined;
+  /** Appelé dès qu'un réglage « Voix et vidéo » change. */
+  applySettings(s: T.Settings) {
+    sounds.setSink(s.outputDeviceId);
+    sounds.volume = s.outputVolume;
+    const key = JSON.stringify([s.inputDeviceId, s.echoCancellation]);
+    const micChanged = key !== this.micKey;
+    this.micKey = key;
+    const camChanged = this.cameraId !== undefined && this.cameraId !== s.videoDeviceId;
+    this.cameraId = s.videoDeviceId;
+    const e = this.engine;
+    if (!e) return;
+    e.audio.setPushToTalk(s.pushToTalk);
+    e.audio.setConstant(s.constantCallRate);
+    if (!this.ready) return;
+    e.audio.setMicVolume(s.inputVolume);
+    e.audio.setMasterVolume(s.outputVolume);
+    void this.useSink(s.outputDeviceId);
+    if (micChanged) void this.reopenMic();
+    else if (s.noiseSuppression !== this.noise) void e.audio.setNoise(s.noiseSuppression);
+    this.noise = s.noiseSuppression;
+    if (!micChanged && s.voiceChange !== this.voice) {
+      e.audio.setVoice(s.voiceChange);
+      this.micError = null;
+    }
+    this.voice = s.voiceChange;
+    if (s.noiseSuppression !== "off") this.lastNoise = s.noiseSuppression;
+    if (camChanged && this.camera) void e.startCamera(s.videoDeviceId);
+  }
+
+  /** Bouton du panneau vocal : coupe la suppression du bruit, ou remet le dernier niveau choisi. */
+  toggleNoise() {
+    const on = core.settings?.noiseSuppression !== "off";
+    core.setSettings({ noiseSuppression: on ? "off" : this.lastNoise });
+  }
+
+  private async useSink(id: string | null) {
+    if ((await this.engine?.audio.setSink(id)) === false) ui.toast("info", "La sortie audio choisie n'est plus branchée. Le son passe par la sortie par défaut.");
+  }
+
+  private deviceTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Appareil branché ou débranché : Windows envoie plusieurs signaux à la suite, on attend qu'ils finissent. */
+  devicesChanged() {
+    if (this.deviceTimer) clearTimeout(this.deviceTimer);
+    this.deviceTimer = setTimeout(() => {
+      const s = core.settings;
+      if (!s || !this.ready) return;
+      void this.useSink(s.outputDeviceId && devices.of("audiooutput").some((d) => d.id === s.outputDeviceId) ? s.outputDeviceId : null);
+      void this.reopenMic();
+    }, 600);
+  }
+
+  // ---------- Sonnerie ----------
+  ringIncoming(dmId: T.Id, fromUserId: T.Id) {
+    if (this.isIn(dmId)) return;
+    this.incoming = { dmId, fromUserId };
+    if (core.me?.status !== "dnd") sounds.ring("incoming");
+    if (this.ringTimer) clearTimeout(this.ringTimer);
+    this.ringTimer = setTimeout(() => this.clearIncoming(), RING_MS);
+  }
+
+  clearIncoming() {
+    if (this.ringTimer) clearTimeout(this.ringTimer);
+    this.ringTimer = null;
+    if (this.incoming) sounds.stopRing();
+    this.incoming = null;
+  }
+}
+
+export const call = new CallStore();
+
+// Accès pour les essais automatiques : dans un navigateur, ou dans une appli construite avec « --mode essai »
+// (absent de la version livrée).
+if (!isTauri || import.meta.env.MODE === "essai") Object.assign(window, { __declinedCall: call, __declinedCore: core });

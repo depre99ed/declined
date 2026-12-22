@@ -1,0 +1,141 @@
+// Table de sons : ce que chacun joue dans l'appel, avec MA copie du son et au volume que j'ai choisi.
+import type * as T from "../api/types";
+import { core, errorText } from "../state/core.svelte";
+import { ui } from "../state/ui.svelte";
+import { call } from "./call.svelte";
+import { sounds } from "./sounds";
+
+export interface BoardSound {
+  id: T.Id;
+  name: string;
+  emoji: string;
+  /** 0 à 1. */
+  volume: number;
+  url?: string;
+  /** Pas encore arrivé chez moi. */
+  missing: boolean;
+}
+
+const NOTE = "🔊";
+/** Mêmes identifiants que dans le cœur (`engine/sounds.rs`). */
+export const BUILTIN: BoardSound[] = (
+  [
+    ["goutte", "Goutte", "💧"],
+    ["ressort", "Ressort", "🌀"],
+    ["victoire", "Victoire", "🎉"],
+    ["rate", "Raté", "😬"],
+    ["suspense", "Suspense", "🥁"],
+    ["grillons", "Grillons", "🦗"],
+  ] as const
+).map(([id, name, emoji]) => ({ id: `builtin:${id}`, name, emoji, volume: 1, missing: false }));
+
+export const soundsOf = (s: T.Server | undefined): BoardSound[] =>
+  [...(s?.sounds ?? [])].sort((a, b) => a.createdAt - b.createdAt).map((x) => ({ id: x.id, name: x.name, emoji: x.emoji ?? NOTE, volume: x.volume / 100, url: x.audio?.url, missing: !x.audio }));
+
+/** Un son par seconde et par personne ; le cœur le vérifie aussi. */
+const GAP = 1200;
+const MARK_MS = 2500;
+
+class Soundboard {
+  /** Marque sur la vignette de la personne qui joue. */
+  marks = $state<Record<T.Id, { emoji: string; name: string; n: number }>>({});
+  /** Écoute en cours, avant l'envoi. */
+  preview = $state<T.Id | null>(null);
+  /** Je viens d'en jouer un. */
+  resting = $state(false);
+  private playing = new Map<string, () => void>();
+  private n = 0;
+
+  find(id: T.Id, server = call.server): BoardSound | undefined {
+    return BUILTIN.find((s) => s.id === id) ?? soundsOf(server).find((s) => s.id === id);
+  }
+
+  /** Pourquoi je ne peux pas en jouer, sinon null. */
+  get blocked(): string | null {
+    if (!core.call) return "Rejoins un appel pour jouer un son.";
+    if (ui.deafened) return "Réactive ton casque pour jouer un son.";
+    if (call.mine?.serverMute) return "Un modérateur a coupé ton micro dans ce salon.";
+    if (ui.micMuted) return "Réactive ton micro pour jouer un son.";
+    if (call.server && !core.canIn(call.channelId, "SPEAK")) return "Tu n'as pas la permission de parler dans ce salon.";
+    return null;
+  }
+
+  async play(id: T.Id) {
+    if (this.resting || this.blocked) return;
+    this.stop("écoute");
+    this.resting = true;
+    setTimeout(() => (this.resting = false), GAP);
+    try {
+      await core.backend.playSound({ soundId: id });
+    } catch (e) {
+      ui.toast("error", errorText(e));
+    }
+  }
+
+  onSound(channelId: T.Id, userId: T.Id, soundId: T.Id) {
+    if (core.call?.channelId !== channelId) return;
+    const s = this.find(soundId);
+    if (!s) return;
+    const n = ++this.n;
+    this.marks[userId] = { emoji: s.emoji, name: s.name, n };
+    setTimeout(() => {
+      if (this.marks[userId]?.n === n) delete this.marks[userId];
+    }, MARK_MS);
+    if (ui.deafened || call.isLocallyMuted(userId)) return;
+    this.start(userId, s);
+  }
+
+  listen(s: BoardSound) {
+    if (this.preview === s.id) return this.stop("écoute");
+    this.start("écoute", s, true);
+  }
+
+  /** Un seul son à la fois par personne : le suivant coupe le précédent. */
+  private start(who: string, s: BoardSound, preview = false) {
+    this.stop(who);
+    const set = core.settings;
+    const gain = Math.min(1, set?.soundboardVolume ?? 0) * Math.min(1, s.volume) * Math.min(1, set?.outputVolume ?? 1);
+    if (!gain || s.missing) return;
+    if (preview) this.preview = s.id;
+    let stop = () => {};
+    const ended = () => {
+      if (this.playing.get(who) !== stop) return;
+      this.playing.delete(who);
+      if (preview) this.preview = null;
+    };
+    try {
+      if (s.url) {
+        const el = new Audio(s.url) as HTMLAudioElement & { setSinkId?(id: string): Promise<void> };
+        el.volume = gain;
+        if (set?.outputDeviceId) void el.setSinkId?.(set.outputDeviceId).catch(() => {});
+        stop = () => {
+          el.pause();
+          el.removeAttribute("src");
+        };
+        el.onended = el.onerror = () => ended();
+        el.play().catch(() => ended());
+      } else {
+        sounds.setSink(set?.outputDeviceId ?? null);
+        stop = sounds.board(s.id.slice("builtin:".length), gain, () => ended());
+      }
+    } catch {
+      return; // aucune sortie audio : la marque sur la vignette suffit
+    }
+    this.playing.set(who, stop);
+  }
+
+  private stop(who: string) {
+    const stop = this.playing.get(who);
+    this.playing.delete(who);
+    if (who === "écoute") this.preview = null;
+    stop?.();
+  }
+
+  /** Fin de l'appel, verrouillage. */
+  silence() {
+    for (const who of [...this.playing.keys()]) this.stop(who);
+    this.marks = {};
+  }
+}
+
+export const board = new Soundboard();

@@ -1,0 +1,28 @@
+[package]
+name = "declined-crypto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Declined : tout le chiffrement (hybride classique + post-quantique). Seul endroit du projet qui touche aux primitives."
+
+[dependencies]
+ml-kem = { version = "0.3.8", features = ["zeroize", "hazmat"] }
+ml-dsa = { version = "0.1.3", features = ["zeroize"] }
+x25519-dalek = { version = "3.0.0", features = ["static_secrets", "zeroize"] }
+ed25519-dalek = { version = "3.0.0", features = ["zeroize"] }
+chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
+hkdf = "0.13.0"
+sha2 = "0.11.3"
+sha3 = "0.12.0"
+blake3 = "1.8"
+zeroize = { version = "1.9", features = ["derive"] }
+subtle = "2.6"
+getrandom = "0.4"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+postcard = { version = "1.1", features = ["alloc"] }
+hex = "0.4"
+serde_json = "1"

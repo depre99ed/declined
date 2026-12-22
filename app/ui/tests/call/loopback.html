@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- Même politique que l'appli : aucun script en ligne ni blob. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws:" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>Essai en boucle du moteur d'appel</title>
+  </head>
+  <body>
+    <video id="v" autoplay muted playsinline width="640" height="360"></video>
+    <script type="module" src="./loopback.ts"></script>
+  </body>
+</html>

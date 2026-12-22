@@ -1,0 +1,47 @@
+# Relais Declined, sans droits d'administrateur et SANS RÉSEAU : il n'a que sa propre boucle locale. Les
+# visiteurs arrivent par une prise Unix, dans un dossier partagé avec Tor seulement. Piraté, il ne pourrait
+# joindre ni Internet, ni la maison, ni lire le dossier personnel.
+[Unit]
+Description=Relais Declined (boîte aux lettres chiffrée)
+
+[Service]
+ExecStart=%h/declined-relais/bin/declined-relay --config %h/declined-relais/config.toml
+Restart=on-failure
+RestartSec=3
+PrivateNetwork=yes
+PrivateUsers=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateMounts=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=%h/declined-relais/bin %h/declined-relais/config.toml
+BindPaths=%h/declined-relais/donnees %h/declined-relais/porte
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+NoNewPrivileges=yes
+# Si ce compte pilote Docker ou Podman, leur prise vaudrait un accès administrateur.
+InaccessiblePaths=-/run/docker.sock -/run/podman -/run/containerd
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+CapabilityBoundingSet=
+UMask=0077
+MemoryMax=512M
+CPUWeight=20
+IOWeight=20
+TasksMax=128
+
+[Install]
+WantedBy=default.target

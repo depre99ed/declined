@@ -1,0 +1,118 @@
+<!-- Boîte de réception : mentions récentes parmi les messages déjà chargés (aucun serveur central). -->
+<script lang="ts">
+  import { styleOf } from "../../decor/style.svelte";
+  import { core } from "../../state/core.svelte";
+  import { nav } from "../../state/nav.svelte";
+  import { ui } from "../../state/ui.svelte";
+  import { messageTimestamp } from "../../util/format";
+  import { plainText } from "../../util/markdown";
+  import { Inbox, AtSign } from "../../icons";
+  import Avatar from "../ui/Avatar.svelte";
+  import EmptyState from "../ui/EmptyState.svelte";
+
+  const mentions = $derived(
+    Object.values(core.channels)
+      .flatMap((c) => c.messages)
+      .filter((m) => m.mentionsMe && !core.isMe(m.authorId))
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 30),
+  );
+  const unreadDms = $derived(core.dms.filter((d) => d.mentionCount > 0 && !d.isRequest));
+
+  function where(channelId: string) {
+    const dm = core.dm(channelId);
+    if (dm) return core.dmTitle(dm);
+    const c = core.channel(channelId);
+    const s = core.serverOfChannel(channelId);
+    return c ? `#${c.name} · ${s?.name ?? ""}` : "";
+  }
+  import { veil } from "../../privacy/veil.svelte";
+</script>
+
+<div class="inbox">
+  <header><Inbox size={20} /><h2>Boîte de réception</h2></header>
+  <div class="list scroll">
+    {#each unreadDms as d (d.id)}
+      <button class="row" type="button" onclick={() => { nav.openDm(d.id); ui.popout = null; }}>
+        <Avatar src={d.kind === "dm" ? core.avatarUrl(d.memberIds[0]) : undefined} size={32} />
+        <div class="txt">
+          <div class="who">{core.dmTitle(d)}</div>
+          <div class="what">{d.mentionCount} nouveau{d.mentionCount > 1 ? "x" : ""} message{d.mentionCount > 1 ? "s" : ""}</div>
+        </div>
+      </button>
+    {/each}
+    {#each mentions as m (m.id)}
+      <button class="row" type="button" onclick={() => { nav.jumpTo(m.channelId, m.id); ui.popout = null; }}>
+        <Avatar src={core.avatarUrl(m.authorId)} decor={styleOf(m.authorId)} size={32} />
+        <div class="txt">
+          <div class="who">{core.displayName(m.authorId)} <span class="when">{messageTimestamp(m.createdAt)}</span></div>
+          <div class="where">{where(m.channelId)}</div>
+          <div class="what ellipsis">{veil.on ? "Message masqué" : plainText(m.content, (n) => (n.t === "mention" && n.kind === "user" ? "@" + core.displayName(n.id) : undefined))}</div>
+        </div>
+      </button>
+    {/each}
+    {#if !mentions.length && !unreadDms.length}
+      <EmptyState icon={AtSign} title="Rien de nouveau" text="Les mentions et les nouveaux messages privés apparaîtront ici." />
+    {/if}
+  </div>
+</div>
+
+<style>
+  .inbox {
+    width: 480px;
+    max-height: 70vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-elevated);
+    border: 1px solid var(--line-menu);
+    border-radius: var(--r-8);
+    box-shadow: var(--shadow-high);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 16px;
+    border-bottom: 1px solid var(--line-menu);
+    color: var(--interactive-normal);
+  }
+  h2 {
+    font-size: var(--fs-16);
+    font-weight: 600;
+    color: var(--text-strong);
+  }
+  .list {
+    padding: 8px;
+    min-height: 120px;
+  }
+  .row {
+    display: flex;
+    gap: 12px;
+    width: 100%;
+    padding: 8px;
+    border-radius: var(--r-8);
+    text-align: left;
+  }
+  .row:hover {
+    background: var(--bg-menu-hover);
+  }
+  .txt {
+    min-width: 0;
+    flex: 1;
+  }
+  .who {
+    font-weight: 600;
+    font-size: var(--fs-14);
+    color: var(--text-strong);
+  }
+  .when,
+  .where {
+    font-size: var(--fs-12);
+    color: var(--text-faint);
+    font-weight: 400;
+  }
+  .what {
+    font-size: var(--fs-14);
+    color: var(--text-normal);
+  }
+</style>

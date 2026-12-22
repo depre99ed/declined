@@ -1,0 +1,31 @@
+# Configuration du relais Declined pour Docker (copiée en config.toml par install.sh).
+# Exemple complet et commenté :  docker compose run --rm declined-relay example-config
+
+# Ton nom DNS public (ex. DuckDNS). install.sh remplace cette valeur.
+domain = "CHANGE-MOI.duckdns.org"
+
+# Port vu depuis Internet : la box redirige TCP 443 (externe) -> HomeLab:8443.
+public_port = 443
+
+# Dans le conteneur (IPv4 seulement, voir docs/RELAY.md).
+https_bind = "0.0.0.0:8443"
+quic_discovery = true
+quic_bind = "0.0.0.0:7842"
+data_dir = "/data"
+
+# L'adresse .onion et les réglages qui vont avec sont écrits ici par install.sh. Ce port-ci n'est ouvert
+# qu'au conteneur Tor (réseau à part, pare-feu).
+onion_bind = "0.0.0.0:8080"
+
+# Certificat Let's Encrypt automatique (défi TLS-ALPN-01 sur le port 443 : pas de port 80).
+tls = "acme"
+acme_production = true
+
+# Seules les applis qui ont le jeton d'accès (donné à l'appairage) peuvent utiliser le relais.
+relay_access = "token"
+
+[limits]
+max_ttl_days = 14
+disk_quota_mib = 20480
+mailbox_quota_mib = 5120
+max_mailboxes = 64

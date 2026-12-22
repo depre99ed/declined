@@ -1,0 +1,10 @@
+[Unit]
+Description=Met à jour le programme Tor du relais Declined
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+# DOSSIER est remplacé par install.sh.
+WorkingDirectory=DOSSIER
+ExecStart=/bin/sh -c 'DECLINED_JOUR=$(date +%%F) docker compose build --pull tor && docker compose up -d --no-deps tor && docker image prune -f --filter label=declined=tor'

@@ -1,0 +1,93 @@
+#!/usr/sbin/nft -f
+# Pare-feu du relais Declined et de son programme Tor (variante Docker). Chargé par declined-relay-firewall.service.
+#
+# But : même si le conteneur était compromis, il ne peut RIEN ouvrir vers ton réseau local
+# ni vers le HomeLab lui-même. Il peut seulement répondre aux connexions reçues et sortir
+# vers Internet (Let's Encrypt, DNS public).
+#
+# Fonctionne quel que soit le pare-feu utilisé par Docker (iptables-legacy, iptables-nft ou
+# nftables natif) : une table nftables à part, et un paquet refusé ici est refusé partout.
+
+table inet declined_relay
+delete table inet declined_relay
+
+table inet declined_relay {
+    # Destinations interdites au conteneur (réseaux privés, lien local, CGNAT, multidiffusion...).
+    set lan_v4 {
+        type ipv4_addr
+        flags interval
+        elements = {
+            0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16,
+            172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15,
+            224.0.0.0/4, 240.0.0.0/4
+        }
+    }
+    set lan_v6 {
+        type ipv6_addr
+        flags interval
+        elements = { ::1/128, fc00::/7, fe80::/10, ff00::/8 }
+    }
+
+    # Compteurs par adresse IP source (oubliés après quelques minutes).
+    set tcp_rate {
+        type ipv4_addr
+        flags dynamic
+        timeout 5m
+    }
+    set tcp_conc {
+        type ipv4_addr
+        size 65535
+        flags dynamic
+    }
+    set udp_rate {
+        type ipv4_addr
+        flags dynamic
+        timeout 5m
+    }
+
+    # Trafic qui TRAVERSE le HomeLab (conteneur <-> Internet / réseau local).
+    chain forward {
+        type filter hook forward priority filter - 10; policy accept;
+
+        # 0) Adresse .onion. Entre les deux conteneurs : Tor appelle le relais, rien d'autre.
+        iifname "br-declined-onion" ct state established,related accept
+        iifname "br-declined-onion" oifname "br-declined-onion" ip saddr 172.30.54.3 ip daddr 172.30.54.2 tcp dport 8080 accept
+        iifname "br-declined-onion" counter drop
+        oifname "br-declined-onion" counter drop
+        # Tor sort vers Internet en TCP seulement (il n'a besoin ni d'UDP ni de DNS), jamais vers le
+        # réseau local, et personne ne l'appelle.
+        iifname "br-declined-tor" ct state established,related accept
+        iifname "br-declined-tor" ct state invalid drop
+        iifname "br-declined-tor" ip daddr @lan_v4 counter drop
+        iifname "br-declined-tor" meta nfproto ipv6 counter drop
+        iifname "br-declined-tor" meta l4proto != tcp counter drop
+        oifname "br-declined-tor" ct state new counter drop
+
+        # 1) Sortie du conteneur : réponses autorisées, nouvelles connexions vers le LAN interdites.
+        iifname "br-declined" ct state established,related accept
+        iifname "br-declined" ct state invalid drop
+        iifname "br-declined" ip daddr @lan_v4 counter drop
+        iifname "br-declined" ip6 daddr @lan_v6 counter drop
+        # Pas d'IPv6 sortant du tout (le réseau Docker est en IPv4 seulement).
+        iifname "br-declined" meta nfproto ipv6 counter drop
+
+        # 2) Entrée vers le conteneur : on limite les abus par adresse IP source.
+        oifname "br-declined" tcp dport 8443 ct state new \
+            update @tcp_rate { ip saddr limit rate over 30/minute burst 60 packets } counter drop
+        oifname "br-declined" tcp dport 8443 ct state new \
+            add @tcp_conc { ip saddr ct count over 32 } counter drop
+        oifname "br-declined" udp dport 7842 \
+            update @udp_rate { ip saddr limit rate over 50/second burst 100 packets } counter drop
+        # Rien d'autre que ces deux ports ne doit atteindre le conteneur.
+        oifname "br-declined" ct state new tcp dport != 8443 counter drop
+        oifname "br-declined" ct state new udp dport != 7842 counter drop
+        oifname "br-declined" ct state new meta l4proto != { tcp, udp } counter drop
+    }
+
+    # Trafic du conteneur vers le HomeLab lui-même (SSH, interfaces d'admin...) : interdit.
+    chain input {
+        type filter hook input priority filter - 10; policy accept;
+        iifname { "br-declined", "br-declined-onion", "br-declined-tor" } ct state established,related accept
+        iifname { "br-declined", "br-declined-onion", "br-declined-tor" } counter drop
+    }
+}

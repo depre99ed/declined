@@ -1,0 +1,1875 @@
+//! Point d'entrée de la coque : `dispatch(méthode, arguments)` — les noms sont ceux de
+//! backend.ts. Les erreurs sont des chaînes : un code stable ou une phrase à afficher.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+
+use declined_crypto::vault::{backup, duress, KdfParams, Stretched, Vault, VaultHeader};
+use declined_crypto::Secret;
+use declined_proto::wire::*;
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+use tokio::sync::broadcast;
+
+use crate::channel_log::{MsgOpKind, PollSpec, VoiceMeta};
+use crate::engine::privacy::Backup;
+use crate::engine::state::*;
+use crate::engine::view::asset_ref;
+use crate::engine::{guild::overwrites_to_wire, Engine, Origin, Paths};
+use crate::guard::{self, Attempts, Drive, Duress, DuressPackage};
+use crate::ids::child;
+use crate::model::*;
+use crate::personas::Persona;
+use crate::server_state::ServerOpKind as Op;
+use crate::store::{wipe_dir, Store};
+
+/// Reçoit chaque trame de son ou d'image déchiffrée.
+pub type MediaSink = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
+
+pub struct BlobStream {
+    pub mime: String,
+    pub total: u64,
+    pub start: u64,
+    pub data: Vec<u8>,
+}
+
+pub struct App {
+    dir: PathBuf,
+    version: String,
+    pub(crate) build: BuildProof,
+    kdf: KdfParams,
+    events: broadcast::Sender<CoreEvent>,
+    engine: RwLock<Option<Arc<Engine>>>,
+    vault: Mutex<Option<Arc<Vault>>>,
+    /// Une seule ouverture, création ou restauration à la fois.
+    gate: Arc<tokio::sync::Mutex<()>>,
+    recorders: Mutex<Vec<String>>,
+    remotes: Mutex<Vec<String>>,
+    /// Clés USB branchées, suivies par la coque.
+    drives: Mutex<Vec<Drive>>,
+    /// Clé USB qui a ouvert le coffre : la retirer verrouille.
+    usb: Mutex<Option<Secret<32>>>,
+    /// Réglages utiles avant déverrouillage (thème, raccourci de panique) : rien de personnel.
+    prefs: Mutex<Value>,
+    tor: Mutex<Option<String>>,
+    /// Fichiers que l'utilisateur a désignés (la coque active le contrôle).
+    pub paths: Arc<Paths>,
+    /// Panique demandée : aucune ouverture en cours ne doit aboutir.
+    panicking: AtomicBool,
+    /// Moteur en train de se verrouiller : la panique doit encore pouvoir s'en servir.
+    closing: Arc<Mutex<Option<Arc<Engine>>>>,
+    /// Le programme de l'équipe Tor est livré avec cette copie de l'appli. Sans lui, « cacher Tor » reste
+    /// sans effet plutôt que de couper toute connexion.
+    pub can_hide_tor: AtomicBool,
+    pub(crate) personas: RwLock<Vec<Arc<Persona>>>,
+    pub(crate) persona_gate: tokio::sync::Mutex<()>,
+    /// Événements des identités séparées, déjà traduits.
+    pub(crate) raw: broadcast::Sender<Value>,
+    /// Destinataire des sons et images reçus.
+    sink: Mutex<Option<MediaSink>>,
+}
+
+const HEADER: &str = "vault.header";
+
+fn get<T: DeserializeOwned>(a: &Value, k: &str) -> Res<T> {
+    serde_json::from_value(a.get(k).cloned().unwrap_or(Value::Null)).map_err(|e| Fail(format!("argument {k} : {e}")))
+}
+
+/// `None` : champ absent ; `Some(None)` : explicitement vidé.
+fn patch<T: DeserializeOwned>(a: &Value, k: &str) -> Res<Option<Option<T>>> {
+    if a.get(k).is_none() { Ok(None) } else { Ok(Some(get(a, k)?)) }
+}
+
+fn ok<T: serde::Serialize>(v: T) -> Res<Value> {
+    Ok(serde_json::to_value(v)?)
+}
+
+const DONE: Res<Value> = Ok(Value::Null);
+
+impl App {
+    pub async fn open(dir: PathBuf, version: &str, build: BuildProof) -> Res<App> {
+        App::open_with(dir, version, build, KdfParams::DEFAULT).await
+    }
+
+    pub async fn open_with(dir: PathBuf, version: &str, build: BuildProof, kdf: KdfParams) -> Res<App> {
+        let (events, _) = broadcast::channel(4096);
+        // Restes d'un effacement ou d'un changement de mot de passe coupés net (panne de courant).
+        for left in ["vault.gone", "old.header"] {
+            let p = dir.join("data").join(left);
+            if p.exists() && (left == "vault.gone" || dir.join("data").join(HEADER).exists()) {
+                let _ = crate::store::overwrite_then_remove(&p);
+            }
+        }
+        let prefs = std::fs::read(dir.join("prefs.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(json!({}));
+        Ok(App {
+            dir,
+            version: version.into(),
+            build,
+            kdf,
+            events,
+            engine: RwLock::new(None),
+            vault: Mutex::new(None),
+            gate: Arc::default(),
+            recorders: Mutex::default(),
+            remotes: Mutex::default(),
+            drives: Mutex::default(),
+            usb: Mutex::new(None),
+            prefs: Mutex::new(prefs),
+            tor: Mutex::new(None),
+            paths: Arc::default(),
+            panicking: AtomicBool::new(false),
+            closing: Arc::default(),
+            can_hide_tor: AtomicBool::new(false),
+            personas: RwLock::default(),
+            persona_gate: tokio::sync::Mutex::new(()),
+            raw: broadcast::channel(4096).0,
+            sink: Mutex::new(None),
+        })
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<CoreEvent> {
+        self.events.subscribe()
+    }
+
+    pub fn subscribe_raw(&self) -> broadcast::Receiver<Value> {
+        self.raw.subscribe()
+    }
+
+    /// Où remettre les sons et images reçus, quelle que soit l'identité en appel.
+    pub fn set_media_sink(&self, sink: MediaSink) {
+        *self.sink.lock().unwrap() = Some(sink.clone());
+        for e in self.engines() {
+            e.hub.lock().unwrap().sink = Some(sink.clone());
+        }
+    }
+
+    /// Moteur en appel, sinon le principal.
+    pub fn media_engine(&self) -> Res<Arc<Engine>> {
+        self.engines().into_iter().find(|e| !e.hub.lock().unwrap().peers.is_empty()).map_or_else(|| self.engine(), Ok)
+    }
+
+    fn data(&self) -> PathBuf {
+        self.dir.join("data")
+    }
+
+    pub fn engine(&self) -> Res<Arc<Engine>> {
+        self.engine.read().unwrap().clone().ok_or("locked".into())
+    }
+
+    fn phase(&self) -> AppPhase {
+        if self.engine.read().unwrap().is_some() {
+            AppPhase::Unlocked
+        } else if self.data().join(HEADER).exists() {
+            AppPhase::Locked
+        } else {
+            AppPhase::NoVault
+        }
+    }
+
+    fn emit_phase(&self) {
+        let _ = self.events.send(CoreEvent::AppPhase { phase: self.phase() });
+    }
+
+    pub fn panic_hotkey(&self) -> String {
+        self.prefs.lock().unwrap()["panicHotkey"].as_str().unwrap_or("Ctrl+Alt+Shift+X").to_string()
+    }
+
+    /// Proxy HTTP local menant à Tor, fourni par la coque quand il est prêt.
+    pub fn set_tor_proxy(&self, url: Option<String>) {
+        *self.tor.lock().unwrap() = url;
+    }
+
+    pub fn wants_tor(&self) -> bool {
+        self.prefs.lock().unwrap()["torEnabled"].as_bool().unwrap_or(false)
+    }
+
+    /// Fermer la fenêtre ne ferme pas l'appli (jamais en mode fantôme).
+    pub fn stays_in_background(&self) -> bool {
+        self.phase() == AppPhase::Unlocked && self.prefs.lock().unwrap()["background"].as_bool().unwrap_or(true)
+    }
+
+    pub fn wants_autostart(&self) -> bool {
+        self.prefs.lock().unwrap()["autostart"].as_bool().unwrap_or(false)
+    }
+
+    pub fn hides_tor(&self) -> bool {
+        self.can_hide_tor.load(Ordering::Relaxed) && self.prefs.lock().unwrap()["hideTor"].as_bool().unwrap_or(true)
+    }
+
+    /// Chercher les mises à jour sans clic (connu avant le mot de passe : on les propose à ce moment).
+    pub fn auto_update(&self) -> bool {
+        self.phase() != AppPhase::NoVault && self.prefs.lock().unwrap()["autoUpdate"].as_bool().unwrap_or(true)
+    }
+
+    pub fn set_local_recorders(&self, found: Vec<String>) {
+        {
+            let mut r = self.recorders.lock().unwrap();
+            if *r == found {
+                return;
+            }
+            *r = found.clone();
+        }
+        if let Ok(e) = self.engine() {
+            let mut st = e.st.blocking_lock();
+            st.recorders = found;
+            st.broadcast_presence();
+            let status = self.security(&st);
+            st.emit(CoreEvent::SecurityUpdated { status });
+        }
+    }
+
+    /// Touche « appuyer pour parler » à surveiller en ce moment (en appel, réglage activé).
+    /// `Err` : l'état est occupé, garder la réponse précédente.
+    pub fn talk_key(&self) -> std::result::Result<Option<String>, ()> {
+        for e in self.engines() {
+            let st = e.st.try_lock().map_err(|_| ())?;
+            let s = &st.settings;
+            if st.voice.mine.is_some() && s.push_to_talk && !s.push_to_talk_key.is_empty() {
+                return Ok(Some(s.push_to_talk_key.clone()));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Logiciels de contrôle à distance ouverts.
+    pub fn set_remote_control(&self, found: Vec<String>) {
+        if std::mem::replace(&mut *self.remotes.lock().unwrap(), found.clone()) == found {
+            return;
+        }
+        if let Ok(e) = self.engine() {
+            let st = e.st.blocking_lock();
+            st.emit(CoreEvent::SecurityUpdated { status: self.security(&st) });
+        }
+    }
+
+    /// Clés USB branchées. `true` : celle qui a ouvert le coffre vient d'être retirée, il faut verrouiller.
+    pub fn set_drives(&self, drives: Vec<Drive>) -> bool {
+        if std::mem::replace(&mut *self.drives.lock().unwrap(), drives.clone()) == drives {
+            return false;
+        }
+        if self.phase() == AppPhase::Locked {
+            self.emit_phase(); // l'écran de verrouillage montre si la clé est là
+        }
+        let usb = self.usb.lock().unwrap();
+        self.phase() == AppPhase::Unlocked && usb.as_ref().is_some_and(|k| !guard::usb_keys(&drives).contains(k))
+    }
+
+    /// Windows se verrouille ou s'endort : faut-il suivre ?
+    pub fn locks_with_windows(&self) -> bool {
+        self.phase() == AppPhase::Unlocked && self.prefs.lock().unwrap()["lockWithWindows"].as_bool().unwrap_or(true)
+    }
+
+    fn header(&self) -> Res<VaultHeader> {
+        Ok(VaultHeader::from_bytes(&std::fs::read(self.data().join(HEADER))?)?)
+    }
+
+    fn state(&self) -> AppState {
+        let official = declined_crypto::release::embedded_public_key().is_some() && crate::engine::check_build(&self.build);
+        let needs = self.header().is_ok_and(|h| h.needs_key);
+        let usb_key = if !needs { "none" } else if guard::right_usb_key(&self.data(), &self.drives.lock().unwrap()) { "present" } else { "missing" };
+        let retry_at = Some(Attempts::load(&guard::attempts_path(&self.data())).retry_at).filter(|t| *t > now_ms() && self.phase() == AppPhase::Locked);
+        AppState { phase: self.phase(), version: self.version.clone(), official, usb_key: usb_key.into(), retry_at }
+    }
+
+    fn security(&self, st: &State) -> SecurityStatus {
+        SecurityStatus {
+            capture_protection: cfg!(windows),
+            recording_software: self.recorders.lock().unwrap().clone(),
+            official: st.official,
+            fingerprint: st.fingerprint().to_string(),
+            vault_params: format!("Argon2id, {} Mo, {} passes", self.kdf.m_kib / 1024, self.kdf.t),
+            last_backup_at: st.last_backup,
+            remote_control: self.remotes.lock().unwrap().clone(),
+        }
+    }
+
+    // ------------------------------------------------------------ coffre
+
+    /// `keep` : pour un compte neuf, cacher son adresse comme avant (Tor, son déguisement, relais).
+    async fn launch(&self, vault: Arc<Vault>, origin: Origin, keep: Option<(bool, bool, bool)>) -> Res<()> {
+        self.not_panicking()?;
+        let (data, build, events) = (self.data(), self.build.clone(), self.events.clone());
+        let v = vault.clone();
+        let (st, secret) = tokio::task::spawn_blocking(move || {
+            let store = Store::open(&data, v)?;
+            let (mut st, secret) = State::open(store, origin, build, events)?;
+            if let Some(k) = keep {
+                (st.settings.tor_enabled, st.settings.hide_tor, st.settings.relay_calls) = k;
+                st.store.put("settings", &serde_json::to_string(&st.settings)?)?;
+            }
+            Ok::<_, Fail>((st, secret))
+        })
+        .await
+        .map_err(|e| Fail(e.to_string()))??;
+        self.remember_prefs(&st.settings);
+        let tor = if st.settings.tor_enabled {
+            // Tor demandé mais pas prêt : on ne se connecte surtout pas en direct.
+            Some(self.tor.lock().unwrap().clone().unwrap_or_else(|| "http://127.0.0.1:9".into()))
+        } else {
+            None
+        };
+        let eng = Engine::start(self.data(), st, secret, tor, self.paths.clone()).await?;
+        let recorders = self.recorders.lock().unwrap().clone();
+        eng.st.lock().await.recorders = recorders;
+        eng.hub.lock().unwrap().sink = self.sink.lock().unwrap().clone();
+        *self.vault.lock().unwrap() = Some(vault.clone());
+        *self.engine.write().unwrap() = Some(eng.clone());
+        self.open_personas(&eng, &vault).await?;
+        self.emit_phase();
+        Ok(())
+    }
+
+    fn not_panicking(&self) -> Res<()> {
+        if self.panicking.load(Ordering::SeqCst) { Err("effacement en cours".into()) } else { Ok(()) }
+    }
+
+    fn check_password(p: &str) -> Res<()> {
+        if p.chars().count() < 8 { Err("Le mot de passe doit faire au moins 8 caractères.".into()) } else { Ok(()) }
+    }
+
+    async fn create(&self, password: String, origin: Origin) -> Res<()> {
+        Self::check_password(&password)?;
+        let _g = self.gate.lock().await;
+        if self.phase() != AppPhase::NoVault {
+            return Err("Une identité existe déjà sur ce PC.".into());
+        }
+        let data = self.data();
+        // Reste d'une création interrompue : sans en-tête, ces données sont illisibles.
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data)?;
+        let kdf = self.kdf;
+        let (vault, header) = tokio::task::spawn_blocking(move || Vault::create_with_params(&password, kdf)).await.map_err(|e| Fail(e.to_string()))??;
+        self.not_panicking()?;
+        write_atomic(&data.join(HEADER), &header.to_bytes())?;
+        *self.usb.lock().unwrap() = None;
+        if let Err(e) = self.launch(Arc::new(vault), origin, None).await {
+            let _ = wipe_dir(&data);
+            return Err(e);
+        }
+        self.write_duress(&self.engine()?).await
+    }
+
+    async fn unlock(&self, password: String) -> Res<()> {
+        let _g = self.gate.lock().await;
+        match self.phase() {
+            AppPhase::Unlocked => return Ok(()),
+            AppPhase::NoVault => return Err("aucune identité sur ce PC".into()),
+            AppPhase::Locked => {}
+        }
+        let attempts = guard::attempts_path(&self.data());
+        // Sans la bonne clé USB, même le bon mot de passe échoue : cet essai ne dit rien, il ne compte pas.
+        let possible = !self.header()?.needs_key || guard::right_usb_key(&self.data(), &self.drives.lock().unwrap());
+        let before = Attempts::load(&attempts);
+        let tried = Attempts::begin(&attempts)?;
+        let s = self.stretch(password.clone()).await?;
+        match self.try_open(&s) {
+            Ok((vault, key)) => {
+                let _ = std::fs::remove_file(&attempts);
+                *self.usb.lock().unwrap() = key;
+                self.launch(Arc::new(vault), Origin::Existing, None).await
+            }
+            Err(e) => {
+                let alt = std::fs::read(guard::alt_path(&self.data())).unwrap_or_default();
+                if let Ok(p) = duress::open(&alt, &s) {
+                    return self.under_duress(password, postcard::from_bytes(&p)?).await;
+                }
+                if !possible {
+                    before.put_back(&attempts);
+                    return Err("usb_missing".into());
+                }
+                if tried.count >= guard::WIPE_AFTER && self.prefs.lock().unwrap()["wipeAfterErrors"].as_bool() == Some(true) {
+                    self.erase_all().await;
+                    self.forget_prefs();
+                    self.emit_phase();
+                    return Err("wiped".into());
+                }
+                Err(e)
+            }
+        }
+    }
+
+    async fn stretch(&self, password: String) -> Res<Stretched> {
+        let header = self.header()?;
+        Ok(tokio::task::spawn_blocking(move || header.stretch(&password)).await.map_err(|e| Fail(e.to_string()))??)
+    }
+
+    /// Ouvre avec le mot de passe et, si le coffre la demande, une des clés USB branchées (rendue).
+    fn try_open(&self, s: &Stretched) -> Res<(Vault, Option<Secret<32>>)> {
+        let header = self.header()?;
+        if !header.needs_key {
+            return Vault::unlock_with(&header, s, None).map(|v| (v, None)).map_err(|_| "wrong_password".into());
+        }
+        let keys = guard::usb_keys(&self.drives.lock().unwrap());
+        if keys.is_empty() {
+            return Err("usb_missing".into());
+        }
+        keys.into_iter().find_map(|k| Vault::unlock_with(&header, s, Some(&k)).ok().map(|v| (v, Some(k)))).ok_or("wrong_password".into())
+    }
+
+    // ------------------------------------------------------------ mot de passe de contrainte
+
+    /// Prépare ce qu'il faudrait pour tout effacer sans le vrai mot de passe. Refait à chaque
+    /// verrouillage : les ordres couvrent ainsi tout ce qui a été écrit.
+    pub async fn refresh_duress(&self) -> Res<()> {
+        let _g = self.gate.lock().await;
+        self.write_duress(&self.engine()?).await
+    }
+
+    /// `gate` est déjà pris par l'appelant.
+    async fn write_duress(&self, e: &Arc<Engine>) -> Res<()> {
+        let all: Vec<_> = std::iter::once(e.clone()).chain(self.personas.read().unwrap().iter().map(|p| p.engine.clone())).collect();
+        write_duress_to(&guard::alt_path(&self.data()), &all).await
+    }
+
+    /// Mot de passe de contrainte saisi : le vrai compte disparaît ici, l'ordre part chez les amis, et
+    /// un compte neuf et vide s'ouvre avec ce mot de passe.
+    async fn under_duress(&self, password: String, p: DuressPackage) -> Res<()> {
+        // Tor était actif : il le reste. Sinon mon adresse joindrait d'un coup tous mes contacts, en clair.
+        let tor = {
+            let p = self.prefs.lock().unwrap();
+            (p["torEnabled"].as_bool().unwrap_or(false), p["hideTor"].as_bool().unwrap_or(true), p["relayCalls"].as_bool().unwrap_or(false))
+        };
+        self.erase_all().await;
+        self.forget_prefs();
+        let (vault, header) = {
+            let kdf = self.kdf;
+            tokio::task::spawn_blocking(move || Vault::create_with_params(&password, kdf)).await.map_err(|e| Fail(e.to_string()))??
+        };
+        let data = self.data();
+        std::fs::create_dir_all(&data)?;
+        write_atomic(&data.join(HEADER), &header.to_bytes())?;
+        *self.usb.lock().unwrap() = None;
+        self.launch(Arc::new(vault), Origin::New { username: p.username, display_name: p.display_name }, Some(tor)).await?;
+        let e = self.engine()?;
+        self.write_duress(&e).await?;
+        for (secret, orders) in p.accounts {
+            tokio::spawn(e.clone().send_orders(secret, orders));
+        }
+        Ok(())
+    }
+
+    /// Ce qui se trouve hors du dossier du coffre. (Le dossier de Tor : la coque s'en charge, une fois les
+    /// derniers ordres partis.)
+    fn forget_prefs(&self) {
+        let _ = std::fs::remove_file(self.dir.join("prefs.json"));
+        *self.prefs.lock().unwrap() = json!({});
+    }
+
+    /// Efface sans jamais s'arrêter en route. L'en-tête (la seule clé) part le premier : un fichier encore
+    /// tenu par un autre programme est de toute façon illisible.
+    async fn erase_all(&self) {
+        for _ in 0..8 {
+            if self.erase(None).await.is_ok() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        }
+        tracing::error!("effacement : des fichiers résistent");
+    }
+
+    /// L'ancien en-tête (ouvrable avec l'ancien mot de passe) est écrasé, pas seulement remplacé.
+    fn replace_header(&self, new: &[u8]) -> Res<()> {
+        let (p, old) = (self.data().join(HEADER), self.data().join("old.header"));
+        let _ = std::fs::remove_file(&old);
+        let linked = std::fs::hard_link(&p, &old).is_ok();
+        write_atomic(&p, new)?;
+        // L'ancien n'est détruit qu'une fois le nouveau relu sur le disque.
+        VaultHeader::from_bytes(&std::fs::read(&p)?)?;
+        if linked {
+            crate::store::overwrite_then_remove(&old)?;
+        }
+        Ok(())
+    }
+
+    /// Vérifie le mot de passe actuel et le rend étiré.
+    async fn check(&self, password: String) -> Res<Stretched> {
+        let s = self.stretch(password).await?;
+        self.try_open(&s)?;
+        Ok(s)
+    }
+
+    pub(crate) fn vault(&self) -> Res<Arc<Vault>> {
+        self.vault.lock().unwrap().clone().ok_or("locked".into())
+    }
+
+    pub async fn lock(&self) -> Res<()> {
+        let g = self.gate.clone().lock_owned().await;
+        let eng = self.engine.write().unwrap().take();
+        *self.closing.lock().unwrap() = eng.clone();
+        *self.vault.lock().unwrap() = None;
+        *self.usb.lock().unwrap() = None;
+        let personas = std::mem::take(&mut *self.personas.write().unwrap());
+        self.emit_phase();
+        let Some(main) = eng else { return Ok(()) };
+        let (closing, alt) = (self.closing.clone(), guard::alt_path(&self.data()));
+        // Sur une tâche à part : la coque peut cesser d'attendre (mise en veille), le verrouillage va au bout.
+        let done = tokio::spawn(async move {
+            let all = std::iter::once(main).chain(personas.iter().map(|p| p.engine.clone())).collect();
+            drop(personas);
+            let nets = shut(Some(&alt), all).await;
+            *closing.lock().unwrap() = None;
+            // Les clés ont quitté la mémoire. Le réseau finit de se fermer sans faire attendre personne ; une
+            // réouverture, elle, l'attend.
+            tokio::spawn(async move {
+                nets.join_all().await;
+                drop(g);
+            });
+        });
+        done.await.map_err(|e| Fail(e.to_string()))
+    }
+
+    /// Bouton panique. Fonctionne aussi verrouillé (l'effacement local, sans prévenir les
+    /// autres : sans mot de passe, il n'y a pas de clé pour signer l'ordre).
+    pub async fn panic(&self) -> Res<()> {
+        self.panicking.store(true, Ordering::SeqCst);
+        let eng = self.engine.write().unwrap().take().or_else(|| self.closing.lock().unwrap().take());
+        *self.vault.lock().unwrap() = None;
+        // La clé de tout le reste d'abord : si le PC est débranché l'instant d'après, plus rien ne se lit.
+        let header = self.data().join(HEADER);
+        let _ = tokio::task::spawn_blocking(move || {
+            let gone = header.with_extension("gone");
+            std::fs::rename(&header, &gone).and_then(|_| crate::store::overwrite_then_remove(&gone))
+        })
+        .await;
+        let personas = std::mem::take(&mut *self.personas.write().unwrap());
+        let mut wiping = tokio::task::JoinSet::new();
+        for p in personas {
+            wiping.spawn(p.engine.clone().panic());
+        }
+        wiping.join_all().await;
+        let mut r = self.erase(eng).await;
+        self.emit_phase();
+        {
+            // Une ouverture ou un verrouillage était peut-être en cours : on attend sa fin et on
+            // efface ce qu'il a pu laisser.
+            let _g = self.gate.lock().await;
+            let late = self.engine.write().unwrap().take();
+            *self.vault.lock().unwrap() = None;
+            if late.is_some() || self.data().exists() {
+                r = self.erase(late).await;
+            }
+            self.forget_prefs();
+            self.panicking.store(false, Ordering::SeqCst);
+        }
+        self.emit_phase();
+        r
+    }
+
+    async fn erase(&self, eng: Option<Arc<Engine>>) -> Res<()> {
+        match eng {
+            Some(e) => e.panic().await,
+            None => {
+                let d = self.data();
+                tokio::task::spawn_blocking(move || wipe_dir(&d)).await.map_err(|e| Fail(e.to_string()))?.map_err(Fail::from)
+            }
+        }
+    }
+
+    fn remember_prefs(&self, s: &Settings) {
+        let v = json!({ "theme": s.theme, "fontScale": s.font_scale, "panicHotkey": s.panic_hotkey, "torEnabled": s.tor_enabled, "hideTor": s.hide_tor, "relayCalls": s.relay_calls, "autoUpdate": s.auto_update, "lockWithWindows": s.lock_with_windows, "wipeAfterErrors": s.wipe_after_errors, "background": s.close_to_tray && !s.ghost_mode, "autostart": s.autostart });
+        *self.prefs.lock().unwrap() = v.clone();
+        let _ = std::fs::write(self.dir.join("prefs.json"), v.to_string());
+    }
+
+    pub fn read_blob(&self, path: &str, range: Option<&str>) -> Res<BlobStream> {
+        let mut last = Err("locked".into());
+        for e in self.engines() {
+            last = e.read_blob(path, range);
+            if last.is_ok() {
+                break;
+            }
+        }
+        last
+    }
+
+    /// Contenu collé : gardé en mémoire seulement, jusqu'à l'envoi.
+    pub fn stage(&self, name: &str, bytes: Vec<u8>) -> Res<String> {
+        let e = self.engine()?;
+        let mut s = e.staged.lock().unwrap();
+        if s.len() >= 20 {
+            s.clear();
+        }
+        let id = format!("staged:{}", hex::encode(declined_crypto::random_id()));
+        s.insert(id.clone(), (name.into(), bytes));
+        Ok(id)
+    }
+
+    // ------------------------------------------------------------ commandes
+
+    pub async fn dispatch(&self, method: &str, a: Value) -> Res<Value> {
+        // Avant déverrouillage.
+        match method {
+            "getAppState" => {
+                return ok(self.state());
+            }
+            "createIdentity" => {
+                self.create(get(&a, "password")?, Origin::New { username: get(&a, "username")?, display_name: get(&a, "displayName")? }).await?;
+                return ok(self.engine()?.st.lock().await.view_me());
+            }
+            "importBackup" => {
+                let (path, bp): (String, String) = (get(&a, "path")?, get(&a, "backupPassword")?);
+                let new: String = get(&a, "newPassword")?;
+                Self::check_password(&new)?;
+                self.paths.check(Path::new(&path))?;
+                let raw = std::fs::read(path).map_err(|_| Fail::from("Fichier illisible."))?;
+                let plain = tokio::task::spawn_blocking(move || backup::import(&raw, &bp)).await.map_err(|e| Fail(e.to_string()))?.map_err(|_| Fail::from("wrong_password"))?;
+                let mut b: Backup = postcard::from_bytes(&plain).map_err(|_| Fail::from("Ce fichier de secours vient d'une version trop différente."))?;
+                let personas = std::mem::take(&mut b.personas);
+                self.create(new, Origin::Backup(Box::new(b))).await?;
+                self.restore_personas(personas).await?;
+                return ok(self.engine()?.st.lock().await.view_me());
+            }
+            "unlock" => return self.unlock(get(&a, "password")?).await.map(|_| Value::Null),
+            "lock" => return self.lock().await.map(|_| Value::Null),
+            "panic" => return self.panic().await.map(|_| Value::Null),
+            "getSettings" if self.engine().is_err() => {
+                // De quoi afficher l'écran de verrouillage au bon thème.
+                let mut v = serde_json::to_value(Settings::default())?;
+                if let (Some(o), Some(p)) = (v.as_object_mut(), self.prefs.lock().unwrap().as_object()) {
+                    o.extend(p.clone());
+                }
+                return Ok(v);
+            }
+            _ => {}
+        }
+        let e = self.engine()?;
+        let mut a = a;
+        match method {
+            // Tous mes serveurs, identités séparées comprises.
+            "getServerFolders" => return self.server_folders(&e, None).await,
+            "setServerFolders" => return self.server_folders(&e, Some(get(&a, "folders")?)).await,
+            "reorderServers" => a = json!({ "serverIds": self.full_order(get(&a, "serverIds")?).await }),
+            _ => {}
+        }
+        match self.with_personas(&e, method, &a).await? {
+            Some(v) => Ok(v),
+            None => self.on_engine(e, method, a).await,
+        }
+    }
+
+    /// Une commande sur un moteur précis (le principal ou une identité séparée).
+    pub(crate) async fn on_engine(&self, e: Arc<Engine>, method: &str, a: Value) -> Res<Value> {
+        // Opérations longues ou réseau : sans garder l'état verrouillé.
+        match method {
+            "changePassword" => {
+                let _g = self.gate.lock().await;
+                self.engine()?; // verrouillé pendant l'attente
+                let next: String = get(&a, "next")?;
+                Self::check_password(&next)?;
+                self.check(get(&a, "current")?).await?;
+                let s = self.stretch(next).await?;
+                if duress::open(&std::fs::read(guard::alt_path(&self.data())).unwrap_or_default(), &s).is_ok() {
+                    return Err("same_password".into());
+                }
+                let h = self.vault()?.rewrap(&self.header()?, &s, self.usb.lock().unwrap().as_ref())?;
+                self.replace_header(&h.to_bytes())?;
+                return DONE;
+            }
+            "getProtection" => {
+                let st = e.st.lock().await;
+                let set = st.store.get::<Duress>("duress")?.is_some_and(|d| d.set);
+                return Ok(json!({ "duress": set, "usbKey": self.header()?.needs_key, "hiddenCount": st.hidden.len(), "hiddenOpen": st.hidden_open, "hiddenCode": st.hidden_code.is_some() }));
+            }
+            "setDuressPassword" => {
+                let _g = self.gate.lock().await;
+                self.engine()?; // verrouillé pendant l'attente
+                self.check(get(&a, "current")?).await?;
+                let d = match get::<Option<String>>(&a, "duress")? {
+                    None => {
+                        let (lock, to) = duress::create(None);
+                        Duress::new(lock, to, None)
+                    }
+                    Some(p) => {
+                        Self::check_password(&p)?;
+                        let s = self.stretch(p).await?;
+                        if self.try_open(&s).is_ok() {
+                            return Err("same_password".into());
+                        }
+                        let profile = Profile { username: get::<String>(&a, "username")?.trim().to_lowercase(), display_name: get::<String>(&a, "displayName")?.trim().into(), ..Default::default() };
+                        check_profile(&profile)?;
+                        let (lock, to) = duress::create(Some(&s));
+                        Duress::new(lock, to, Some((&profile.username, &profile.display_name)))
+                    }
+                };
+                e.st.lock().await.store.put("duress", &d)?;
+                self.write_duress(&e).await?;
+                return DONE;
+            }
+            "listUsbDrives" => return ok(self.drives.lock().unwrap().clone()),
+            "enableUsbKey" => {
+                let _g = self.gate.lock().await;
+                self.engine()?; // verrouillé pendant l'attente
+                let s = self.check(get(&a, "password")?).await?;
+                let path: String = get(&a, "drive")?;
+                if !self.drives.lock().unwrap().iter().any(|d| d.path == path) {
+                    return Err("Cette clé USB n'est plus branchée.".into());
+                }
+                let key = Secret::random();
+                guard::write_usb_key(Path::new(&path), &key)?;
+                let h = self.vault()?.rewrap(&self.header()?, &s, Some(&key))?;
+                guard::expect_usb_key(&self.data(), Some(&key))?;
+                self.replace_header(&h.to_bytes())?;
+                *self.usb.lock().unwrap() = Some(key);
+                return DONE;
+            }
+            "disableUsbKey" => {
+                let _g = self.gate.lock().await;
+                self.engine()?; // verrouillé pendant l'attente
+                let s = self.check(get(&a, "password")?).await?;
+                let h = self.vault()?.rewrap(&self.header()?, &s, None)?;
+                self.replace_header(&h.to_bytes())?;
+                guard::expect_usb_key(&self.data(), None)?;
+                if let Some(k) = self.usb.lock().unwrap().take() {
+                    guard::remove_usb_key(&self.drives.lock().unwrap(), &k);
+                }
+                return DONE;
+            }
+            "applyPreset" => return ok(self.update_settings(&e, guard::preset(&get::<String>(&a, "preset")?)?, None).await?),
+            "setGhostMode" => {
+                let on: bool = get(&a, "on")?;
+                let now = serde_json::to_value(&e.st.lock().await.settings)?;
+                if now["ghostMode"] == json!(on) {
+                    return Ok(now);
+                }
+                let ghost = guard::preset("ghost")?;
+                let patch = if on {
+                    // Les réglages d'avant reviendront tels quels.
+                    let before: serde_json::Map<String, Value> = ghost.as_object().into_iter().flatten().map(|(k, _)| (k.clone(), now[k].clone())).collect();
+                    e.st.lock().await.store.put("before_ghost", &Value::Object(before).to_string())?;
+                    ghost
+                } else {
+                    let before = e.st.lock().await.store.get::<String>("before_ghost")?;
+                    before.and_then(|b| serde_json::from_str(&b).ok()).map_or_else(|| guard::preset("balanced"), Ok)?
+                };
+                return ok(self.update_settings(&e, patch, Some(on)).await?);
+            }
+            "exportBackup" => {
+                let (path, pw): (String, String) = (get(&a, "path")?, get(&a, "backupPassword")?);
+                Self::check_password(&pw)?;
+                self.paths.check(Path::new(&path))?;
+                let with = get(&a, "includeMessages").unwrap_or(false);
+                let mut b = e.st.lock().await.export(e.device_secret, with)?;
+                let personas = self.personas.read().unwrap().clone();
+                for p in personas {
+                    b.personas.push(p.engine.st.lock().await.export(p.engine.device_secret, with)?);
+                }
+                let plain = postcard::to_allocvec(&b)?;
+                let kdf = self.kdf;
+                let sealed = tokio::task::spawn_blocking(move || backup::export_with_params(&plain, &pw, kdf)).await.map_err(|e| Fail(e.to_string()))??;
+                write_atomic(Path::new(&path), &sealed)?;
+                let mut st = e.st.lock().await;
+                st.last_backup = Some(now_ms());
+                st.store.put("last_backup", &now_ms())?;
+                let status = self.security(&st);
+                st.emit(CoreEvent::SecurityUpdated { status });
+                return DONE;
+            }
+            // Lu dans le code lui-même : personne n'est encore prévenu.
+            "inspectInvite" => {
+                let i = declined_crypto::Invite::decode(&get::<String>(&a, "code")?).map_err(|_| Fail::from("invite_invalid"))?;
+                for e in self.engines() {
+                    if e.st.lock().await.fingerprint() == i.fingerprint {
+                        return Err("invite_mine".into());
+                    }
+                }
+                let friend = matches!(i.target, declined_crypto::InviteTarget::Friend);
+                // Relais caché : sans Tor, personne ne répondra jamais.
+                let tor_only = |r: &String| crate::net::RelayDesc::parse(r).is_some_and(|d| d.tor_only());
+                let needs_tor = e.tor_proxy.is_none() && !i.relays.is_empty() && i.relays.iter().all(tor_only);
+                return Ok(json!({ "kind": if friend { "friend" } else { "server" }, "needsTor": needs_tor }));
+            }
+            "previewInvite" => return ok(e.preview_invite(&get::<String>(&a, "code")?).await?),
+            "sendFriendRequest" => {
+                confirmed(&a)?;
+                return ok(e.request_friend(&get::<String>(&a, "code")?).await?);
+            }
+            "joinServer" => {
+                confirmed(&a)?;
+                return ok(e.join_server(&get::<String>(&a, "code")?).await?);
+            }
+            "sendMessage" => {
+                let chan: String = get(&a, "channelId")?;
+                let paths: Vec<String> = get(&a, "filePaths").unwrap_or_default();
+                if paths.len() > crate::channel_log::MAX_ATTACHMENTS {
+                    return Err("Dix fichiers au maximum par message.".into());
+                }
+                let voice = get::<Option<VoiceInfo>>(&a, "voice")?.map(|v| VoiceMeta { duration_ms: v.duration_ms, peaks: v.peaks });
+                if voice.is_some() && paths.len() != 1 {
+                    return Err("Un message vocal contient un seul enregistrement.".into());
+                }
+                let (content, reply, once): (String, Option<String>, Option<bool>) = (get(&a, "content")?, get(&a, "replyTo")?, get(&a, "once")?);
+                e.st.lock().await.check_slowmode(&chan)?; // avant de chiffrer un gros fichier pour rien
+                // Contenu collé : rendu si l'envoi est refusé, pour pouvoir réessayer. (Un vocal est gardé par l'interface.)
+                let kept: Vec<_> = if voice.is_some() { Vec::new() } else { e.staged.lock().unwrap().iter().filter(|(k, _)| paths.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect() };
+                let mut ids = Vec::new();
+                let r = async {
+                    let mut metas = Vec::new();
+                    for p in &paths {
+                        let (id, mut rec, meta) = match &voice {
+                            Some(v) => e.prepare_voice(p, v.clone()).await?,
+                            None => e.prepare_file(p).await?,
+                        };
+                        ids.push(id.clone());
+                        let st = e.st.lock().await;
+                        (rec.author, rec.chan) = (st.me.clone(), chan.clone());
+                        st.store.put_record("file", &id, &rec)?;
+                        metas.push(meta);
+                    }
+                    e.st.lock().await.send_message_as(&chan, &content, reply, metas, once.unwrap_or(false))
+                }
+                .await;
+                if r.is_err() {
+                    let mut st = e.st.lock().await;
+                    ids.iter().for_each(|i| st.forget_file(i));
+                    e.staged.lock().unwrap().extend(kept);
+                }
+                return ok(r?);
+            }
+            "describeFile" => return ok(e.describe_file(&get::<String>(&a, "path")?).await?),
+            "saveAttachment" => {
+                e.save_as(&get::<String>(&a, "attachmentId")?, &get::<String>(&a, "path")?).await?;
+                return DONE;
+            }
+            "downloadAttachment" => {
+                let id: String = get(&a, "attachmentId")?;
+                e.st.lock().await.wanted_files.insert(id.clone());
+                let me = e.clone();
+                e.spawn(async move {
+                    let _ = me.download(&id).await;
+                });
+                return DONE;
+            }
+            "cancelTransfer" => {
+                let id: String = get(&a, "attachmentId")?;
+                e.st.lock().await.wanted_files.remove(&id);
+                let _ = e.cancel.send(id);
+                return DONE;
+            }
+            "getSettings" => {
+                let mut s = e.st.lock().await.settings.clone();
+                s.relays = e.list_relays().await;
+                return ok(s);
+            }
+            "updateSettings" => {
+                let s = self.update_settings(&e, a.get("patch").cloned().unwrap_or_default(), None).await?;
+                return ok(s);
+            }
+            "addRelay" => return ok(e.add_relay(&get::<String>(&a, "ticket")?, &get::<String>(&a, "label").unwrap_or_default()).await?),
+            "removeRelay" => return e.remove_relay(&get::<String>(&a, "url")?).await.map(|_| Value::Null),
+            "testRelay" => return Ok(e.test_relay(&get::<String>(&a, "url")?).await),
+            "getConnectionState" => return ok(e.connection_state()),
+            "updateProfile" => return self.update_profile(&e, &a).await,
+            "importDecoration" => {
+                let kind: String = get(&a, "kind")?;
+                let (w, h) = match kind.as_str() {
+                    "avatar_frame" => (320, 320),
+                    "nameplate" => (640, 160),
+                    "banner" => (1024, 512),
+                    "profile_effect" => (680, 1200),
+                    _ => return Err("type de décoration".into()),
+                };
+                let bytes = e.load_asset(&get::<String>(&a, "path")?, w, h).await?;
+                let name: String = get::<String>(&a, "name")?.trim().chars().take(40).collect();
+                let mut st = e.st.lock().await;
+                let id = hex::encode(st.add_asset(&bytes)?);
+                st.store.put_record("decoration", &id, &(kind.clone(), name.clone()))?;
+                return ok(CustomDecoration { image: asset_ref(blake3::hash(&bytes).as_bytes()), id, kind, name });
+            }
+            "createServer" => {
+                let icon = self.icon(&e, &a, "iconPath", 256, 256).await?.flatten();
+                let mut st = e.st.lock().await;
+                let id = st.create_server(&get::<String>(&a, "name")?, icon, &get::<String>(&a, "template")?)?;
+                return ok(st.view_server(&id));
+            }
+            "updateServer" => {
+                let icon = self.icon(&e, &a, "iconPath", 256, 256).await?;
+                let banner = self.icon(&e, &a, "bannerPath", 1024, 512).await?;
+                let id: String = get(&a, "serverId")?;
+                let mut st = e.st.lock().await;
+                st.server_op(&id, Op::UpdateServer {
+                    name: get(&a, "name")?,
+                    description: get(&a, "description")?,
+                    icon_blob: icon.map(|h| h.map(hex::encode)),
+                    banner_blob: banner.map(|h| h.map(hex::encode)),
+                    allow_unofficial_clients: get(&a, "allowUnofficialClients")?,
+                })?;
+                return ok(st.view_server(&id));
+            }
+            "updateGroupDm" => {
+                let icon = self.icon(&e, &a, "iconPath", 256, 256).await?;
+                let id: String = get(&a, "dmId")?;
+                let mut st = e.st.lock().await;
+                st.server_op(&id, Op::UpdateServer { name: get(&a, "name")?, description: None, icon_blob: icon.map(|h| h.map(hex::encode)), banner_blob: None, allow_unofficial_clients: None })?;
+                return ok(st.view_dm(&id));
+            }
+            "uploadEmoji" => {
+                let bytes = e.load_asset(&get::<String>(&a, "path")?, 128, 128).await?;
+                let sid: String = get(&a, "serverId")?;
+                let name = emoji_name(&get::<String>(&a, "name")?);
+                let mut st = e.st.lock().await;
+                let h = st.add_asset(&bytes)?;
+                let op = st.server_op(&sid, Op::CreateEmoji { name, blob: hex::encode(h), animated: matches!(crate::engine::images::mime_of(&bytes), Some("image/gif")) })?;
+                let id = child('e', &op);
+                return ok(st.view_server(&sid).and_then(|s| s.emojis.into_iter().find(|x| x.id == id)));
+            }
+            "uploadSound" => {
+                let (_, src) = e.take_source(&get::<String>(&a, "path")?)?;
+                let bytes = tokio::task::spawn_blocking(move || {
+                    let raw = match src {
+                        Err(b) => b,
+                        Ok(p) if std::fs::metadata(&p)?.len() > 8 << 20 => return Err("Ce son est trop lourd.".into()),
+                        Ok(p) => std::fs::read(p)?,
+                    };
+                    crate::engine::sounds::clean(&raw)
+                })
+                .await
+                .map_err(|e| Fail(e.to_string()))??;
+                let sid: String = get(&a, "serverId")?;
+                let name: String = get::<String>(&a, "name")?.trim().chars().take(32).collect();
+                if name.is_empty() {
+                    return Err("Donne un nom à ce son.".into());
+                }
+                let volume = get::<u8>(&a, "volume")?.min(100);
+                let emoji = get::<Option<String>>(&a, "emoji")?.filter(|x| !x.is_empty());
+                let mut st = e.st.lock().await;
+                let h = st.add_asset(&bytes)?;
+                let op = match st.server_op(&sid, Op::CreateSound { name, blob: hex::encode(h), emoji, volume }) {
+                    Ok(op) => op,
+                    Err(x) => {
+                        st.drop_unused_asset(&h);
+                        return Err(x);
+                    }
+                };
+                let id = child('n', &op);
+                return ok(st.view_server(&sid).and_then(|s| s.sounds.into_iter().find(|x| x.id == id)));
+            }
+            "joinVoice" | "startDmCall" | "acceptCall" => e.open_route().await?,
+            _ => {}
+        }
+        let tor = e.tor_proxy.is_some();
+        let node = e.net().node_id();
+        let mut st = e.st.lock().await;
+        self.local(&mut st, method, &a, node, tor)
+    }
+
+    async fn icon(&self, e: &Engine, a: &Value, key: &str, w: u32, h: u32) -> Res<Option<Option<AssetHash>>> {
+        Ok(match patch::<String>(a, key)? {
+            None => None,
+            Some(None) => Some(None),
+            Some(Some(p)) => {
+                let b = e.load_asset(&p, w, h).await?;
+                Some(Some(e.st.lock().await.add_asset(&b)?))
+            }
+        })
+    }
+
+    async fn update_profile(&self, e: &Engine, a: &Value) -> Res<Value> {
+        let avatar = self.icon(e, a, "avatarPath", 320, 320).await?;
+        let banner = self.icon(e, a, "bannerPath", 1024, 512).await?;
+        let mut st = e.st.lock().await;
+        let mut p = st.profile.clone();
+        if let Some(v) = get::<Option<String>>(a, "displayName")? {
+            p.display_name = v.trim().into();
+        }
+        if let Some(v) = get::<Option<String>>(a, "username")? {
+            p.username = v.trim().to_lowercase();
+        }
+        if let Some(v) = get::<Option<String>>(a, "bio")? {
+            p.bio = v.trim().into();
+        }
+        if let Some(v) = get::<Option<String>>(a, "pronouns")? {
+            p.pronouns = v.trim().into();
+        }
+        if let Some(v) = patch::<String>(a, "bannerColor")? {
+            p.banner_color = v.filter(|c| !c.is_empty());
+        }
+        if let Some(v) = avatar {
+            p.avatar = v;
+        }
+        if let Some(v) = banner {
+            p.banner = v;
+        }
+        if let Some(s) = a.get("style").filter(|s| s.is_object()) {
+            let t = &mut p.style;
+            for (k, slot) in [
+                ("avatarFrame", &mut t.avatar_frame),
+                ("profileEffect", &mut t.profile_effect),
+                ("nameplate", &mut t.nameplate),
+                ("nameStyle", &mut t.name_style),
+                ("banner", &mut t.banner),
+            ] {
+                if let Some(v) = patch::<String>(s, k)? {
+                    *slot = v.filter(|v| v.starts_with("builtin:") || v.strip_prefix("custom:").is_some_and(|h| h.len() == 64));
+                }
+            }
+        }
+        check_profile(&p)?;
+        if p != st.profile {
+            st.profile = p;
+            st.refresh_card()?;
+        }
+        st.emit_me();
+        ok(st.view_me())
+    }
+
+    /// `ghost` : bascule du mode fantôme (jamais acceptée dans `patch`).
+    async fn update_settings(&self, e: &Arc<Engine>, patch: Value, ghost: Option<bool>) -> Res<Settings> {
+        let (s, net_changed) = {
+            let mut st = e.st.lock().await;
+            let old = st.settings.clone();
+            let mut cur = serde_json::to_value(&old)?;
+            if let (Some(c), Some(p)) = (cur.as_object_mut(), patch.as_object()) {
+                for (k, v) in p.iter().filter(|(k, _)| !matches!(k.as_str(), "relays" | "ghostMode")) {
+                    c.insert(k.clone(), v.clone());
+                }
+            }
+            let mut s: Settings = serde_json::from_value(cur)?;
+            s.ghost_mode = ghost.unwrap_or(old.ghost_mode);
+            s.lease_days = s.lease_days.clamp(1, 3650);
+            s.decoy_level = s.decoy_level.clamp(1, 5);
+            s.my_messages_expire = s.my_messages_expire.filter(|t| *t > 0).map(|t| t.clamp(60, 365 * 86_400));
+            if !matches!(s.voice_change.as_str(), "off" | "low" | "high" | "neutral") {
+                s.voice_change = "off".into();
+            }
+            s.auto_lock_minutes = s.auto_lock_minutes.min(24 * 60);
+            s.font_scale = s.font_scale.clamp(0.75, 1.75);
+            s.input_volume = s.input_volume.clamp(0.0, 2.0);
+            s.output_volume = s.output_volume.clamp(0.0, 2.0);
+            s.soundboard_volume = s.soundboard_volume.clamp(0.0, 1.0);
+            s.recent_emojis.truncate(27);
+            s.recent_emojis.retain(|e| e.len() <= 80);
+            st.settings = s.clone();
+            st.store.put("settings", &serde_json::to_string(&s)?)?;
+            if s.lease_days != old.lease_days {
+                st.renew_all_leases();
+            }
+            if s.share_presence != old.share_presence || s.ghost_mode != old.ghost_mode {
+                st.broadcast_presence();
+            }
+            (s.clone(), s.tor_enabled != old.tor_enabled || s.relay_calls != old.relay_calls)
+        };
+        self.remember_prefs(&s);
+        if net_changed {
+            // Le réseau redémarre entièrement : aucune connexion d'avant ne doit survivre.
+            let _g = self.gate.lock().await;
+            let vault = self.vault()?;
+            let old = self.engine.write().unwrap().take();
+            *self.closing.lock().unwrap() = old.clone();
+            let personas = std::mem::take(&mut *self.personas.write().unwrap());
+            let all = old.into_iter().chain(personas.iter().map(|p| p.engine.clone())).collect();
+            drop(personas);
+            let nets = shut(None, all).await;
+            *self.closing.lock().unwrap() = None;
+            nets.join_all().await;
+            if let Err(x) = self.launch(vault, Origin::Existing, None).await {
+                // Plus de moteur : l'appli est verrouillée, et l'écran doit le dire.
+                *self.vault.lock().unwrap() = None;
+                *self.usb.lock().unwrap() = None;
+                self.emit_phase();
+                return Err(x);
+            }
+        }
+        Ok(s)
+    }
+
+    /// Tout ce qui se règle dans l'état, sans attendre.
+    fn local(&self, st: &mut State, method: &str, a: &Value, node: [u8; 32], tor: bool) -> Res<Value> {
+        let s = |k: &str| get::<String>(a, k);
+        match method {
+            // ---- moi
+            "getMe" => ok(st.view_me()),
+            "setStatus" => {
+                st.status = get(a, "status")?;
+                st.store.put("status", &(st.status, &st.custom))?;
+                st.broadcast_presence();
+                st.emit_me();
+                DONE
+            }
+            "setCustomStatus" => {
+                let c: Option<CustomStatus> = get(a, "customStatus")?;
+                st.custom = c.map(|mut c| {
+                    c.text = c.text.trim().chars().take(128).collect();
+                    c
+                });
+                st.store.put("status", &(st.status, &st.custom))?;
+                st.broadcast_presence();
+                st.emit_me();
+                DONE
+            }
+            "getSecurityStatus" => ok(self.security(st)),
+            "listDecorations" => ok(st
+                .store
+                .list_records::<(String, String)>("decoration")?
+                .into_iter()
+                .filter_map(|(id, (kind, name))| Some(CustomDecoration { image: asset_ref(&hex::decode(&id).ok()?.try_into().ok()?), id, kind, name }))
+                .collect::<Vec<_>>()),
+            "deleteDecoration" => {
+                let id = s("id")?;
+                st.store.delete_record("decoration", &id)?;
+                let w = Some(format!("custom:{id}"));
+                let t = &mut st.profile.style;
+                let mut worn = false;
+                for slot in [&mut t.avatar_frame, &mut t.profile_effect, &mut t.nameplate, &mut t.banner] {
+                    if *slot == w {
+                        *slot = None;
+                        worn = true;
+                    }
+                }
+                if worn {
+                    st.refresh_card()?;
+                    st.emit_me();
+                }
+                DONE
+            }
+
+            // ---- personnes
+            "listUsers" => ok(st.contacts.iter().filter(|(_, c)| !c.transient).filter_map(|(u, _)| st.view_user(u)).collect::<Vec<_>>()),
+            "getUser" => ok(st.view_user(&s("userId")?).ok_or(Fail::from("personne inconnue"))?),
+            "createFriendInvite" => ok(st.create_invite(node, get(a, "maxUses")?, get(a, "expiresInSeconds")?, None)?),
+            "listFriendInvites" | "listServerInvites" => {
+                let sid: Option<String> = get(a, "serverId")?;
+                let mut v: Vec<_> = st.invites.values().map(|r| st.view_invite(r)).filter(|i| i.server_id == sid && !i.revoked).collect();
+                v.sort_by_key(|i| -i.created_at);
+                ok(v)
+            }
+            "createServerInvite" => ok(st.create_invite(node, get(a, "maxUses")?, get(a, "expiresInSeconds")?, Some((s("serverId")?, get(a, "channelId")?)))?),
+            "revokeInvite" => {
+                let i = declined_crypto::Invite::decode(&s("code")?)?.id();
+                if let Some(r) = st.invites.get_mut(&i) {
+                    r.revoked = true;
+                    let r = r.clone();
+                    st.save_invite(&i, &r);
+                }
+                DONE
+            }
+            "acceptFriendRequest" => {
+                confirmed(a)?;
+                let u = s("userId")?;
+                if st.contacts.get(&u).is_none_or(|c| c.rec.rel != Relationship::PendingIn) {
+                    return Err("Cette demande n'existe plus.".into());
+                }
+                st.become_friends(&u);
+                st.enqueue(&u, &AppPayload::FriendAccept, true, None);
+                DONE
+            }
+            "declineFriendRequest" => {
+                let u = s("userId")?;
+                st.decline_invites(&u);
+                st.enqueue(&u, &AppPayload::FriendDecline, true, None);
+                st.set_rel(&u, Relationship::None);
+                DONE
+            }
+            "cancelFriendRequest" | "removeFriend" => {
+                let u = s("userId")?;
+                st.enqueue(&u, &AppPayload::FriendRemove, true, None);
+                st.set_rel(&u, Relationship::None);
+                forget_token(st, &u);
+                DONE
+            }
+            "blockUser" => {
+                let u = s("userId")?;
+                st.set_rel(&u, Relationship::Blocked);
+                st.purge_outbox(&u);
+                forget_token(st, &u);
+                DONE
+            }
+            "unblockUser" => {
+                let u = s("userId")?;
+                st.set_rel(&u, Relationship::None);
+                // Bloquer a mis fin à l'amitié sans que l'autre le sache : elle s'arrête maintenant des deux côtés.
+                st.enqueue(&u, &AppPayload::FriendRemove, true, None);
+                st.refused.clear();
+                if st.contacts.get(&u).is_some_and(|c| c.online) {
+                    st.on_connected(&u);
+                }
+                DONE
+            }
+            "setUserNote" => {
+                let u = s("userId")?;
+                let note: String = s("note")?.chars().take(256).collect();
+                if let Some(c) = st.contacts.get_mut(&u) {
+                    c.rec.note = note;
+                }
+                st.save_contact(&u);
+                st.emit_user(&u);
+                DONE
+            }
+            "getVerificationWords" => ok(st.words(&s("userId")?)?),
+            "reverifyUser" => {
+                confirmed(a)?;
+                let u = s("userId")?;
+                if let Some(c) = st.contacts.get_mut(&u) {
+                    c.rec.key_changed = false;
+                }
+                st.save_contact(&u);
+                st.emit_user(&u);
+                DONE
+            }
+
+            // ---- conversations privées
+            "listDms" => {
+                let ids: Vec<String> = st.dms.keys().chain(st.spaces.keys().filter(|k| k.starts_with('g'))).filter(|i| !st.is_hidden(i)).cloned().collect();
+                let mut v: Vec<_> = ids.iter().filter_map(|i| st.view_dm(i)).collect();
+                // Cachée mais rouverte comme neuve : elle reste dans la liste, comme n'importe quelle autre.
+                let blank: Vec<_> = st.blank_since.keys().filter(|i| st.is_hidden(i)).filter_map(|i| Some((i.clone(), st.dms.get(i)?.peer.clone()))).collect();
+                v.extend(blank.iter().map(|(i, u)| st.blank_dm(i, u)));
+                v.sort_by_key(|d| -d.last_message_at.unwrap_or(0));
+                ok(v)
+            }
+            "openDm" => {
+                let u = s("userId")?;
+                let id = st.open_dm(&u)?;
+                if st.is_hidden(&id) {
+                    return ok(st.blank_dm(&id, &u));
+                }
+                st.emit_space(&id);
+                ok(st.view_dm(&id))
+            }
+            "createGroupDm" => {
+                let id = st.create_group(get(a, "userIds")?, &get::<Option<String>>(a, "name")?.unwrap_or_default())?;
+                ok(st.view_dm(&id))
+            }
+            "addToGroupDm" => {
+                let id = s("dmId")?;
+                for u in get::<Vec<String>>(a, "userIds")? {
+                    st.can_talk(&u)?;
+                    st.server_op(&id, Op::AddMember { user: u.clone(), invite_code_hash: String::new() })?;
+                    st.welcome(&u, &id);
+                }
+                DONE
+            }
+            "leaveGroupDm" => {
+                st.server_op(&s("dmId")?, Op::Leave)?;
+                DONE
+            }
+            "closeDm" => {
+                let id = s("dmId")?;
+                if let Some(d) = st.dms.get_mut(&id) {
+                    d.open = false;
+                }
+                st.save_dm(&id);
+                st.emit(CoreEvent::DmRemoved { dm_id: id });
+                DONE
+            }
+            "acceptMessageRequest" => {
+                let id = s("dmId")?;
+                if let Some(d) = st.dms.get_mut(&id) {
+                    d.request = false;
+                }
+                st.save_dm(&id);
+                st.emit_space(&id);
+                DONE
+            }
+            "declineMessageRequest" => {
+                let id = s("dmId")?;
+                st.drop_chan(&id);
+                st.dms.remove(&id);
+                st.store.delete_record("dm", &id)?;
+                st.emit(CoreEvent::DmRemoved { dm_id: id });
+                DONE
+            }
+            "setDmEphemeral" => {
+                let (id, sec): (String, Option<u64>) = (s("dmId")?, get(a, "seconds")?);
+                if st.dms.contains_key(&id) {
+                    st.set_dm_ephemeral(&id, sec)?;
+                } else {
+                    st.server_op(&id, Op::UpdateChannel { id: id.clone(), name: None, topic: None, ephemeral_seconds: Some(sec), slowmode_seconds: None, user_limit: None, overwrites: None })?;
+                }
+                DONE
+            }
+            "wipeMyMessages" => {
+                st.wipe_mine(&s("spaceId")?)?;
+                DONE
+            }
+
+            // ---- serveurs
+            "listServers" => {
+                let mut v: Vec<_> = st.spaces.keys().filter(|k| k.starts_with('s') && !st.is_hidden(k)).filter_map(|i| st.view_server(i)).collect();
+                v.sort_by_key(|s| s.position);
+                ok(v)
+            }
+            "deleteServer" => {
+                let id = s("serverId")?;
+                st.server_op(&id, Op::DeleteServer)?;
+                DONE
+            }
+            "leaveServer" => {
+                st.server_op(&s("serverId")?, Op::Leave)?;
+                DONE
+            }
+            "transferOwnership" => {
+                st.server_op(&s("serverId")?, Op::TransferOwnership { to: s("userId")? })?;
+                DONE
+            }
+            "setServerMuted" => {
+                let id = s("serverId")?;
+                st.set_muted(&id, &id, get(a, "muted")?, get(a, "seconds")?);
+                DONE
+            }
+            "setChannelMuted" => {
+                let id = s("channelId")?;
+                let sid = st.space_of_channel(&id)?;
+                st.set_muted(&sid, &id, get(a, "muted")?, get(a, "seconds")?);
+                DONE
+            }
+            "reorderServers" => {
+                for (i, id) in get::<Vec<String>>(a, "serverIds")?.iter().enumerate() {
+                    if let Some(sp) = st.spaces.get_mut(id) {
+                        sp.rec.position = i as i32;
+                    }
+                    st.save_space(id);
+                    st.emit_space(id);
+                }
+                DONE
+            }
+            "markServerRead" => {
+                let id = s("serverId")?;
+                let chans: Vec<_> = st.chans.iter().filter(|(_, r)| r.space == id && r.unread > 0).map(|(c, _)| c.clone()).collect();
+                for c in chans {
+                    if let Some(m) = st.log(&c).last().map(|m| m.id.clone()) {
+                        st.mark_read(&c, &m, false);
+                    }
+                }
+                DONE
+            }
+            "setNickname" => {
+                st.server_op(&s("serverId")?, Op::SetNickname { user: s("userId")?, nickname: get(a, "nickname")? })?;
+                DONE
+            }
+
+            // ---- salons
+            "createChannel" => {
+                let sid = s("serverId")?;
+                let op = st.server_op(&sid, Op::CreateChannel { name: s("name")?, kind: get(a, "kind")?, category_id: get(a, "categoryId")?, private: get(a, "private")? })?;
+                ok(channel(st, &sid, &child('c', &op)))
+            }
+            "updateChannel" => {
+                let id = s("channelId")?;
+                let sid = st.space_of_channel(&id)?;
+                let mut ow = get::<Option<Vec<PermissionOverwrite>>>(a, "overwrites")?.map(|v| overwrites_to_wire(&v));
+                if let Some(private) = get::<Option<bool>>(a, "private")? {
+                    let mut v = match ow.take() {
+                        Some(v) => v,
+                        None => st.spaces[&sid].log.state().channels[&id].overwrites.clone(),
+                    };
+                    set_private(&mut v, &sid, &st.me, private);
+                    ow = Some(v);
+                }
+                st.server_op(&sid, Op::UpdateChannel {
+                    id: id.clone(),
+                    name: get(a, "name")?,
+                    topic: get(a, "topic")?,
+                    ephemeral_seconds: patch(a, "ephemeralSeconds")?,
+                    slowmode_seconds: get(a, "slowmodeSeconds")?,
+                    user_limit: get(a, "userLimit")?,
+                    overwrites: ow,
+                })?;
+                ok(channel(st, &sid, &id))
+            }
+            "deleteChannel" => {
+                let id = s("channelId")?;
+                let sid = st.space_of_channel(&id)?;
+                st.server_op(&sid, Op::DeleteChannel { id })?;
+                DONE
+            }
+            "createCategory" => {
+                let sid = s("serverId")?;
+                let id = child('k', &st.server_op(&sid, Op::CreateCategory { name: s("name")? })?);
+                ok(st.view_server(&sid).and_then(|x| x.categories.into_iter().find(|c| c.id == id)))
+            }
+            "updateCategory" => {
+                let id = s("categoryId")?;
+                if let Some(name) = get::<Option<String>>(a, "name")? {
+                    let sid = st.space_of_category(&id)?;
+                    st.server_op(&sid, Op::UpdateCategory { id, name })?;
+                }
+                DONE
+            }
+            "deleteCategory" => {
+                let id = s("categoryId")?;
+                let sid = st.space_of_category(&id)?;
+                st.server_op(&sid, Op::DeleteCategory { id })?;
+                DONE
+            }
+            "moveCategory" => {
+                let id = s("categoryId")?;
+                let sid = st.space_of_category(&id)?;
+                let state = st.spaces[&sid].log.state();
+                let mut all: Vec<_> = state.categories.values().filter(|c| c.id != id).map(|c| (c.position, c.id.clone())).collect();
+                all.sort();
+                all.insert((get::<i32>(a, "position")?.max(0) as usize).min(all.len()), (0, id.clone()));
+                let moves: Vec<_> = all
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(i, (_, c))| state.categories[c].position != *i as i32)
+                    .map(|(i, (_, c))| Op::MoveCategory { id: c, position: i as i32 })
+                    .collect();
+                for m in moves {
+                    st.server_op(&sid, m)?;
+                }
+                DONE
+            }
+            "moveChannel" => {
+                let id = s("channelId")?;
+                let sid = st.space_of_channel(&id)?;
+                let (cat, pos): (Option<String>, i32) = (get(a, "categoryId")?, get(a, "position")?);
+                // Les positions du salon d'arrivée sont renumérotées pour rester sans doublon.
+                let state = st.spaces[&sid].log.state();
+                let mut sib: Vec<_> = state.channels.values().filter(|c| c.category_id == cat && c.id != id).map(|c| (c.position, c.id.clone())).collect();
+                sib.sort();
+                let at = (pos.max(0) as usize).min(sib.len());
+                sib.insert(at, (0, id.clone()));
+                let moves: Vec<_> = sib
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(i, (_, c))| *c == id || state.channels[c].position != *i as i32)
+                    .map(|(i, (_, c))| Op::MoveChannel { id: c, category_id: cat.clone(), position: i as i32 })
+                    .collect();
+                for m in moves {
+                    st.server_op(&sid, m)?;
+                }
+                DONE
+            }
+            "setCategoryCollapsed" => {
+                let id = s("categoryId")?;
+                let on: bool = get(a, "collapsed")?;
+                let sid = st.space_of_category(&id)?;
+                if let Some(sp) = st.spaces.get_mut(&sid) {
+                    if on { sp.rec.collapsed.insert(id) } else { sp.rec.collapsed.remove(&id) };
+                }
+                st.save_space(&sid);
+                st.emit_space(&sid);
+                DONE
+            }
+
+            // ---- rôles et modération
+            "createRole" => {
+                let sid = s("serverId")?;
+                let id = child('r', &st.server_op(&sid, Op::CreateRole { name: s("name")? })?);
+                ok(role(st, &sid, &id))
+            }
+            "updateRole" => {
+                let (sid, id) = (s("serverId")?, s("roleId")?);
+                st.server_op(&sid, Op::UpdateRole {
+                    id: id.clone(),
+                    name: get(a, "name")?,
+                    color: patch(a, "color")?,
+                    hoist: get(a, "hoist")?,
+                    mentionable: get(a, "mentionable")?,
+                    permissions: get::<Option<Vec<Permission>>>(a, "permissions")?.map(|p| perms_from_slice(&p)),
+                })?;
+                ok(role(st, &sid, &id))
+            }
+            "deleteRole" => {
+                st.server_op(&s("serverId")?, Op::DeleteRole { id: s("roleId")? })?;
+                DONE
+            }
+            "reorderRoles" => {
+                let sid = s("serverId")?;
+                let ids: Vec<String> = get::<Vec<String>>(a, "roleIds")?.into_iter().filter(|r| *r != sid).collect();
+                st.server_op(&sid, Op::ReorderRoles { ids })?;
+                DONE
+            }
+            "setMemberRoles" => {
+                let sid = s("serverId")?;
+                let roles = get::<Vec<String>>(a, "roleIds")?.into_iter().filter(|r| *r != sid).collect();
+                st.server_op(&sid, Op::SetMemberRoles { user: s("userId")?, roles })?;
+                DONE
+            }
+            "kickMember" => {
+                st.server_op(&s("serverId")?, Op::Kick { user: s("userId")?, reason: get::<Option<String>>(a, "reason")?.unwrap_or_default() })?;
+                DONE
+            }
+            "banMember" => {
+                let (sid, u) = (s("serverId")?, s("userId")?);
+                let since = now_ms() - get::<i64>(a, "deleteMessagesSeconds").unwrap_or(0) * 1000;
+                st.server_op(&sid, Op::Ban { user: u.clone(), reason: get::<Option<String>>(a, "reason")?.unwrap_or_default() })?;
+                // Suppression de ses messages récents, salon par salon.
+                let chans: Vec<_> = st.chans.iter().filter(|(_, r)| r.space == sid).map(|(c, _)| c.clone()).collect();
+                for c in chans {
+                    let ids: Vec<_> = st.log(&c).messages().filter(|m| m.author == u && m.at > since).map(|m| m.id.clone()).collect();
+                    for msg in ids {
+                        let _ = st.publish(&c, MsgOpKind::Delete { msg, of: Some(u.clone()) });
+                    }
+                }
+                DONE
+            }
+            "unbanMember" => {
+                st.server_op(&s("serverId")?, Op::Unban { user: s("userId")? })?;
+                DONE
+            }
+            "timeoutMember" => {
+                st.timeout_member(&s("serverId")?, &s("userId")?, get(a, "seconds")?)?;
+                DONE
+            }
+            "listAuditLog" => {
+                let (user, action, before) = (get::<Option<String>>(a, "userId")?, get::<Option<String>>(a, "action")?, get::<Option<String>>(a, "before")?);
+                ok(st.audit_log(&s("serverId")?, user.as_deref(), action.as_deref(), before.as_deref(), get(a, "limit")?)?)
+            }
+            "listBans" => {
+                let sid = s("serverId")?;
+                let sp = st.spaces.get(&sid).ok_or(Fail::from("serveur introuvable"))?;
+                ok(sp.log.state().bans.iter().map(|(u, b)| Ban { server_id: sid.clone(), user_id: u.clone(), reason: b.reason.clone(), banned_at: b.at, banned_by: b.by.clone() }).collect::<Vec<_>>())
+            }
+            "renameEmoji" => {
+                st.server_op(&s("serverId")?, Op::RenameEmoji { id: s("emojiId")?, name: emoji_name(&s("name")?) })?;
+                DONE
+            }
+            "deleteEmoji" => {
+                st.server_op(&s("serverId")?, Op::DeleteEmoji { id: s("emojiId")? })?;
+                DONE
+            }
+            "deleteSound" => {
+                st.server_op(&s("serverId")?, Op::DeleteSound { id: s("soundId")? })?;
+                DONE
+            }
+
+            // ---- messages
+            "listMessages" | "getMessagesAround" => {
+                let chan = s("channelId")?;
+                if !st.grants(&st.me, &chan).has(Permission::ViewChannel) {
+                    return Err("Cette conversation n'est plus accessible.".into());
+                }
+                if st.is_hidden(&chan) {
+                    let Some(since) = st.blank_since.get(&chan).copied() else { return ok(MessagePage { messages: Vec::new(), has_more_before: false, has_more_after: false }) };
+                    let ids = st.log(&chan).messages().filter(|m| m.at >= since).map(|m| m.id.clone()).collect();
+                    return ok(st.view_page(&chan, ids, false, false));
+                }
+                let limit = get::<usize>(a, "limit")?.clamp(1, 200);
+                let now = st.safe_now();
+                // Repère perdu (message supprimé) : une erreur, surtout pas une autre page.
+                let mark = |st: &mut State, k: &str, next| get::<Option<String>>(a, k)?.map(|m| st.page_mark(&chan, &m, next)).transpose();
+                let (before, after) = (mark(st, "before", true)?, mark(st, "after", false)?);
+                let (start, end) = (after.as_ref().map(|m| m.1), before.as_ref().map(|m| m.1));
+                let (before, after) = (before.and_then(|m| m.0), after.and_then(|m| m.0));
+                let log = st.log(&chan);
+                let (v, before, after) = if method == "getMessagesAround" {
+                    log.around(&s("messageId")?, limit, now)
+                } else if let Some(id) = after {
+                    let (v, more) = log.page_after(&id, limit, now);
+                    (v, true, more)
+                } else {
+                    let (v, more) = log.page(before.as_deref(), limit, now);
+                    (v, more, before.is_some())
+                };
+                let ids = v.into_iter().map(|m| m.id.clone()).collect();
+                let mut page = st.view_page(&chan, ids, before, after);
+                if get::<Option<bool>>(a, "notices")? == Some(true) {
+                    st.add_notices(&chan, &mut page, start, end);
+                }
+                ok(page)
+            }
+            "editMessage" => {
+                let (chan, msg, content) = (s("channelId")?, s("messageId")?, s("content")?);
+                let m = st.log(&chan).get(&msg).cloned().ok_or(Fail::from("message introuvable"))?;
+                if m.author != st.me {
+                    return Err("Seul l'auteur peut modifier un message.".into());
+                }
+                if m.once {
+                    return Err("Un message à lecture unique ne se modifie pas.".into());
+                }
+                if m.poll.is_some() || m.attachments.iter().any(|a| a.voice.is_some()) {
+                    return Err("Un sondage ou un message vocal ne se modifie pas.".into());
+                }
+                if content.trim().is_empty() && m.attachments.is_empty() {
+                    return Err("Un message ne peut pas être vide.".into());
+                }
+                st.publish(&chan, MsgOpKind::Edit { msg: msg.clone(), content: content.trim_end().into(), expires: m.expires_at })?;
+                ok(st.view_message(&chan, &msg))
+            }
+            "deleteMessage" => {
+                let (chan, msg) = (s("channelId")?, s("messageId")?);
+                let author = st.log(&chan).get(&msg).map(|m| m.author.clone()).ok_or(Fail::from("message introuvable"))?;
+                if author != st.me && !st.grants(&st.me, &chan).has(Permission::ManageMessages) {
+                    return Err("Tu n'as pas la permission de supprimer ce message.".into());
+                }
+                st.publish(&chan, MsgOpKind::Delete { msg, of: (author != st.me).then_some(author) })?;
+                DONE
+            }
+            "sendPoll" => {
+                let hours: Option<i64> = get(a, "durationHours")?;
+                if hours.is_some_and(|h| !(1..=14 * 24).contains(&h)) {
+                    return Err("Un sondage dure entre une heure et quatorze jours.".into());
+                }
+                let spec = PollSpec { question: s("question")?, options: get(a, "options")?, multi: get(a, "multi")?, ends_at: hours.map(|h| now_ms() + h * 3_600_000) };
+                ok(st.send_poll(&s("channelId")?, spec)?)
+            }
+            "votePoll" => st.vote(&s("channelId")?, &s("messageId")?, get(a, "choices")?).map(|_| Value::Null),
+            "addReaction" | "removeReaction" | "pinMessage" | "unpinMessage" => {
+                let (chan, msg) = (s("channelId")?, s("messageId")?);
+                let kind = match method {
+                    "addReaction" => MsgOpKind::React { msg, emoji: get(a, "emoji")? },
+                    "removeReaction" => MsgOpKind::Unreact { msg, emoji: get(a, "emoji")? },
+                    "pinMessage" => MsgOpKind::Pin { msg },
+                    _ => MsgOpKind::Unpin { msg },
+                };
+                st.publish(&chan, kind)?;
+                DONE
+            }
+            "listPins" => {
+                let chan = s("channelId")?;
+                if st.is_hidden(&chan) {
+                    return Ok(json!([]));
+                }
+                let mut ids: Vec<_> = st.log(&chan).pinned().into_iter().map(|m| m.id.clone()).collect();
+                ids.reverse();
+                ok(st.view_page(&chan, ids, false, false).messages)
+            }
+            // ---- lecture unique et conversations cachées
+            "openOnce" => ok(st.open_once(&s("channelId")?, &s("messageId")?)?),
+            "closeOnce" => {
+                st.close_once(&s("messageId")?);
+                DONE
+            }
+            "setHiddenCode" => {
+                let (current, code): (Option<String>, Option<String>) = (get(a, "current")?, get(a, "code")?);
+                st.set_hidden_code(current.as_deref(), code.as_deref())?;
+                DONE
+            }
+            "hideConversation" => {
+                if let Some(c) = get::<Option<String>>(a, "code")? {
+                    st.use_hidden_code(&c)?;
+                }
+                st.hide_conversation(&s("id")?, get(a, "hidden")?)?;
+                DONE
+            }
+            "openHidden" => {
+                st.open_hidden(&s("code")?)?;
+                DONE
+            }
+            "closeHidden" => {
+                st.close_hidden();
+                DONE
+            }
+            "searchMessages" => ok(st.search(&serde_json::from_value(a.clone())?)?),
+            "markRead" => {
+                st.mark_read(&s("channelId")?, &s("messageId")?, true);
+                DONE
+            }
+            "markUnread" => {
+                st.mark_unread(&s("channelId")?, &s("messageId")?)?;
+                DONE
+            }
+            "setTyping" => {
+                if st.settings.send_typing {
+                    let chan = s("channelId")?;
+                    let scope = st.scope(&chan)?;
+                    for u in st.recipients(&chan) {
+                        st.enqueue(&u, &AppPayload::Typing { scope: scope.clone() }, false, None);
+                    }
+                }
+                DONE
+            }
+            // La file d'envoi réessaie toute seule : « renvoyer » force un essai immédiat.
+            "resendMessage" => {
+                let all: Vec<_> = st.outbox.keys().cloned().collect();
+                st.dirty.extend(all);
+                st.wake.notify_one();
+                DONE
+            }
+
+            // ---- fils
+            "createThread" => {
+                let op = st.publish(&s("channelId")?, MsgOpKind::CreateThread { root: get(a, "messageId")?, name: s("name")? })?;
+                ok(st.view_thread(&child('t', &op)))
+            }
+            "listThreads" => {
+                let chan = s("channelId")?;
+                let ids: Vec<_> = st.chans.iter().filter(|(_, r)| r.parent.as_deref() == Some(&chan)).map(|(c, _)| c.clone()).collect();
+                let mut v: Vec<_> = ids.iter().filter_map(|i| st.view_thread(i)).collect();
+                v.sort_by_key(|t| -t.last_message_at.unwrap_or(t.created_at));
+                ok(v)
+            }
+            "updateThread" => {
+                let id = s("threadId")?;
+                let parent = st.chans.get(&id).and_then(|r| r.parent.clone()).ok_or(Fail::from("fil introuvable"))?;
+                let t = st.log(&parent).threads.get(&id).cloned().ok_or(Fail::from("fil introuvable"))?;
+                if t.owner != st.me && !st.grants(&st.me, &parent).has(Permission::ManageThreads) {
+                    return Err("Tu n'as pas la permission de modifier ce fil.".into());
+                }
+                st.publish(&parent, MsgOpKind::UpdateThread { thread_id: id.clone(), name: get(a, "name")?, archived: get(a, "archived")? })?;
+                ok(st.view_thread(&id))
+            }
+            "joinThread" | "leaveThread" => {
+                let id = s("threadId")?;
+                if let Some(r) = st.chans.get_mut(&id) {
+                    r.joined = method == "joinThread";
+                }
+                st.save_chan(&id);
+                st.emit_thread(&id);
+                DONE
+            }
+
+            // ---- fichiers
+            "attachmentName" => ok(st.file(&s("attachmentId")?).map(|f| f.name).unwrap_or_else(|| "fichier".into())),
+
+            // ---- vocal
+            "joinVoice" => ok(st.voice_join(&s("channelId")?, false, false, tor)?),
+            "startDmCall" => ok(st.voice_join(&s("dmId")?, true, get(a, "video")?, tor)?),
+            "acceptCall" => ok(st.voice_join(&s("dmId")?, false, false, tor)?),
+            "declineCall" => {
+                let id = s("dmId")?;
+                if let Some(u) = st.voice.ringing.remove(&id) {
+                    let scope = st.scope(&id)?;
+                    st.enqueue(&u, &AppPayload::Voice { scope, msg: VoiceMsg::Decline }, false, None);
+                }
+                DONE
+            }
+            "leaveVoice" => {
+                st.voice_leave();
+                DONE
+            }
+            "setSelfMute" => {
+                let v = get(a, "muted")?;
+                st.voice_set(|p| p.mute = v).map(|_| Value::Null)
+            }
+            "setSelfDeaf" => {
+                let v = get(a, "deafened")?;
+                st.voice_set(|p| p.deaf = v).map(|_| Value::Null)
+            }
+            "setVideo" => {
+                let v = get(a, "enabled")?;
+                st.voice_set(|p| p.video = v).map(|_| Value::Null)
+            }
+            "setScreenShare" => {
+                let v = get(a, "enabled")?;
+                st.voice_set(|p| p.streaming = v).map(|_| Value::Null)
+            }
+            "playSound" => st.play_sound(&s("soundId")?).map(|_| Value::Null),
+            "getVoiceStates" => ok(st.voice.rooms.keys().map(|c| (c.clone(), st.view_voice(c))).collect::<std::collections::BTreeMap<_, _>>()),
+            "serverMuteMember" => {
+                let m = VoiceMsg::ServerMute { user: s("userId")?, muted: get(a, "muted")? };
+                st.voice_moderate(&s("channelId")?, &s("userId")?, m).map(|_| Value::Null)
+            }
+            "disconnectMember" => {
+                let m = VoiceMsg::Disconnect { user: s("userId")? };
+                st.voice_moderate(&s("channelId")?, &s("userId")?, m).map(|_| Value::Null)
+            }
+            other => Err(Fail(format!("commande inconnue : {other}"))),
+        }
+    }
+}
+
+/// Les mots de vérification sont obligatoires : l'interface doit dire qu'ils ont été comparés.
+fn confirmed(a: &Value) -> Res<()> {
+    if a["wordsConfirmed"].as_bool() == Some(true) { Ok(()) } else { Err("Compare d'abord les mots de vérification.".into()) }
+}
+
+fn forget_token(st: &mut State, uid: &str) {
+    if !st.everyone().iter().any(|u| u == uid) {
+        if let Some(c) = st.contacts.get_mut(uid) {
+            c.rec.my_token = None;
+        }
+        st.save_contact(uid);
+        st.tokens_dirty = true;
+    }
+}
+
+fn channel(st: &State, sid: &str, id: &str) -> Option<Channel> {
+    st.view_server(sid)?.channels.into_iter().find(|c| c.id == id)
+}
+
+fn role(st: &State, sid: &str, id: &str) -> Option<Role> {
+    st.view_server(sid)?.roles.into_iter().find(|r| r.id == id)
+}
+
+/// Bascule « salon privé » : @everyone ne voit plus, moi si.
+fn set_private(v: &mut Vec<crate::server_state::WireOverwrite>, sid: &str, me: &str, private: bool) {
+    use crate::server_state::WireOverwrite;
+    let view = Permission::ViewChannel.bit();
+    if !v.iter().any(|o| o.is_role && o.target == sid) {
+        v.push(WireOverwrite { target: sid.into(), is_role: true, allow: 0, deny: 0 });
+    }
+    let e = v.iter_mut().find(|o| o.is_role && o.target == sid).expect("ajouté");
+    if private {
+        e.deny |= view;
+        e.allow &= !view;
+        if !v.iter().any(|o| !o.is_role && o.target == me) {
+            v.push(WireOverwrite { target: me.into(), is_role: false, allow: view, deny: 0 });
+        }
+    } else {
+        e.deny &= !view;
+    }
+    v.retain(|o| o.allow != 0 || o.deny != 0);
+}
+
+fn emoji_name(n: &str) -> String {
+    n.trim().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).take(32).collect()
+}
+
+/// Arrête des moteurs : quand elle rend la main, ils n'ont plus ni base ouverte ni raison de rester en
+/// mémoire. Rend la fermeture de leurs réseaux, à attendre à part. `alt` : prépare d'abord la contrainte.
+async fn shut(alt: Option<&Path>, all: Vec<Arc<Engine>>) -> tokio::task::JoinSet<()> {
+    let mut quiet = tokio::task::JoinSet::new();
+    for e in &all {
+        let e = e.clone();
+        quiet.spawn(async move { e.quiet().await });
+    }
+    quiet.join_all().await;
+    if let Some(p) = alt {
+        if let Err(x) = write_duress_to(p, &all).await {
+            tracing::warn!("contrainte : {x}");
+        }
+    }
+    let mut nets = tokio::task::JoinSet::new();
+    for e in all {
+        nets.spawn(e.close_net().await);
+        match Store::memory() {
+            Ok(empty) => e.st.lock().await.store = empty,
+            Err(x) => tracing::error!("fermeture : {x}"),
+        }
+    }
+    nets
+}
+
+/// Fichier de la contrainte. Le moteur principal en premier. Le même travail est fait que la fonction serve
+/// ou non : ni la taille ni la durée ne le disent.
+async fn write_duress_to(p: &Path, all: &[Arc<Engine>]) -> Res<()> {
+    let mut signing = tokio::task::JoinSet::new();
+    for e in all {
+        let e = e.clone();
+        signing.spawn(async move { (e.device_secret, e.st.lock().await.duress_orders()) });
+    }
+    let accounts = signing.join_all().await;
+    let d = {
+        let st = all.first().ok_or(Fail::from("locked"))?.st.lock().await;
+        match st.store.get::<Duress>("duress")? {
+            Some(d) => d,
+            None => {
+                let (lock, to) = duress::create(None);
+                let d = Duress::new(lock, to, None);
+                st.store.put("duress", &d)?;
+                d
+            }
+        }
+    };
+    let (username, display_name) = d.names();
+    let mut package = postcard::to_allocvec(&DuressPackage { accounts, username, display_name })?;
+    if !d.set {
+        package.fill(0);
+    }
+    let p = p.to_path_buf();
+    tokio::task::spawn_blocking(move || write_atomic(&p, &[d.lock, duress::seal(&d.to, &package)?].concat())).await.map_err(|e| Fail(e.to_string()))?
+}
+
+/// Écrit à côté, relit, puis remplace : jamais de fichier à moitié écrit. Un fichier à la fois, et un nom
+/// provisoire propre à chacun : l'en-tête du coffre ne peut pas être confondu avec un autre.
+fn write_atomic(p: &Path, b: &[u8]) -> Res<()> {
+    use std::io::Write;
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut name = p.file_name().ok_or(Fail::from("chemin"))?.to_os_string();
+    name.push(".tmp");
+    let tmp = p.with_file_name(name);
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(b)?;
+    f.sync_all()?;
+    drop(f);
+    if std::fs::read(&tmp)? != b {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("Le disque n'enregistre pas correctement.".into());
+    }
+    std::fs::rename(&tmp, p)?;
+    Ok(())
+}

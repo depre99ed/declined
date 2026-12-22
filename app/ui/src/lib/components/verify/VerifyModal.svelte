@@ -1,0 +1,326 @@
+<!--
+  Vérification par mots (différence de Declined, présentée façon Discord) :
+  - send     : code d'invitation d'ami → aperçu + mots → « Envoyer la demande d'ami » ;
+  - join     : code d'invitation de serveur → aperçu + mots → « Rejoindre le serveur » ;
+  - accept   : demande reçue → mots → « Accepter la demande d'ami » ;
+  - reverify : clé changée → nouveaux mots → « Confirmer » ; clé inchangée → simple comparaison, sans action.
+  La case de confirmation est obligatoire avant l'action.
+-->
+<script lang="ts">
+  import { untrack } from "svelte";
+  import { avatarOf } from "../../util/avatar";
+  import UserTag from "../user/UserTag.svelte";
+  import HomonymNotice from "../user/HomonymNotice.svelte";
+  import { core, errorText } from "../../state/core.svelte";
+  import { nav } from "../../state/nav.svelte";
+  import { ui } from "../../state/ui.svelte";
+  import type { InvitePreview } from "../../api/types";
+  import { TriangleAlert, ShieldCheck, Users, IdCard } from "../../icons";
+  import Modal from "../ui/Modal.svelte";
+  import Button from "../ui/Button.svelte";
+  import Checkbox from "../ui/Checkbox.svelte";
+  import Avatar from "../ui/Avatar.svelte";
+  import Spinner from "../ui/Spinner.svelte";
+  import EmptyState from "../ui/EmptyState.svelte";
+  import WordsGrid from "./WordsGrid.svelte";
+  import IdentityFields from "../privacy/IdentityFields.svelte";
+  import { IdentityDraft } from "../../privacy/identity.svelte";
+
+  let {
+    mode: asked,
+    code = "",
+    userId = "",
+    identity = new IdentityDraft(),
+    onclose,
+    ondone,
+  }: { mode: "send" | "join" | "accept" | "reverify"; code?: string; userId?: string; identity?: IdentityDraft; onclose: () => void; ondone?: () => void } = $props();
+
+  let preview = $state<InvitePreview | null>(null);
+  // Le code dit lui-même s'il invite un ami ou sur un serveur, quel que soit l'écran où on l'a collé.
+  let kind = $state<"friend" | "server" | null>(null);
+  const mode = $derived(kind ? (kind === "server" ? "join" : "send") : asked);
+  // Relire les mots d'un ami dont rien n'a changé : rien à confirmer, donc ni alerte ni case.
+  const reading = $derived(asked === "reverify" && !core.user(userId)?.keyChanged);
+  let words = $state<string[]>([]);
+  let loading = $state(true);
+  let error = $state<string | null>(null);
+  let confirmed = $state(false);
+  let busy = $state(false);
+  // Serveur : l'identité se choisit AVANT l'aperçu, qui la montre déjà à la personne qui invite.
+  let choosing = $state(false);
+  // Le relais de cette personne est caché dans Tor : on propose de l'activer, sans quitter l'invitation.
+  let needsTor = $state(false);
+  let starting = $state(false);
+  async function useTor() {
+    starting = true;
+    error = null;
+    try {
+      await core.setSettings({ torEnabled: true });
+      if (!core.settings?.torEnabled) return;
+      for (let n = 0; n < 120 && core.tor.status !== "ready"; n++) await new Promise((r) => setTimeout(r, 500));
+      needsTor = false;
+      await load();
+    } finally {
+      starting = false;
+    }
+  }
+  function useIdentity() {
+    identity.shown = true;
+    if (identity.invalid) return;
+    choosing = false;
+    void load();
+  }
+
+  const person = $derived(
+    preview ? { name: preview.inviter.displayName, username: preview.inviter.username, tag: preview.inviter.tag, avatar: avatarOf(preview.inviter) } : { name: core.displayName(userId), username: core.user(userId)?.username ?? "", tag: core.user(userId)?.tag, avatar: core.avatarUrl(userId) },
+  );
+
+  $effect(() => {
+    untrack(() => void load());
+  });
+
+  async function load() {
+    loading = true;
+    error = null;
+    confirmed = false;
+    try {
+      if (asked === "send" || asked === "join") {
+        if (!kind) {
+          const i = await core.backend.inspectInvite({ code });
+          kind = i.kind;
+          needsTor = i.needsTor;
+          if (kind === "friend") identity.on = false; // un ami s'ajoute avec mon identité habituelle
+          else if (asked === "send") return void (choosing = true); // code de serveur collé dans « Ajouter un ami »
+        }
+        if (needsTor) return;
+        preview = await core.backend.previewInvite({ code, separateIdentity: identity.value() });
+        words = preview.verificationWords;
+      } else {
+        words = await core.backend.getVerificationWords({ userId });
+      }
+    } catch (e) {
+      error = errorText(e);
+    } finally {
+      loading = false;
+    }
+  }
+
+  const title = $derived(
+    mode === "send" ? "Vérifier avant d'ajouter" : mode === "join" ? "Vérifier avant de rejoindre" : mode === "accept" ? "Vérifier avant d'accepter" : reading ? "Comparer les mots" : "Revérifier cette personne",
+  );
+  const action = $derived(
+    mode === "send" ? "Envoyer la demande d'ami" : mode === "join" ? "Rejoindre le serveur" : mode === "accept" ? "Accepter la demande d'ami" : "Confirmer la vérification",
+  );
+
+  async function go() {
+    if (!confirmed) return;
+    busy = true;
+    try {
+      if (mode === "send") {
+        const u = await core.backend.sendFriendRequest({ code, wordsConfirmed: true });
+        core.users[u.userId] = u;
+        ui.toast("success", `Demande d'ami envoyée à ${u.displayName}.`);
+      } else if (mode === "join") {
+        const s = await core.backend.joinServer({ code, wordsConfirmed: true, separateIdentity: identity.value() });
+        if (!core.server(s.id)) core.servers.push(s);
+        nav.openServer(s.id);
+      } else if (mode === "accept") {
+        await core.backend.acceptFriendRequest({ userId, wordsConfirmed: true });
+        ui.toast("success", `${person.name} fait maintenant partie de tes amis.`);
+      } else {
+        await core.backend.reverifyUser({ userId, wordsConfirmed: true });
+        ui.toast("success", "Vérification confirmée. La conversation est débloquée.");
+      }
+      ondone?.();
+      onclose();
+    } catch (e) {
+      ui.toast("error", errorText(e));
+    } finally {
+      busy = false;
+    }
+  }
+
+  function mismatch() {
+    ui.toast("warning", asked === "reverify" ? `Les mots ne correspondent pas : n'écris plus à ${person.name} ici et préviens cette personne autrement. Quelqu'un se fait peut-être passer pour elle.` : "Les mots ne correspondent pas : n'ajoute pas cette personne. Quelqu'un a peut-être intercepté le code.", 9000);
+    onclose();
+  }
+</script>
+
+<Modal {title} size="md" {onclose}>
+  {#if choosing}
+    <p class="explain"><Users size={18} /><span>Ce code invite sur un serveur. Choisis qui tu y seras avant que la personne qui t'invite soit prévenue.</span></p>
+    <IdentityFields draft={identity} />
+  {:else if needsTor}
+    <EmptyState icon={ShieldCheck} title="Cette personne passe par Tor" text="Son relais est caché dans le réseau Tor : pour la joindre, il faut l'activer ici aussi. Tes messages mettront environ une seconde à arriver, et ton adresse IP sera cachée.">
+      <Button loading={starting} onclick={useTor}>Activer Tor et continuer</Button>
+    </EmptyState>
+  {:else if loading}
+    <div class="center"><Spinner /></div>
+  {:else if error}
+    <EmptyState icon={TriangleAlert} tone="error" title="Code refusé" text={error}>
+      <Button variant="secondary" onclick={load}>Réessayer</Button>
+    </EmptyState>
+  {:else}
+    <div class="who">
+      {#if mode === "join" && preview?.server}
+        <span class="srv"><Users size={28} /></span>
+        <div>
+          <div class="kicker">{person.name} (<UserTag username={person.username} tag={person.tag} />) t'invite à rejoindre</div>
+          <div class="big">{preview.server.name}</div>
+          <div class="small">{preview.server.memberCount} membre{preview.server.memberCount > 1 ? "s" : ""}</div>
+        </div>
+      {:else}
+        <Avatar src={person.avatar} size={56} alt="" />
+        <div>
+          <div class="big">{person.name}</div>
+          <div class="small"><UserTag username={person.username} tag={person.tag} copy /></div>
+        </div>
+      {/if}
+    </div>
+
+    {#if (preview?.inviter ?? core.user(userId))?.homonym}<div class="hn"><HomonymNotice user={preview?.inviter ?? core.user(userId)} /></div>{/if}
+    {#if preview?.alreadyUsed}
+      <div class="danger" role="alert">
+        <TriangleAlert size={20} />
+        <p><strong>Ce code a déjà été utilisé par quelqu'un d'autre.</strong> Il a peut-être été intercepté. Demande un nouveau code à ton ami et ne continue que si les mots correspondent exactement.</p>
+      </div>
+    {/if}
+    {#if mode === "reverify" && !reading}
+      <div class="danger" role="alert">
+        <TriangleAlert size={20} />
+        <p>La clé de sécurité de {person.name} a changé (nouvel appareil, réinstallation… ou tentative d'usurpation). La conversation reste bloquée tant que vous n'avez pas comparé les nouveaux mots. Ils dépendent aussi de l'appareil : si cette personne en voit d'autres sur son PC, quelqu'un se fait passer pour elle.</p>
+      </div>
+    {/if}
+
+    {#if mode === "join"}
+      <p class="as">
+        <IdCard size={18} />
+        <span>{#if identity.on}Tu rejoins sous une identité séparée : <strong>{identity.displayName.trim()}</strong> ({identity.username}). C'est elle que l'autre personne voit, et ces mots sont les siens.{:else}Tu rejoins avec ton identité habituelle.{/if} Pour en changer, il faudra un nouveau code.</span>
+      </p>
+    {/if}
+
+    <p class="explain">
+      <ShieldCheck size={18} />
+      <span>Compare ces mots avec cette personne, de vive voix ou par appel. S'ils sont identiques, tu parles bien à la bonne personne.</span>
+    </p>
+    <WordsGrid {words} />
+
+    {#if !reading}<div class="confirm">
+      <Checkbox bind:checked={confirmed}>J'ai comparé les {words.length} mots avec {person.name} et ils sont <strong>identiques</strong>, dans le même ordre.</Checkbox>
+    </div>{/if}
+  {/if}
+
+  {#snippet footer()}
+    {#if choosing}
+      <Button onclick={useIdentity}>Continuer</Button>
+    {:else}
+    {#if !loading && !error && !needsTor}
+      <Button variant="link" onclick={mismatch}>Mots différents</Button>
+      <span class="spacer"></span>
+    {/if}
+    <Button variant="secondary" onclick={onclose}>{reading ? "Fermer" : "Annuler"}</Button>
+    {#if !reading}<Button disabled={!confirmed || loading || !!error || needsTor} loading={busy} onclick={go}>{action}</Button>{/if}
+    {/if}
+  {/snippet}
+</Modal>
+
+<style>
+  .center {
+    display: flex;
+    justify-content: center;
+    padding: 48px 0;
+  }
+  .who {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 12px;
+    border-radius: var(--r-8);
+    background: var(--bg-menu-hover);
+    margin-bottom: 16px;
+  }
+  .srv {
+    width: 56px;
+    height: 56px;
+    border-radius: var(--r-12);
+    background: var(--bg-icon);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--interactive-normal);
+  }
+  .kicker {
+    font-size: var(--fs-12);
+    color: var(--text-muted);
+  }
+  .big {
+    font-size: var(--fs-20);
+    font-weight: 600;
+    color: var(--text-strong);
+  }
+  .small {
+    font-size: var(--fs-14);
+    color: var(--text-muted);
+  }
+  .hn {
+    margin-bottom: 16px;
+  }
+  .danger {
+    display: flex;
+    gap: 10px;
+    padding: 12px;
+    margin-bottom: 16px;
+    border-radius: var(--r-8);
+    border: 1px solid var(--danger);
+    background: rgba(242, 63, 67, 0.1);
+    color: var(--danger-text);
+    font-size: var(--fs-14);
+    line-height: calc(20px * var(--font-scale));
+  }
+  .danger :global(svg) {
+    flex: none;
+    margin-top: 1px;
+  }
+  .danger p {
+    color: var(--text-normal);
+  }
+  .danger strong {
+    color: var(--danger-text);
+  }
+  .explain {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    margin-bottom: 12px;
+    font-size: var(--fs-14);
+    line-height: calc(20px * var(--font-scale));
+    color: var(--text-normal);
+  }
+  .explain :global(svg) {
+    flex: none;
+    color: var(--accent-text);
+    margin-top: 1px;
+  }
+  .as {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 12px;
+    font-size: var(--fs-14);
+    line-height: calc(20px * var(--font-scale));
+    color: var(--text-normal);
+  }
+  .as :global(svg) {
+    flex: none;
+    margin-top: 1px;
+    color: var(--interactive-normal);
+  }
+  .as strong {
+    font-weight: 500;
+  }
+  .confirm {
+    margin-top: 16px;
+  }
+  .spacer {
+    flex: 1;
+  }
+</style>

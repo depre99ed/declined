@@ -1,0 +1,33 @@
+[package]
+name = "declined-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+declined-crypto = { path = "../declined-crypto" }
+declined-proto = { path = "../declined-proto" }
+declined-relay = { path = "../declined-relay", default-features = false, features = ["client"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+postcard = { version = "1", features = ["alloc"] }
+thiserror = "2"
+blake3 = "1"
+rand = "0.9"
+hex = "0.4"
+rusqlite = { version = "0.37", features = ["bundled"] }
+tracing = "0.1"
+# Pas de portmapper : iroh ne doit jamais ouvrir de port sur la box tout seul (UPnP).
+iroh = { version = "1.7", default-features = false, features = ["tls-ring-ml-kem"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "io-util", "fs"] }
+# Déjà amené par iroh, même version : seulement pour son contrôle de congestion habituel (Cubic).
+noq-proto = { version = "1.7", default-features = false }
+bytes = "1"
+# Déjà amené par iroh : aperçu d'un fichier choisi, en adresse « data: ».
+data-encoding = "2"
+n0-error = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+
+[dev-dependencies]
+tempfile = "3"
+declined-relay = { path = "../declined-relay", features = ["client", "server"] }

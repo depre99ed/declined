@@ -1,0 +1,142 @@
+// Les trois préréglages de confidentialité : source unique côté interface (tableau de docs/FANTOME.md, §1).
+import type { PresetId, Settings } from "../api/types";
+
+export type PresetValues = Pick<
+  Settings,
+  | "sendTyping"
+  | "sendReadReceipts"
+  | "sharePresence"
+  | "decoyEnabled"
+  | "decoyLevel"
+  | "delayMessages"
+  | "disguiseFiles"
+  | "constantCallRate"
+  | "relayCalls"
+  | "voiceChange"
+  | "torEnabled"
+  | "hideTor"
+  | "myMessagesExpire"
+  | "leaseDays"
+  | "autoLockMinutes"
+  | "lockWithWindows"
+  | "allowMessageRequests"
+  | "autoDownloadMaxMb"
+  | "showMessagePreviewInNotifications"
+  | "discreetNotifications"
+  | "clipboardGuard"
+  | "remoteControlAlert"
+  | "wipeAfterErrors"
+>;
+
+export interface Preset {
+  id: PresetId;
+  label: string;
+  gain: string;
+  cost: string;
+  values: PresetValues;
+}
+
+const comfort: PresetValues = {
+  sendTyping: true,
+  sendReadReceipts: true,
+  sharePresence: true,
+  decoyEnabled: true,
+  decoyLevel: 1,
+  delayMessages: false,
+  disguiseFiles: false,
+  constantCallRate: false,
+  relayCalls: false,
+  voiceChange: "off",
+  torEnabled: false,
+  hideTor: false,
+  myMessagesExpire: null,
+  leaseDays: 30,
+  autoLockMinutes: 30,
+  lockWithWindows: false,
+  allowMessageRequests: "everyone",
+  autoDownloadMaxMb: 100,
+  showMessagePreviewInNotifications: true,
+  discreetNotifications: false,
+  clipboardGuard: false,
+  remoteControlAlert: false,
+  wipeAfterErrors: false,
+};
+
+const balanced: PresetValues = {
+  ...comfort,
+  hideTor: true,
+  decoyLevel: 3,
+  disguiseFiles: true,
+  constantCallRate: true,
+  autoLockMinutes: 10,
+  lockWithWindows: true,
+  allowMessageRequests: "friends_of_friends",
+  autoDownloadMaxMb: 25,
+  showMessagePreviewInNotifications: false,
+  clipboardGuard: true,
+  remoteControlAlert: true,
+};
+
+const ghost: PresetValues = {
+  ...balanced,
+  sendTyping: false,
+  sendReadReceipts: false,
+  sharePresence: false,
+  decoyLevel: 5,
+  delayMessages: true,
+  relayCalls: true,
+  torEnabled: true,
+  myMessagesExpire: 86_400,
+  leaseDays: 7,
+  autoLockMinutes: 5,
+  allowMessageRequests: "nobody",
+  autoDownloadMaxMb: 10,
+  discreetNotifications: true,
+  wipeAfterErrors: true,
+};
+
+export const PRESETS: Preset[] = [
+  {
+    id: "comfort",
+    label: "Confort",
+    gain: "Tes messages, appels et fichiers sont chiffrés, comme dans les deux autres. Tes amis voient quand tu es là.",
+    cost: "Un observateur patient peut deviner à quels moments tu communiques.",
+    values: comfort,
+  },
+  {
+    id: "balanced",
+    label: "Équilibré",
+    gain: "Brouille en plus le rythme de tes envois et la taille de tes fichiers, et protège ce que tu copies.",
+    cost: "Environ 70 Mo de connexion par jour. Rien ne ralentit.",
+    values: balanced,
+  },
+  {
+    id: "ghost",
+    label: "Fantôme",
+    gain: "Cache aussi ton adresse IP et ta présence. Tes messages s'effacent partout après un jour.",
+    cost: "Messages reçus en 3 secondes environ, 500 Mo par jour au plus, et tout s'efface après 10 mots de passe faux.",
+    values: ghost,
+  },
+];
+
+export const CUSTOM_LABEL = "Personnalisé";
+
+/** Préréglage qui correspond exactement aux réglages actuels, sinon null (« Personnalisé »). */
+export function currentPreset(s: Settings): PresetId | null {
+  const same = (v: PresetValues) => (Object.keys(v) as (keyof PresetValues)[]).every((k) => v[k] === s[k]);
+  return PRESETS.find((p) => same(p.values))?.id ?? null;
+}
+
+export function presetLabel(s: Settings): string {
+  const id = currentPreset(s);
+  return PRESETS.find((p) => p.id === id)?.label ?? CUSTOM_LABEL;
+}
+
+/** Faux messages : les cinq crans du curseur (rythme et connexion utilisée). */
+export const DECOY_LEVELS = [
+  { label: "Léger", every: "un toutes les 5 minutes en moyenne", perDay: "3 Mo" },
+  { label: "Modéré", every: "un par minute en moyenne", perDay: "17 Mo" },
+  { label: "Moyen", every: "un toutes les 15 secondes en moyenne", perDay: "70 Mo" },
+  { label: "Soutenu", every: "un toutes les 6 secondes en moyenne", perDay: "170 Mo" },
+  { label: "Constant", every: "un toutes les 2 secondes, tant que l'appli est déverrouillée", perDay: "500 Mo" },
+];

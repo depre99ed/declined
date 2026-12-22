@@ -1,0 +1,14 @@
+/target*
+**/node_modules
+**/dist
+/references/
+/ecoute/
+# Programme de l'équipe Tor : récupéré et vérifié par outils/recuperer_lyrebird.py
+/app/src-tauri/tiers/lyrebird.exe
+*.db
+*.declined-backup
+.env*
+
+# Jamais de clé secrète dans le dépôt
+*.secret
+*.key

@@ -2,6 +2,7 @@
 
 pub mod chat;
 pub mod decoy;
+pub mod diagnostics;
 pub mod secret;
 pub mod files;
 pub mod guild;
@@ -225,6 +226,13 @@ impl State {
             out_seq = out_seq.max(seq);
             outbox.entry(uid.into()).or_default().push_back(OutItem { seq, durable: true, payload: Arc::new(r.payload), track: r.track, refs: r.refs, deposited: r.deposited, class: r.class, urgent: false });
         }
+        // Coches d'avant la fermeture : ce que l'autre a confirmé, et ce qui attend sur un relais.
+        let mut delivered: HashMap<String, DeliveryState> = store.list_records::<String>("delivered")?.into_iter().map(|(_, m)| (m, DeliveryState::Delivered)).collect();
+        for i in outbox.values().flatten().filter(|i| i.deposited.is_some()) {
+            if let Some((_, m)) = &i.track {
+                delivered.insert(m.clone(), DeliveryState::Sent);
+            }
+        }
         let (hidden, hidden_code) = secret::unpack_hidden(store.get::<Vec<u8>>("hidden")?);
         let mut st = State {
             me: identity.fingerprint().to_hex(),
@@ -259,7 +267,7 @@ impl State {
             wake: Arc::new(Notify::new()),
             events,
             read_by: HashMap::new(),
-            delivered: HashMap::new(),
+            delivered,
             voice: Voice::default(),
             recorders: Vec::new(),
             clock: store.get("clock")?.unwrap_or(0),
@@ -287,6 +295,7 @@ impl State {
             arrived: None,
             early_votes: HashMap::new(),
             recheck: HashMap::new(),
+            voice_doubt: HashSet::new(),
             clock_warned: false,
             tokens_dirty: true,
             gifts: store.get("gifts")?.unwrap_or_default(),
@@ -315,7 +324,8 @@ impl State {
     /// Traite un message chiffré venu d'un appareil. `Err` : il faut une nouvelle session (ou
     /// `LATER`). Tout (session et contenu) est écrit d'un bloc : une coupure ne laisse rien à moitié.
     pub fn receive(&mut self, node: NodeId, ct: &[u8]) -> Res<()> {
-        self.store.begin()?;
+        self.store.take_failure();
+        self.store.begin().map_err(|_| Fail::from(DISK))?;
         let r = self.decrypt_from(node, ct);
         let mut later = false;
         if let Ok((uid, pt)) = &r {
@@ -336,7 +346,12 @@ impl State {
                 }
             }
         }
-        self.store.commit()?;
+        // Rien n'est accusé si le disque n'a pas suivi : l'expéditeur garde sa copie et recommencera.
+        if self.store.take_failure() || self.store.commit().is_err() {
+            self.store.abort();
+            self.logs.clear();
+            return Err(DISK.into());
+        }
         self.compact_if_needed();
         r?;
         if later { Err(social::LATER.into()) } else { Ok(()) }
@@ -347,7 +362,7 @@ impl Engine {
     pub async fn start(dir: PathBuf, st: State, device_secret: [u8; 32], tor_proxy: Option<String>, paths: Arc<Paths>) -> Res<Arc<Engine>> {
         // Sans relais, la seule adresse que connaissent mes contacts est celle de ma dernière carte.
         let alone = st.relays.is_empty() && tor_proxy.is_none() && !st.persona;
-        let opt = NetOptions { port: if alone { st.store.get("udp_port")?.unwrap_or(0) } else { 0 }, ..Self::net_options(&st, &tor_proxy) };
+        let opt = NetOptions { port: if st.settings.udp_port != 0 { st.settings.udp_port } else if alone { st.store.get("udp_port")?.unwrap_or(0) } else { 0 }, ..Self::net_options(&st, &tor_proxy) };
         let (net, rx) = Net::start(device_secret, opt).await?;
         if let Some(p) = net.endpoint().bound_sockets().iter().find(|a| a.is_ipv4()).map(|a| a.port()).filter(|_| alone) {
             st.store.put("udp_port", &p)?;
@@ -405,7 +420,7 @@ impl Engine {
     }
 
     fn net_options(st: &State, tor_proxy: &Option<String>) -> NetOptions {
-        NetOptions { relays: st.relays.iter().filter_map(|r| RelayDesc::parse(&r.desc)).collect(), tor_proxy: tor_proxy.clone(), hidden: (st.settings.relay_calls || st.persona) && (st.expects_relay || !st.relays.is_empty()), open: tor_proxy.is_some() && !st.settings.relay_calls && !st.persona, port: 0 }
+        NetOptions { relays: st.relays.iter().filter_map(|r| RelayDesc::parse(&r.desc)).collect(), tor_proxy: tor_proxy.clone(), hidden: st.settings.relay_calls || st.persona && (st.expects_relay || !st.relays.is_empty()), open: tor_proxy.is_some() && !st.settings.relay_calls && !st.persona, port: if st.persona { 0 } else { st.settings.udp_port } }
     }
 
     /// Repart avec un réseau neuf. iroh lit le jeton d'un relais une seule fois, à la première liaison, et le
@@ -460,7 +475,7 @@ impl Engine {
     /// Sans relais, mes adresses sur le réseau local servent de repli.
     async fn update_direct(&self) {
         let mut st = self.st.lock().await;
-        let direct: Vec<String> = if st.relays.is_empty() && self.tor_proxy.is_none() && !st.persona {
+        let direct: Vec<String> = if st.relays.is_empty() && self.tor_proxy.is_none() && !st.persona && !st.settings.relay_calls {
             let mut v: Vec<_> = self.net().local_addrs().into_iter().filter(|a| a.is_ipv4()).map(|a| a.to_string()).collect();
             v.sort();
             v.truncate(4);
@@ -489,10 +504,20 @@ impl Engine {
                 Inbound::Connected { node } => {
                     self.trust(node).await;
                     let mut st = self.st.lock().await;
-                    st.online_nodes.insert(node);
+                    let again = !st.online_nodes.insert(node);
                     if let Some(uid) = st.by_node.get(&node).cloned() {
+                        if again {
+                            st.voice_doubt.insert(uid.clone());
+                        }
                         self.backoff.lock().unwrap().remove(&uid);
                         st.on_connected(&uid);
+                    }
+                }
+                Inbound::Restarted { node } => {
+                    let mut st = self.st.lock().await;
+                    // Pas revenue dans son appel depuis : elle n'y est plus.
+                    if let Some(uid) = st.by_node.get(&node).cloned().filter(|u| st.voice_doubt.contains(u)) {
+                        st.voice_forget(&uid, None);
                     }
                 }
                 Inbound::Disconnected { node } => {
@@ -536,7 +561,7 @@ impl Engine {
             Ok(PeerRequest::Pairwise(ct)) => {
                 match st.receive(from, &ct) {
                     Ok(()) => PeerReply::Ack,
-                    Err(e) if e.0 == social::LATER => PeerReply::Later,
+                    Err(e) if e.0 == social::LATER || e.0 == DISK => PeerReply::Later,
                     Err(e) => {
                         tracing::debug!("session à refaire : {e}");
                         PeerReply::NeedSession
@@ -553,14 +578,14 @@ impl Engine {
     async fn pump_loop(self: Arc<Self>) {
         loop {
             self.wake.notified().await;
-            let (dirty, files) = {
+            let (dirty, files, at_once) = {
                 let mut st = self.st.lock().await;
-                (std::mem::take(&mut st.dirty), st.wanted_files.iter().cloned().collect::<Vec<_>>())
+                (std::mem::take(&mut st.dirty), st.wanted_files.iter().cloned().collect::<Vec<_>>(), st.settings.parallel_downloads as usize)
             };
             for uid in dirty {
                 self.kick(uid);
             }
-            self.fetch_files(files);
+            self.fetch_files(files, at_once);
             self.call_tick().await;
         }
     }
@@ -757,9 +782,9 @@ impl Engine {
         }
     }
 
-    fn fetch_files(self: &Arc<Self>, ids: Vec<String>) {
+    fn fetch_files(self: &Arc<Self>, ids: Vec<String>, at_once: usize) {
         for id in ids {
-            if self.downloading.lock().unwrap().len() >= 4 {
+            if self.downloading.lock().unwrap().len() >= at_once {
                 return;
             }
             let key = format!("file:{id}");
@@ -828,7 +853,7 @@ impl Engine {
     // ------------------------------------------------------------ invitations
 
     /// Joint la personne derrière un code, et vérifie que ses clés sont bien celles du code.
-    pub async fn open_invite(&self, code: &str) -> Res<(Uid, Invite, InviteResult)> {
+    pub async fn open_invite(self: &Arc<Self>, code: &str) -> Res<(Uid, Invite, InviteResult)> {
         let inv = Invite::decode(code).map_err(|_| Fail::from("invite_invalid"))?;
         if inv.fingerprint == self.st.lock().await.fingerprint() {
             return Err("invite_mine".into());
@@ -842,6 +867,7 @@ impl Engine {
         let inv_is_local = relays.is_empty();
         let net = self.net();
         net.add_peer(inv.node_id, &relays, &direct).await;
+        net.refresh(inv.node_id, &encode(&PeerRequest::Noise(Vec::new()))?).await;
         let req = encode(&PeerRequest::GetBundle { invite: inv.id() })?;
         // Le premier contact avec un nouveau relais prend quelques secondes, parfois une minute par Tor.
         let give_up = Instant::now() + Duration::from_secs(if inv_is_local { 4 } else if self.tor_proxy.is_some() { 150 } else { 30 });
@@ -861,6 +887,10 @@ impl Engine {
         let uid = {
             let mut st = self.st.lock().await;
             let uid = st.learn_bundle(&bundle, relays, direct)?;
+            // On se présente à chaque code ouvert : l'autre a pu redémarrer et oublier une présentation sans suite.
+            if let Some(c) = st.contacts.get_mut(&uid) {
+                c.rec.sent_rev = 0;
+            }
             st.opening.insert(uid.clone(), Instant::now());
             // La connexion s'est ouverte avant qu'on sache à qui elle mène. L'autre me connaît peut-être déjà
             // (codes essayés dans les deux sens) et ne se présentera pas de nouveau : c'est à moi de le noter.
@@ -878,7 +908,7 @@ impl Engine {
         Ok((uid, inv, r))
     }
 
-    pub async fn preview_invite(&self, code: &str) -> Res<InvitePreview> {
+    pub async fn preview_invite(self: &Arc<Self>, code: &str) -> Res<InvitePreview> {
         let (uid, inv, r) = self.open_invite(code).await?;
         let (server, used) = match r {
             InviteResult::Ok { server } => (server, false),
@@ -943,7 +973,7 @@ impl Engine {
         Ok(())
     }
 
-    pub async fn request_friend(&self, code: &str) -> Res<User> {
+    pub async fn request_friend(self: &Arc<Self>, code: &str) -> Res<User> {
         let (uid, inv, r) = self.open_invite(code).await?;
         match r {
             InviteResult::Ok { .. } => {}
@@ -955,7 +985,7 @@ impl Engine {
         st.view_user(&uid).ok_or("personne inconnue".into())
     }
 
-    pub async fn join_server(&self, code: &str) -> Res<Server> {
+    pub async fn join_server(self: &Arc<Self>, code: &str) -> Res<Server> {
         let (uid, inv, r) = self.open_invite(code).await?;
         let server = match r {
             InviteResult::Ok { server: Some(s) } => s,

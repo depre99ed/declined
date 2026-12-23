@@ -59,6 +59,24 @@ export class MockBackend implements Backend {
     outputVolume: 1,
     soundboardVolume: 0.7,
     recentEmojis: [],
+    screenPreviews: false,
+    micMuted: false,
+    deafened: false,
+    setupDone: true,
+    voiceBitrate: 0,
+    voiceCopies: 0,
+    voiceDelayMin: 0,
+    autoGain: true,
+    videoCodec: "auto",
+    videoHardware: true,
+    cameraHeight: 720,
+    cameraFps: 30,
+    udpPort: 0,
+    mailboxSeconds: 0,
+    parallelDownloads: 4,
+    offlineFileMaxMb: 1024,
+    restInBackground: true,
+    animations: true,
     noiseSuppression: "strong",
     callVolumes: {},
     echoCancellation: true,
@@ -381,6 +399,31 @@ export class MockBackend implements Backend {
   }
   async deleteDecoration(a: { id: T.Id }): Promise<void> {
     this.decorations = this.decorations.filter((d) => d.id !== a.id);
+  }
+  private cues: T.CueSound[] = [];
+  async getDiagnostics(): Promise<T.Diagnostics> {
+    const people = Object.values(this.users).filter((u) => u.relationship === "friend").map(({ userId }, i) => ({ userId, online: i < 3, path: (["direct", "relay", "tor"] as const)[i] ?? null, address: ["203.0.113.7:7842", "https://relais.exemple/", "http://exemple.onion/"][i] ?? null, rttMs: [18, 41, 420][i] ?? null, waiting: i === 4 ? 2 : 0, deposited: i === 5 ? 1 : 0, mailbox: i % 2 === 0 }));
+    return { deviceId: "ab".repeat(32), fingerprint: this.me.userId, sockets: ["0.0.0.0:50211", "[::]:50212"], localAddresses: ["192.168.1.20:50211"], homeRelays: ["https://relais.exemple/"], hidden: false, tor: false, state: "online", uptimeSeconds: 5400, databaseBytes: 3_400_000, filesBytes: 82_000_000, people };
+  }
+  async getDefaultSettings(): Promise<T.Settings> {
+    return clone(this.settings);
+  }
+  private journalOn = false;
+  async journal(a: { on?: boolean }): Promise<[boolean, T.JournalLine[]]> {
+    if (a.on !== undefined) this.journalOn = a.on;
+    return [this.journalOn, this.journalOn ? [{ at: Date.now(), level: "DEBUG", from: "declined_core::engine", text: "liaison directe ouverte" }] : []];
+  }
+  async listMentions(): Promise<T.Message[]> {
+    return [];
+  }
+  async listCueSounds(): Promise<T.CueSound[]> {
+    return clone(this.cues);
+  }
+  async setCueSound(a: { cue: T.CueName; name: string; path: string }): Promise<void> {
+    this.cues = [...this.cues.filter((c) => c.cue !== a.cue), { cue: a.cue, name: a.name, data: "" }];
+  }
+  async resetCueSound(a: { cue: T.CueName }): Promise<void> {
+    this.cues = this.cues.filter((c) => c.cue !== a.cue);
   }
   async setStatus(a: { status: T.Status }): Promise<void> {
     this.me.status = a.status;
@@ -1587,6 +1630,7 @@ export class MockBackend implements Backend {
     clearTimeout(this.torTimer);
     this.setTor("off");
   }
+  async rest(_: { on: boolean }): Promise<void> {}
   async idleMs(): Promise<number> {
     return 0;
   }

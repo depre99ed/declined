@@ -868,6 +868,28 @@ pub struct Settings {
     pub soundboard_volume: f32,
     /// Emojis utilisés récemment : ici, donc chiffrés, plutôt que dans le stockage du moteur d'affichage.
     pub recent_emojis: Vec<String>,
+    /// Montrer un aperçu de mon partage (une image par minute) à ceux de l'appel qui ne le regardent pas.
+    pub screen_previews: bool,
+    /// Micro et casque coupés au dernier usage : un redémarrage ne rouvre jamais un micro.
+    pub mic_muted: bool,
+    pub deafened: bool,
+    /// Premier lancement terminé (fichier de secours, questionnaire).
+    pub setup_done: bool,
+    // Menu « Avancé ». 0 : l'appli décide.
+    pub voice_bitrate: u32,
+    pub voice_copies: u8,
+    pub voice_delay_min: u32,
+    pub auto_gain: bool,
+    pub video_codec: String,
+    pub video_hardware: bool,
+    pub camera_height: u32,
+    pub camera_fps: u32,
+    pub udp_port: u16,
+    pub mailbox_seconds: u32,
+    pub parallel_downloads: u8,
+    pub offline_file_max_mb: u32,
+    pub rest_in_background: bool,
+    pub animations: bool,
 }
 
 impl Default for Settings {
@@ -922,8 +944,34 @@ impl Default for Settings {
             share_relay: true,
             soundboard_volume: 0.7,
             recent_emojis: Vec::new(),
+            screen_previews: false,
+            mic_muted: false,
+            deafened: false,
+            setup_done: true,
+            voice_bitrate: 0,
+            voice_copies: 0,
+            voice_delay_min: 0,
+            auto_gain: true,
+            video_codec: "auto".into(),
+            video_hardware: true,
+            camera_height: 720,
+            camera_fps: 30,
+            udp_port: 0,
+            mailbox_seconds: 0,
+            parallel_downloads: 4,
+            offline_file_max_mb: 1024,
+            rest_in_background: true,
+            animations: true,
         }
     }
+}
+
+/// Son de l'appli remplacé par un fichier de la personne (Ogg Opus, en base64).
+#[derive(Debug, Clone, Serialize)]
+pub struct CueSound {
+    pub cue: String,
+    pub name: String,
+    pub data: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

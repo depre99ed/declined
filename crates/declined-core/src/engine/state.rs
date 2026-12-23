@@ -27,6 +27,11 @@ pub type Uid = String;
 pub struct Fail(pub String);
 pub type Res<T> = Result<T, Fail>;
 
+/// Mon disque a refusé d'enregistrer ce que je voulais envoyer.
+pub const NOT_SAVED: &str = "Ce PC n'a pas pu enregistrer ton message (disque plein ?). Il n'est pas parti.";
+/// Mon disque a refusé d'enregistrer ce qu'on m'envoie : l'autre doit le garder.
+pub const DISK: &str = "disk";
+
 impl std::fmt::Display for Fail {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -393,6 +398,8 @@ pub struct State {
     pub early_votes: HashMap<String, Vec<super::polls::EarlyVote>>,
     /// Personnes reconnectées dont les dépôts non accusés seront renvoyés en direct.
     pub recheck: HashMap<Uid, Instant>,
+    /// Reconnectées alors que l'ancienne connexion vivait encore : sont-elles toujours dans leur appel ?
+    pub voice_doubt: HashSet<Uid>,
     /// Les jetons de ma boîte aux lettres sont à déclarer au relais.
     pub tokens_dirty: bool,
     /// Boîtes offertes sur mon relais : personne → (date de l'offre, son appareil).
@@ -868,6 +875,10 @@ impl State {
             let _ = self.store.delete_record("outbox", &format!("{uid}/{seq:016x}"));
         }
         if let (Some((chan, msg)), true) = (item.track, delivered) {
+            // Pour que la coche soit encore juste au prochain lancement. Seul le dernier message en montre une.
+            if self.dms.contains_key(&chan) {
+                let _ = self.store.put_record("delivered", &chan, &msg);
+            }
             self.set_delivery(&chan, &msg, DeliveryState::Delivered);
         }
     }

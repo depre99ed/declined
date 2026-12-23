@@ -190,7 +190,7 @@
     {#if mode === "reverify" && !reading}
       <div class="danger" role="alert">
         <TriangleAlert size={20} />
-        <p>La clé de sécurité de {person.name} a changé (nouvel appareil, réinstallation… ou tentative d'usurpation). La conversation reste bloquée tant que vous n'avez pas comparé les nouveaux mots. Ils dépendent aussi de l'appareil : si cette personne en voit d'autres sur son PC, quelqu'un se fait passer pour elle.</p>
+        <p>La clé de sécurité de {person.name} a changé (nouvel appareil, réinstallation… ou tentative d'usurpation). La conversation reste bloquée tant que vous n'avez pas comparé les nouveaux mots. Compare-les de vive voix : si cette personne en voit d'autres, quelqu'un se fait passer pour elle. Après une restauration, ce sont les mêmes qu'avant : reconnaître sa voix compte alors autant que les mots.</p>
       </div>
     {/if}
 

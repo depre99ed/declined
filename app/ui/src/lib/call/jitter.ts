@@ -31,6 +31,12 @@ export class DelayEstimator {
     this.target = lo;
   }
 
+  /** Attente la plus courte acceptée (ms) ; 0 : celle d'origine. */
+  floor(ms: number) {
+    this.lo = Math.min(this.hi, Math.max(MIN_DELAY, ms));
+    this.target = Math.max(this.target, this.lo);
+  }
+
   add(transit: number) {
     this.transits[this.i] = transit;
     this.i = (this.i + 1) % this.window;

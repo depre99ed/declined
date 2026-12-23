@@ -11,6 +11,7 @@ declined-relay = { path = "../declined-relay", default-features = false, feature
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 postcard = { version = "1", features = ["alloc"] }
+base64 = "0.22"
 thiserror = "2"
 blake3 = "1"
 rand = "0.9"

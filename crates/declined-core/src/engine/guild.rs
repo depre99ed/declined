@@ -324,6 +324,7 @@ impl State {
             self.joining.remove(space);
             for u in self.member_ids(space) {
                 self.greet(&u);
+                self.send_presence(&u);
                 self.offer_sync(&u);
             }
             self.emit_space(space);

@@ -15,7 +15,7 @@
   import Notice from "../ui/Notice.svelte";
   import PrivacySetup from "../privacy/PrivacySetup.svelte";
 
-  let step = $state<"welcome" | "firewall" | "create" | "backup" | "privacy" | "restore">("welcome");
+  let step = $state<"welcome" | "firewall" | "create" | "backup" | "privacy" | "restore">(core.ready ? "backup" : "welcome"); // coffre déjà créé : on reprend où ça s'était arrêté
   let displayName = $state("");
   let username = $state("");
   let usernameTouched = $state(false);
@@ -79,6 +79,7 @@
       await core.backend.createIdentity({ username, displayName: displayName.trim(), password });
       if (core.appState) core.appState.phase = "unlocked";
       await core.load();
+      await core.setSettings({ setupDone: false });
       go("backup");
     } catch (err) {
       onboarding.active = false;
@@ -110,7 +111,10 @@
     }
   }
 
-  const finish = () => (onboarding.active = false);
+  const finish = () => {
+    onboarding.active = false;
+    void core.setSettings({ setupDone: true });
+  };
 </script>
 
 {#if step === "welcome"}

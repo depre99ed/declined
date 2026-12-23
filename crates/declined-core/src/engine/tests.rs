@@ -348,6 +348,12 @@ async fn backup_restores_identity_and_friends() {
     let png = a.dir.path().join("cadre.png");
     image::RgbaImage::from_pixel(32, 32, image::Rgba([200, 30, 30, 255])).save(&png).unwrap();
     a.call("importDecoration", json!({ "kind": "avatar_frame", "name": "Rouge", "path": png.to_str().unwrap() })).await;
+    let ogg = concat!(env!("CARGO_MANIFEST_DIR"), "/../../app/ui/src/assets/sounds/message.ogg");
+    a.call("setCueSound", json!({ "cue": "ring_in", "name": "Ma sonnerie", "path": ogg })).await;
+    assert!(a.try_call("setCueSound", json!({ "cue": "inconnu", "name": "x", "path": ogg })).await.is_err());
+    assert!(a.try_call("setCueSound", json!({ "cue": "message", "name": "x", "path": png.to_str().unwrap() })).await.is_err());
+    let a_cues = a.call("listCueSounds", json!({})).await;
+    assert_eq!(a_cues.as_array().unwrap().len(), 1);
     let file = b.dir.path().join("secours.declined-backup");
     a.call("exportBackup", json!({ "path": file.to_str().unwrap(), "backupPassword": "autre mot de passe", "includeMessages": true })).await;
     assert!(!std::fs::read(&file).unwrap().windows(9).any(|w| w == "à garder".as_bytes()));
@@ -361,6 +367,9 @@ async fn backup_restores_identity_and_friends() {
     assert_eq!(me["userId"], a.id.as_str());
     assert_eq!(n.texts(&dm).await, ["à garder", "aussi"]);
     assert_eq!(n.call("listDecorations", json!({})).await, a_decorations);
+    assert_eq!(n.call("listCueSounds", json!({})).await, a_cues);
+    n.call("resetCueSound", json!({ "cue": "ring_in" })).await;
+    assert_eq!(n.call("listCueSounds", json!({})).await, json!([]));
     // L'appareil a changé : Bob est prévenu et la conversation attend qu'il revérifie.
     until("alerte", || async { b.user(&a.id).await["keyChanged"] == true }).await;
     assert!(b.try_call("sendMessage", json!({ "channelId": dm, "content": "?", "filePaths": [] })).await.is_err());
@@ -903,4 +912,98 @@ async fn only_the_giver_of_a_relay_can_move_it() {
     assert!(!moved(50).await, "un ami quelconque a déplacé mon relais");
     announce(carol.app.clone()).await;
     assert!(moved(75).await, "la personne qui me l'a donné doit pouvoir");
+}
+
+/// Disque plein : rien n'est affiché comme envoyé, rien n'est accusé, et tout reprend quand il va mieux.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_disk_never_loses_or_fakes_a_message() {
+    let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
+    let dm = befriend(&a, &b).await;
+    a.say(&dm, "un").await;
+    until("reçu", || async { b.texts(&dm).await == ["un"] }).await;
+    let broken = |pc: Arc<App>, on: bool| async move { pc.engine().unwrap().st.lock().await.store.broken.set(on) };
+
+    broken(a.app.clone(), true).await;
+    let err = a.try_call("sendMessage", json!({ "channelId": dm, "content": "perdu ?", "filePaths": [] })).await.unwrap_err();
+    assert_eq!(err, super::state::NOT_SAVED);
+    assert_eq!(a.texts(&dm).await, ["un"], "il ne doit pas s'afficher");
+    broken(a.app.clone(), false).await;
+
+    broken(b.app.clone(), true).await;
+    let id = a.say(&dm, "deux").await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_ne!(a.messages(&dm).await.iter().find(|m| m["id"] == id.as_str()).unwrap()["delivery"], "delivered", "accusé alors que rien n'est enregistré");
+    broken(b.app.clone(), false).await;
+    until("repris", || async { b.texts(&dm).await == ["un", "deux"] }).await;
+    until("accusé", || async { a.messages(&dm).await.iter().any(|m| m["id"] == id.as_str() && m["delivery"] == "delivered") }).await;
+
+    // La coche est encore juste après un redémarrage.
+    b.call("lock", json!({})).await;
+    a.call("lock", json!({})).await;
+    a.call("unlock", json!({ "password": PW })).await;
+    assert_eq!(a.texts(&dm).await, ["un", "deux"]);
+    assert_eq!(a.messages(&dm).await.iter().find(|m| m["id"] == id.as_str()).unwrap()["delivery"], "delivered");
+}
+
+/// Un logiciel d'enregistrement ouvert ne se dit qu'aux gens de l'appel, le temps de l'appel.
+#[tokio::test(flavor = "multi_thread")]
+async fn recording_is_told_only_inside_a_call() {
+    let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
+    let dm = befriend(&a, &b).await;
+    until("en ligne", || async { b.user(&a.id).await["status"] == "online" }).await;
+    let app = a.app.clone();
+    tokio::task::spawn_blocking(move || app.set_local_recorders(vec!["OBS".into()])).await.unwrap();
+    a.call("setStatus", json!({ "status": "idle" })).await;
+    until("statut", || async { b.user(&a.id).await["status"] == "idle" }).await;
+    assert_eq!(b.user(&a.id).await["recordingDetected"], false, "hors appel");
+    a.call("joinVoice", json!({ "channelId": dm })).await;
+    b.call("joinVoice", json!({ "channelId": dm })).await;
+    until("prévenu en appel", || async { b.user(&a.id).await["recordingDetected"] == true }).await;
+    a.call("leaveVoice", json!({})).await;
+    until("plus après", || async { b.user(&a.id).await["recordingDetected"] == false }).await;
+}
+
+/// « Cacher mon adresse » tient toujours, relais ou pas : jamais de liaison directe, ni d'adresse dans un code.
+#[tokio::test(flavor = "multi_thread")]
+async fn hiding_my_address_holds_even_without_a_relay() {
+    let a = Pc::new("alice").await;
+    let hidden = |app: Arc<App>| async move {
+        let e = app.engine().unwrap();
+        let st = e.st.lock().await;
+        (super::Engine::net_options(&st, &None).hidden, st.direct.len())
+    };
+    let (h, direct) = hidden(a.app.clone()).await;
+    assert!(!h && direct > 0);
+    a.call("updateSettings", json!({ "patch": { "relayCalls": true } })).await;
+    assert_eq!(hidden(a.app.clone()).await, (true, 0));
+    a.call("lock", json!({})).await;
+    a.call("unlock", json!({ "password": PW })).await;
+    assert_eq!(hidden(a.app.clone()).await, (true, 0));
+    let code = a.call("createFriendInvite", json!({ "maxUses": 1, "expiresInSeconds": 3600 })).await["code"].as_str().unwrap().to_string();
+    assert!(declined_crypto::Invite::decode(&code).unwrap().relays.is_empty(), "aucune adresse de ce PC dans le code");
+}
+
+/// Entrée dans un serveur : chacun voit l'autre en ligne, une réponse prévient, et la boîte de réception s'en souvient.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newcomer_is_online_and_replies_ping() {
+    let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
+    let srv = a.call("createServer", json!({ "name": "Bande", "template": "none" })).await;
+    let sid = srv["id"].as_str().unwrap().to_string();
+    join(&a, &b, &sid).await;
+    until("Alice voit Bob en ligne", || async { a.user(&b.id).await["status"] == "online" }).await;
+    until("Bob voit Alice en ligne", || async { b.user(&a.id).await["status"] == "online" }).await;
+    let chan = a.call("listServers", json!({})).await[0]["channels"].as_array().unwrap().iter().find(|c| c["kind"] == "text").unwrap()["id"].as_str().unwrap().to_string();
+    let first = b.say(&chan, "une question").await;
+    until("reçue", || async { a.texts(&chan).await.contains(&"une question".to_string()) }).await;
+    for (text, ping) in [("sans prévenir", false), ("en prévenant", true)] {
+        a.call("sendMessage", json!({ "channelId": chan, "content": text, "filePaths": [], "replyTo": first, "replyMention": ping })).await;
+    }
+    until("réponses", || async { b.texts(&chan).await.len() >= 3 }).await;
+    let seen: Vec<_> = b.messages(&chan).await.into_iter().filter(|m| m["mentionsMe"] == true).map(|m| m["content"].clone()).collect();
+    assert_eq!(seen, ["en prévenant"]);
+    b.call("lock", json!({})).await;
+    b.call("unlock", json!({ "password": PW })).await;
+    let inbox = b.call("listMentions", json!({})).await;
+    assert_eq!(inbox.as_array().unwrap().len(), 1);
+    assert_eq!(inbox[0]["content"], "en prévenant");
 }

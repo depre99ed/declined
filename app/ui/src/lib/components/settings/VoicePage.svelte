@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Notice from "../ui/Notice.svelte";
   import { core } from "../../state/core.svelte";
   import Button from "../ui/Button.svelte";
   import Select from "../ui/Select.svelte";
@@ -123,6 +124,7 @@
     onchange={(v) => core.setSettings({ pushToTalk: v })}
   />
   {#if s.pushToTalk}
+    {#if !s.pushToTalkKey}<Notice tone="warning">Choisis une touche. En attendant, ton micro s'ouvre quand tu parles.</Notice>{/if}
     <Row label="Touche" stack>
       {#snippet control()}<KeyRecorder label="Touche pour parler" value={s.pushToTalkKey} onchange={(v) => core.setSettings({ pushToTalkKey: v })} />{/snippet}
     </Row>

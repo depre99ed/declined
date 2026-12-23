@@ -61,6 +61,9 @@ class NavStore {
       if (this.back.length > 50) this.back.shift();
       this.forward = [];
     }
+    // Une recherche appartient à son serveur ou à sa conversation : ailleurs, le champ repart vide.
+    const place = (x: Route) => (x.view === "server" ? x.serverId : x.view === "dm" ? x.dmId : null);
+    if (place(r) !== place(this.route)) this.searchText = "";
     this.route = r;
     this.openThread = null;
     this.searchOpen = false;

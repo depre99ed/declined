@@ -63,15 +63,18 @@ export async function openScreen(id: string, size: ScreenSize, audio: boolean): 
   const received = (e: SharedEvent) => {
     if (e.additionalData?.for !== "capture" || e.additionalData.take !== take) return;
     buffer = e.getBuffer();
+    new Uint32Array(buffer, 0, 3).fill(0); // images annoncées avant l'arrivée de la mémoire : leurs places sont libres
     h.removeEventListener("sharedbufferreceived", received);
   };
   h.addEventListener("sharedbufferreceived", received);
 
-  /** `gone` : la fenêtre partagée s'est fermée. Une piste arrêtée ici ne le dit pas d'elle-même. */
-  const stop = (gone: boolean) => {
+  /** `gone` : pourquoi le partage s'est arrêté tout seul. Une piste arrêtée ici ne le dit pas d'elle-même. */
+  const stop = (gone: string | null) => {
     if (done) return;
     done = true;
     if (stopCurrent === quit) stopCurrent = null;
+    // Avant de fermer la piste, qui s'annoncerait finie sans dire pourquoi.
+    if (gone) video.dispatchEvent(new CustomEvent("ended", { detail: gone }));
     h.removeEventListener("sharedbufferreceived", received);
     void invoke("capture_stop", { take });
     void vw.close().catch(() => {});
@@ -79,15 +82,14 @@ export async function openScreen(id: string, size: ScreenSize, audio: boolean): 
     for (const t of [video, sound]) if (t) MediaStreamTrack.prototype.stop.call(t);
     if (buffer) h.releaseBuffer(buffer);
     buffer = null;
-    if (gone) video.dispatchEvent(new Event("ended"));
   };
-  const quit = () => stop(false);
+  const quit = () => stop(null);
   // L'appel arrête un partage en arrêtant ses pistes, comme pour une caméra.
   video.stop = quit;
 
   const frames = new Channel<[number, number, number]>();
   frames.onmessage = ([slot, w, hgt]) => {
-    if (slot === END) return stop(true);
+    if (slot === END) return stop(w ? `Ton partage s'est arrêté : Windows a coupé la capture (code ${(hgt >>> 0).toString(16).toUpperCase()}).` : id.startsWith("w:") ? "Ton partage s'est arrêté : la fenêtre s'est fermée." : "Ton partage s'est arrêté : cet écran n'est plus disponible.");
     if (done || !buffer) return;
     const flags = new Uint32Array(buffer, 0, 3);
     const data = new Uint8Array(buffer, HEAD + slot * SLOT, (w * hgt * 3) / 2);
@@ -115,7 +117,7 @@ export async function openScreen(id: string, size: ScreenSize, audio: boolean): 
   try {
     ok = await invoke<boolean>("capture_start", { take, id, ...size, audio, frames, samples });
   } catch (e) {
-    stop(false);
+    stop(null);
     throw e instanceof Error ? e : new Error(String(e));
   }
   if (done) throw new Error("Cette fenêtre s'est fermée. Choisis-en une autre.");

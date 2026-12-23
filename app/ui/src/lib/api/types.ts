@@ -60,6 +60,36 @@ export interface CustomDecoration {
   image: BlobRef;
 }
 
+export interface Diagnostics {
+  deviceId: string;
+  fingerprint: string;
+  sockets: string[];
+  localAddresses: string[];
+  homeRelays: string[];
+  hidden: boolean;
+  tor: boolean;
+  state: ConnectionState;
+  uptimeSeconds: number;
+  databaseBytes: number;
+  filesBytes: number;
+  people: { userId: Id; online: boolean; path: "direct" | "relay" | "tor" | "other" | null; address: string | null; rttMs: number | null; waiting: number; deposited: number; mailbox: boolean }[];
+}
+export interface JournalLine {
+  at: Millis;
+  level: "ERROR" | "WARN" | "INFO" | "DEBUG" | "TRACE";
+  from: string;
+  text: string;
+}
+
+export type CueName =
+  | "message" | "mention" | "friend" | "ring_in" | "ring_out" | "join" | "leave" | "hangup" | "mute" | "unmute"
+  | "deafen" | "undeafen" | "stream_start" | "stream_stop" | "launch" | "lock" | "unlock";
+export interface CueSound {
+  cue: CueName;
+  name: string;
+  data: string; // Ogg Opus en base64
+}
+
 // ---------- Moi et les autres ----------
 export interface Me {
   userId: Id;
@@ -533,6 +563,26 @@ export interface Settings {
   inputVolume: number; // 0..2
   outputVolume: number; // 0..2
   soundboardVolume: number; // 0..1, 0 = table de sons coupée
+  /** Aperçu de mon partage (une image par minute) chez ceux de l'appel qui ne le regardent pas. Défaut faux. */
+  screenPreviews: boolean;
+  micMuted: boolean; // un redémarrage ne rouvre jamais un micro coupé
+  deafened: boolean;
+  setupDone: boolean; // premier lancement terminé
+  // Menu « Avancé » (0 : l'appli décide)
+  voiceBitrate: number; // bit/s, 16 000 à 128 000
+  voiceCopies: number; // 1 à 4
+  voiceDelayMin: number; // ms, 0 à 180
+  autoGain: boolean;
+  videoCodec: "auto" | "h264" | "vp9" | "vp8";
+  videoHardware: boolean;
+  cameraHeight: number;
+  cameraFps: number;
+  udpPort: number;
+  mailboxSeconds: number;
+  parallelDownloads: number;
+  offlineFileMaxMb: number;
+  restInBackground: boolean;
+  animations: boolean;
   recentEmojis: string[]; // caractère Unicode, ou « c:<id> » pour un emoji personnalisé
   /** Traitement local du micro (lib/call/denoise). Défaut « strong ». */
   noiseSuppression: "off" | "standard" | "strong";

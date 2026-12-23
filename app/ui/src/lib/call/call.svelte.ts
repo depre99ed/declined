@@ -5,7 +5,7 @@ import { isTauri } from "../api";
 import { core, errorText } from "../state/core.svelte";
 import { nav } from "../state/nav.svelte";
 import { ui } from "../state/ui.svelte";
-import { SCREEN_PRESETS, type ScreenQuality } from "./codecs";
+import { videoChoice, SCREEN_PRESETS, type ScreenQuality } from "./codecs";
 import { devices } from "./devices.svelte";
 import type { NoiseMode } from "./denoise";
 import { MediaEngine, type Link } from "./engine";
@@ -159,6 +159,7 @@ class CallStore {
     this.withNotice(async () => {
       this.joining = id;
       this.closedNotices = [];
+      if (this.incoming?.dmId === id) this.clearIncoming(); // rejoint par un autre bouton que « Répondre »
       try {
         if (core.call) await core.backend.leaveVoice();
         const session = await connect();
@@ -187,6 +188,7 @@ class CallStore {
 
   /** Démarre ou arrête le moteur selon l'appel vu par le cœur (idempotent). */
   attach(id: T.Id | null) {
+    if (id && this.incoming?.dmId === id) this.clearIncoming(); // on y est : plus rien à décrocher
     if (id === this.attached) return;
     const old = this.engine;
     if (this.attached) sounds.play("hangup");
@@ -350,6 +352,7 @@ class CallStore {
 
   private commitMute(cue: "mute" | "unmute" | "deafen" | "undeafen" | null, deafToo: boolean) {
     this.applyMute();
+    void core.setSettings({ micMuted: ui.micMuted, deafened: ui.deafened });
     if (cue && (core.settings?.notificationSounds !== false || this.channelId)) sounds.play(cue);
     if (!core.call) return;
     const fail = (e: unknown) => ui.toast("error", errorText(e));
@@ -438,7 +441,7 @@ class CallStore {
 
   async toggleFull() {
     try {
-      if (document.fullscreenElement) await document.exitFullscreen();
+      if (this.full) await document.exitFullscreen();
       else {
         // Toute la page, pas seulement la vidéo : sinon les menus s'ouvrent derrière elle.
         await document.documentElement.requestFullscreen();
@@ -501,7 +504,7 @@ class CallStore {
 
   // ---------- Réglages et appareils ----------
   private micOptions(s: T.Settings) {
-    return { deviceId: s.inputDeviceId, echoCancellation: s.echoCancellation, noiseSuppression: s.noiseSuppression, voiceChange: s.voiceChange, autoGainControl: true, volume: s.inputVolume };
+    return { deviceId: s.inputDeviceId, echoCancellation: s.echoCancellation, noiseSuppression: s.noiseSuppression, voiceChange: s.voiceChange, autoGainControl: s.autoGain, volume: s.inputVolume };
   }
 
   async reopenMic() {
@@ -520,14 +523,20 @@ class CallStore {
   applySettings(s: T.Settings) {
     sounds.setSink(s.outputDeviceId);
     sounds.volume = s.outputVolume;
-    const key = JSON.stringify([s.inputDeviceId, s.echoCancellation]);
+    videoChoice.codec = s.videoCodec;
+    videoChoice.hardware = s.videoHardware;
+    videoChoice.previews = s.screenPreviews;
+    videoChoice.camera = { height: s.cameraHeight, fps: s.cameraFps };
+    const key = JSON.stringify([s.inputDeviceId, s.echoCancellation, s.autoGain]);
     const micChanged = key !== this.micKey;
     this.micKey = key;
     const camChanged = this.cameraId !== undefined && this.cameraId !== s.videoDeviceId;
     this.cameraId = s.videoDeviceId;
     const e = this.engine;
     if (!e) return;
-    e.audio.setPushToTalk(s.pushToTalk);
+    // Sans touche choisie, le micro resterait muet sans le dire : la détection de la voix prend le relais.
+    e.audio.setPushToTalk(s.pushToTalk && !!s.pushToTalkKey);
+    e.audio.setVoiceOverride(s.voiceBitrate, s.voiceCopies, s.voiceDelayMin);
     e.audio.setConstant(s.constantCallRate);
     if (!this.ready) return;
     e.audio.setMicVolume(s.inputVolume);
@@ -579,7 +588,8 @@ class CallStore {
 
 export const call = new CallStore();
 document.addEventListener("fullscreenchange", () => {
-  call.full = !!document.fullscreenElement;
+  // L'appel met toute la page en plein écran. Une vidéo reçue s'y met seule : la page ne doit pas se cacher pour elle.
+  call.full = document.fullscreenElement === document.documentElement;
   document.documentElement.toggleAttribute("data-call-full", call.full);
 });
 

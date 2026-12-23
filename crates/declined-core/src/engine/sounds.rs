@@ -161,7 +161,31 @@ pub fn is_sound(b: &[u8]) -> bool {
     b.len() <= MAX_SOUND && b.starts_with(b"OggS") && clean(b).is_ok_and(|c| c == b)
 }
 
+/// Sons de l'appli que chacun peut remplacer chez soi, et leur durée la plus longue (ms).
+pub const CUES: [(&str, u64); 17] = [
+    ("message", 5_000), ("mention", 5_000), ("friend", 5_000), ("ring_in", 30_000), ("ring_out", 30_000), ("join", 5_000), ("leave", 5_000), ("hangup", 5_000),
+    ("mute", 5_000), ("unmute", 5_000), ("deafen", 5_000), ("undeafen", 5_000), ("stream_start", 5_000), ("stream_stop", 5_000), ("launch", 10_000), ("lock", 5_000), ("unlock", 5_000),
+];
+const MAX_CUE: usize = 1 << 20;
+
+/// Son choisi par la personne pour remplacer `cue`. Il ne quitte jamais son PC, sauf dans son fichier de secours.
+pub fn clean_cue(cue: &str, b: &[u8]) -> Res<Vec<u8>> {
+    let (_, max) = CUES.iter().find(|(n, _)| *n == cue).ok_or(Fail::from("Ce son n'existe pas."))?;
+    let (out, _) = rewrite(b, *max)?;
+    if out.len() > MAX_CUE { Err("Ce son est trop lourd : 1 Mio au plus.".into()) } else { Ok(out) }
+}
+
 impl State {
+    /// (son, nom du fichier choisi, contenu)
+    pub fn cues(&self) -> Res<Vec<(String, String, Vec<u8>)>> {
+        Ok(self.store.list_records::<(String, Vec<u8>)>("cue")?.into_iter().map(|(c, (n, b))| (c, n, b)).collect())
+    }
+
+    pub fn set_cue(&self, cue: &str, name: &str, bytes: &[u8]) -> Res<()> {
+        let name: String = name.trim().chars().take(32).collect();
+        Ok(self.store.put_record("cue", cue, &(name, clean_cue(cue, bytes)?))?)
+    }
+
     /// Les règles de la voix : ce qui fait taire quelqu'un fait taire ses sons.
     fn may_play(&self, uid: &str, chan: &str, p: &Peer) -> bool {
         !p.mute && !p.deaf && !p.server_mute && self.grants(uid, chan).has(Permission::Speak)

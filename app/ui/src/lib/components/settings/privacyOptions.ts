@@ -73,7 +73,7 @@ export const GROUPS: PrivacyGroup[] = [
     page: { id: "voice", label: "Voix et vidéo" },
     options: [
       { key: "constantCallRate", label: "Même débit pendant tout l'appel", text: "Un observateur ne peut plus deviner quand tu parles et quand tu te tais.", cost: "Environ 16 Ko par seconde et par personne pendant tout l'appel (60 Mo par heure à deux), même quand tu te tais." },
-      { key: "relayCalls", label: "Cacher ton adresse IP aux autres", text: "En direct, les personnes à qui tu parles peuvent voir ton adresse IP. Avec ce réglage, appels, messages et fichiers passent toujours par le relais, et par Tor s'il est activé.", cost: "Beaucoup plus lent avec Tor : voix en retard, fichiers très longs. Changer ce réglage coupe l'appel en cours." },
+      { key: "relayCalls", label: "Cacher ton adresse IP aux autres", text: "En direct, les personnes à qui tu parles peuvent voir ton adresse IP. Avec ce réglage, appels, messages et fichiers passent toujours par le relais, et par Tor s'il est activé. Sans relais, tu ne peux joindre personne.", cost: "Beaucoup plus lent avec Tor : voix en retard, fichiers très longs. Changer ce réglage coupe l'appel en cours." },
       {
         key: "voiceChange",
         label: "Modifier ma voix",
@@ -125,8 +125,8 @@ export const GROUPS: PrivacyGroup[] = [
         text: "Qui peut t'écrire sans être ton ami. Leur premier message arrive dans les demandes, jamais dans tes conversations.",
         control: "radio",
         choices: [
-          { value: "everyone", label: "Les membres de mes serveurs", text: "Toute personne avec qui tu partages un serveur." },
-          { value: "friends_of_friends", label: "Les amis de mes amis", text: "Il faut au moins un ami en commun." },
+          { value: "everyone", label: "Tout le monde", text: "Toute personne qui a de quoi te joindre, même par un ancien serveur en commun." },
+          { value: "friends_of_friends", label: "Les membres de mes serveurs", text: "Il faut partager un serveur avec toi." },
           { value: "nobody", label: "Personne", text: "Seuls tes amis peuvent t'écrire." },
         ],
       },

@@ -68,11 +68,23 @@ async function build(): Promise<Engine> {
 
 /** Prépare le moteur une seule fois ; un échec n'empêche pas de réessayer. */
 function load(): Promise<Engine> {
+  clearTimeout(idle);
   engine ??= build().catch((e) => {
     engine = null;
     throw e;
   });
   return engine;
+}
+
+// Le moteur et ses poids pèsent une dizaine de Mo : rendus une minute après le dernier appel.
+let used = 0;
+let idle: ReturnType<typeof setTimeout> | undefined;
+function done() {
+  if (--used > 0) return;
+  clearTimeout(idle);
+  idle = setTimeout(() => {
+    if (!used) engine = null;
+  }, 60_000);
 }
 
 const added = new WeakMap<BaseAudioContext, Promise<void>>();
@@ -99,6 +111,8 @@ export async function create(ctx: BaseAudioContext, mode: NoiseMode, test: { for
   let current = mode;
   let light = false;
   let failed = false;
+  let gone = false;
+  used++;
   const fail = (e: unknown) => {
     if (failed) return;
     failed = true;
@@ -126,6 +140,8 @@ export async function create(ctx: BaseAudioContext, mode: NoiseMode, test: { for
     },
     onFailure: null,
     dispose() {
+      if (!gone) done();
+      gone = true;
       failed = true; // plus aucun avis après la fermeture
       d.onFailure = null;
       node.port.postMessage("stop");

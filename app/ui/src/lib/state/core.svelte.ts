@@ -7,6 +7,7 @@ import { ui } from "./ui.svelte";
 import { nav } from "./nav.svelte";
 import { onboarding } from "./onboarding.svelte";
 import { onDoor, onFriendRequest, onMessageForChime } from "./chime";
+import { cues } from "./cues.svelte";
 import { drafts } from "./drafts";
 
 export interface ChannelMessages {
@@ -168,7 +169,15 @@ class CoreStore {
       // Compte tout neuf : aucune trace d'un usage précédent ne doit rester dans les préférences de la fenêtre.
       if (Date.now() - me.createdAt < 60_000) forgetPreferences();
       this.pruneNav();
-      if (!this.ready) onDoor(true);
+      await cues.load().catch(() => {}); // avant le son d'ouverture
+      if (!this.ready) {
+        onDoor(true);
+        ui.micMuted = settings.micMuted;
+        ui.deafened = settings.deafened;
+        if (!settings.setupDone) onboarding.active = true; // fermée avant la fin du premier lancement
+      }
+      // Page rechargée en plein appel : le moteur du son est perdu, on raccroche au lieu d'y rester sans bouton.
+      if (!this.call && Object.values(voice).some((l) => l.some((s) => s.userId === me.userId))) void this.backend.leaveVoice().catch(() => {});
       this.ready = true;
     } catch (e) {
       this.loadError = errorText(e);
@@ -178,6 +187,8 @@ class CoreStore {
   /** Coffre verrouillé ou effacé : plus rien de lisible ne reste en mémoire côté interface. */
   private clear() {
     this.ready = false;
+    cues.clear();
+    void this.backend.journal({ on: false }).catch(() => {}); // le journal ne survit pas au verrouillage
     this.me = null;
     this.users = {};
     this.dms = [];
@@ -683,10 +694,10 @@ class CoreStore {
     }
   }
 
-  async send(channelId: T.Id, content: string, opts: { replyTo?: T.Id; filePaths?: string[]; once?: boolean; voice?: T.VoiceInfo } = {}) {
+  async send(channelId: T.Id, content: string, opts: { replyTo?: T.Id; replyMention?: boolean; filePaths?: string[]; once?: boolean; voice?: T.VoiceInfo } = {}) {
     try {
       this.sending++;
-      const m = await this.backend.sendMessage({ channelId, content, replyTo: opts.replyTo, filePaths: opts.filePaths ?? [], once: opts.once ?? false, voice: opts.voice });
+      const m = await this.backend.sendMessage({ channelId, content, replyTo: opts.replyTo, replyMention: opts.replyMention, filePaths: opts.filePaths ?? [], once: opts.once ?? false, voice: opts.voice });
       void this.sent(m);
       return m;
     } catch (e) {

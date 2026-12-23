@@ -46,7 +46,7 @@ const FILLER: u8 = 16;
 
 /// « Je regarde » est répété toutes les 3 s ; au-delà de ce délai, la personne ne regarde plus.
 const WATCH_LIFE: Duration = Duration::from_secs(10);
-/// Une image clé par minute à ceux qui ne regardent pas un partage : la vignette « Regarder ».
+/// Si la personne qui partage l'a choisi : une image clé par minute à ceux qui ne regardent pas, pour l'aperçu.
 const THUMB_EVERY: Duration = Duration::from_secs(60);
 
 /// Ce qu'une même personne peut faire garder en mémoire, reconnexions comprises : images en cours de
@@ -577,8 +577,9 @@ impl Default for PeerMedia {
 }
 
 impl PeerMedia {
+    /// Un écran ne part que vers quelqu'un qui a cliqué sur « Regarder ». Une caméra part aussi le temps de savoir.
     fn wants(&self, kind: u8) -> bool {
-        !self.watching.known || self.sees(kind)
+        (kind != SCREEN && !self.watching.known) || self.sees(kind)
     }
 
     /// Cette personne a dit, il y a moins de [`WATCH_LIFE`], qu'elle affiche cette vidéo.
@@ -606,6 +607,8 @@ pub struct Hub {
     pub sink: Option<Sink>,
     /// Débit constant demandé : micro coupé, des trames vides partent à la place de la voix.
     constant: bool,
+    /// Montrer un aperçu de mon partage à ceux qui ne le regardent pas.
+    pub previews: bool,
     /// Vérifié à chaque trame : si une liaison directe repasse par un relais, plus aucun média n'y part.
     pub is_direct: fn(&Connection) -> bool,
     order: u64,
@@ -614,7 +617,7 @@ pub struct Hub {
 
 impl Default for Hub {
     fn default() -> Self {
-        Hub { out: None, out_key: None, muted: false, peers: HashMap::new(), sink: None, constant: false, is_direct: direct, order: 0, asked: [None; 2] }
+        Hub { out: None, out_key: None, muted: false, peers: HashMap::new(), sink: None, constant: false, previews: false, is_direct: direct, order: 0, asked: [None; 2] }
     }
 }
 
@@ -681,6 +684,14 @@ impl Hub {
         }
     }
 
+    /// Fin de mon partage : « je regarde » ne vaut que pour lui, jamais pour le suivant.
+    pub fn share_over(&mut self) {
+        for p in self.peers.values_mut() {
+            p.watching.at[SCREEN as usize - 1] = None;
+            p.lanes[SCREEN as usize - 1].thumb = None;
+        }
+    }
+
     fn seal(&mut self, frame: &[u8]) -> Option<Bytes> {
         self.out.as_mut()?.encrypt_frame(frame).ok().map(Bytes::from)
     }
@@ -701,7 +712,7 @@ impl Hub {
             let lane = &mut p.lanes[i];
             if !wants {
                 lane.broken = true;
-                if !(kind == SCREEN && key && lane.thumb.is_none_or(|t| now - t > THUMB_EVERY)) {
+                if !(kind == SCREEN && self.previews && key && lane.thumb.is_none_or(|t| now - t > THUMB_EVERY)) {
                     continue;
                 }
                 lane.thumb = Some(now);
@@ -1227,10 +1238,40 @@ mod tests {
         attach(hb, &ua, cb.clone());
         pause().await;
         assert!(!look(), "dans l'appel sans regarder : pas spectateur");
+        // Et rien de l'écran ne lui parvient, ni image ni son, avant son clic.
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let g = got.clone();
+        hb.lock().unwrap().sink = Some(Arc::new(move |f| g.lock().unwrap().push(f[32])));
+        let screen = || {
+            for kind in [SCREEN, SCREEN_AUDIO] {
+                let mut f = vec![0u8; HEAD + 40];
+                (f[0], f[1]) = (kind, 1);
+                ha.lock().unwrap().send(&f, &rt);
+            }
+        };
+        let seen = || std::mem::take(&mut *got.lock().unwrap()).into_iter().filter(|k| *k == SCREEN || *k == SCREEN_AUDIO).count();
+        screen();
+        pause().await;
+        assert_eq!(seen(), 0, "aucune image avant « Regarder »");
+        ha.lock().unwrap().previews = true;
+        screen();
+        screen();
+        pause().await;
+        assert_eq!(seen(), 1, "aperçu choisi : une seule image, sans le son");
+        ha.lock().unwrap().previews = false;
         say(hb, WATCH, &ua);
         say(hb, WATCH, &ua);
         pause().await;
         assert!(look(), "arrivée");
+        screen();
+        pause().await;
+        assert_eq!(seen(), 2, "image et son après le clic");
+        ha.lock().unwrap().share_over();
+        screen();
+        pause().await;
+        assert_eq!(seen(), 0, "un nouveau partage ne va pas à l'ancien spectateur");
+        say(hb, WATCH, &ua);
+        pause().await;
         assert_eq!(ha.lock().unwrap().peers.len(), 1);
         say(hb, UNWATCH, &ua);
         pause().await;

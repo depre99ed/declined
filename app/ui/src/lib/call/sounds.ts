@@ -21,6 +21,8 @@ class Sounds {
   private ctx: AudioContext | null = null;
   private cache = new Map<string, Promise<AudioBuffer>>();
   private ringing: { src?: AudioBufferSourceNode; out: GainNode } | null = null;
+  /** Sons choisis par la personne, à la place des nôtres. */
+  private own = new Map<string, ArrayBuffer>();
   private idle: ReturnType<typeof setTimeout> | null = null;
   private sink = "";
   volume = 1;
@@ -45,20 +47,28 @@ class Sounds {
     return this.ctx;
   }
 
+  setOwn(list: { cue: string; data: string }[]) {
+    for (const k of this.own.keys()) this.cache.delete(k);
+    this.own = new Map(list.filter((c) => c.data).map((c) => [c.cue, Uint8Array.from(atob(c.data), (x) => x.charCodeAt(0)).buffer]));
+    for (const k of this.own.keys()) this.cache.delete(k);
+  }
+
   private load(ctx: AudioContext, name: string) {
     let b = this.cache.get(name);
     if (!b) {
-      b = bytes(name).then((x) => ctx.decodeAudioData(x));
+      const own = this.own.get(name);
+      b = (own ? Promise.resolve(own.slice(0)) : bytes(name)).then((x) => ctx.decodeAudioData(x));
       b.catch(() => this.cache.delete(name));
       this.cache.set(name, b);
     }
     return b;
   }
 
+  /** `loop` : fin de la boucle en secondes, 0 pour tout le son. */
   private async start(name: string, out: GainNode, loop?: number) {
     const ctx = out.context as AudioContext;
     const src = new AudioBufferSourceNode(ctx, { buffer: await this.load(ctx, name) });
-    if (loop) Object.assign(src, { loop: true, loopStart: 0, loopEnd: loop });
+    if (loop !== undefined) Object.assign(src, { loop: true, loopStart: 0, loopEnd: loop });
     src.connect(out);
     src.start();
     return src;
@@ -99,6 +109,30 @@ class Sounds {
     };
   }
 
+  /** Écoute dans les paramètres ; rend de quoi l'arrêter. */
+  hear(name: string, onend: () => void): () => void {
+    const ctx = this.open();
+    const out = new GainNode(ctx, { gain: Math.min(1, this.volume) });
+    out.connect(ctx.destination);
+    let stopped = false;
+    let src: AudioBufferSourceNode | null = null;
+    this.start(name, out).then(
+      (s) => {
+        src = s;
+        s.onended = () => {
+          out.disconnect();
+          onend();
+        };
+        if (stopped) s.stop();
+      },
+      () => onend(),
+    );
+    return () => {
+      stopped = true;
+      src?.stop();
+    };
+  }
+
   ring(kind: "incoming" | "outgoing") {
     this.stopRing();
     try {
@@ -107,7 +141,7 @@ class Sounds {
       mine.out.connect(ctx.destination);
       this.ringing = mine;
       const name = kind === "incoming" ? "ring_in" : "ring_out";
-      this.start(name, mine.out, LOOP[name]).then(
+      this.start(name, mine.out, this.own.has(name) ? 0 : LOOP[name]).then(
         (s) => {
           mine.src = s;
           if (this.ringing !== mine) s.stop(); // raccroché pendant le décodage

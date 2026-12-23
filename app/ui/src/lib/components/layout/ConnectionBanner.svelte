@@ -1,26 +1,45 @@
 <!-- Fine barre colorée sous la barre de titre (comme les bandeaux de connexion de Discord). -->
 <script lang="ts">
   import { core } from "../../state/core.svelte";
+  import { openUserSettings } from "../../open";
   import { WifiOff, CloudOff, LoaderCircle } from "../../icons";
   // Tor a sa propre ligne, plus discrète (TorLine).
+  // Sans relais : seul le réseau de la maison est possible, et rien du tout si l'adresse est cachée.
+  const none = $derived(!!core.settings && !core.settings.relays.length);
+  const alone = $derived(none && !!core.settings?.relayCalls);
+  const local = $derived(none && !alone && core.friends().length > 0 && !core.friends().some((f) => f.status !== "offline"));
+  let hidden = $state(false);
   const viaTor = $derived(!!core.settings?.torEnabled && core.tor.status !== "ready");
   // Tor coupé alors que mon relais n'est joignable que par lui : rien ne peut partir, et ce n'est pas une panne.
   const needsTor = $derived(core.onlyThroughTor && !core.settings?.torEnabled);
-  const state = $derived(viaTor && core.connection !== "offline" ? "online" : core.connection);
+  const link = $derived(viaTor && core.connection !== "offline" ? "online" : core.connection);
 </script>
 
-{#if needsTor}
+{#if alone}
+  <div class="banner relay_unreachable" role="status">
+    <CloudOff size={16} />
+    <span>Ton adresse est cachée et tu n'as pas de relais : tu ne peux joindre personne.</span>
+    <button type="button" onclick={() => openUserSettings("network", "relais")}>Ajouter un relais</button>
+  </div>
+{:else if local && !hidden}
+  <div class="banner local" role="status">
+    <CloudOff size={16} />
+    <span>Sans relais, tu ne joins que les PC de ton réseau.</span>
+    <button type="button" onclick={() => openUserSettings("network", "relais")}>Ajouter un relais</button>
+    <button type="button" onclick={() => (hidden = true)}>Masquer</button>
+  </div>
+{:else if needsTor}
   <div class="banner relay_unreachable" role="status">
     <CloudOff size={16} />
     <span>Tor est coupé, et ton relais n'est joignable que par lui : tu ne peux joindre personne.</span>
     <button type="button" onclick={() => core.setSettings({ torEnabled: true, ...(core.settings?.ghostMode ? {} : { hideTor: false }) })}>Réactiver Tor</button>
   </div>
-{:else if state !== "online"}
-  <div class="banner {state}" role="status" aria-live="polite">
-    {#if state === "offline"}
+{:else if link !== "online"}
+  <div class="banner {link}" role="status" aria-live="polite">
+    {#if link === "offline"}
       <WifiOff size={16} />
       <span>Ton relais ne répond pas. Vérifie ta connexion Internet : tes messages partiront dès son retour.</span>
-    {:else if state === "relay_unreachable"}
+    {:else if link === "relay_unreachable"}
       <CloudOff size={16} />
       <span>Relais injoignable : seules les connexions directes fonctionnent. Les messages aux personnes hors ligne attendront.</span>
     {:else}
@@ -56,6 +75,11 @@
   }
   .relay_unreachable {
     background: #a66a00;
+  }
+  .local {
+    background: var(--bg-elevated);
+    border-bottom: 1px solid var(--line);
+    color: var(--text-normal);
   }
   .connecting {
     background: var(--accent);

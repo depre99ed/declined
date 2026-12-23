@@ -618,8 +618,16 @@ export class AudioEngine {
   setPeers(n: number) {
     this.hasPeers = n > 0;
   }
+  /** Choix de la personne dans le menu « Avancé » ; 0 : celui du cœur. */
+  private own = { bps: 0, copies: 0, floor: 0 };
+  setVoiceOverride(bps: number, copies: number, floor: number) {
+    this.own = { bps, copies, floor };
+    for (const r of this.receivers.values()) r.jitter.delay.floor(floor);
+  }
   /** Débit et copies décidés par le cœur (pertes constatées chez les autres, place disponible). */
   setVoicePlan(bps: number, copies: number) {
+    bps = this.own.bps || bps;
+    copies = this.own.copies || copies;
     this.micSender.setBitrate(bps);
     this.micSender.copies = copies;
     this.screenSender.copies = Math.min(1, copies);
@@ -723,6 +731,7 @@ export class AudioEngine {
     }
     if (!r) {
       r = new AudioReceiver(key, this.output.port);
+      r.jitter.delay.floor(this.own.floor);
       this.receivers.set(key, r);
       this.output.port.postMessage({ t: "gain", id: r.id, v: this.volumes.get(key) ?? 1 });
     }

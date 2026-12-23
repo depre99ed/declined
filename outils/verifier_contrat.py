@@ -33,12 +33,15 @@ for m in methods:
 block = types[types.index("export interface Settings {"):]
 fields = re.findall(r"^  (\w+)\??:", block[: block.index("\n}")], re.M)
 snake = lambda s: re.sub(r"([A-Z])", lambda m: "_" + m.group(1).lower(), s)
+explained = (UI / "lib/components/settings/allSettings.ts").read_text("utf-8")
 for f in fields:
     if f"pub {snake(f)}:" not in model:
         print(f"RÉGLAGE    {f} : absent du moteur"); bad += 1
     uses = [p for p, t in code.items() if re.search(rf"\b{f}\b", t)]
     in_pages = any("settings" in p.parts for p in uses)
     effect = any("settings" not in p.parts for p in uses) or len(re.findall(rf"\.{snake(f)}\b", core_rs)) > 0
+    if f"  {f}:" not in explained:
+        print(f"RÉGLAGE    {f} : sans explication dans « Tous les réglages »"); bad += 1
     if not in_pages and f not in ("relays", "callVolumes", "recentEmojis"):
         print(f"RÉGLAGE    {f} : pas dans les paramètres"); bad += 1
     if not effect:

@@ -74,6 +74,9 @@ export class VideoSender {
   private nextDue = 0;
   private last: VideoFrame | null = null;
   private banned = new Set<string>();
+  /** Dernière panne de l'encodeur, et moment où l'on peut réessayer. */
+  private failedAt = -1e9;
+  private retryAt = 0;
   private configuring = false;
   private stopped = false;
   private receivers = 0;
@@ -167,11 +170,14 @@ export class VideoSender {
     return (this.plan = p);
   }
 
-  /** Rien n'est encodé si personne ne regarde (sauf la vignette) ou si la liaison n'a plus de place. */
+  /** Aperçu pour ceux qui ne regardent pas : au choix de la personne qui partage. */
+  previews = false;
+
+  /** Rien n'est encodé si personne ne regarde (sauf cet aperçu) ou si la liaison n'a plus de place. */
   private wanted(now: number): boolean {
     if (!this.receivers) return false;
     if (!this.grant || (this.grant.viewers && this.grant.bps)) return true;
-    if (this.kind === "screen" && !this.grant.viewers && now - this.lastKey > THUMB_EVERY_MS) {
+    if (this.previews && this.kind === "screen" && !this.grant.viewers && now - this.lastKey > THUMB_EVERY_MS) {
       this.wantKey = true;
       return true;
     }
@@ -185,7 +191,7 @@ export class VideoSender {
   }
 
   private async encode(f: VideoFrame, now: number) {
-    if (this.configuring) {
+    if (this.configuring || now < this.retryAt) {
       f.close();
       return;
     }
@@ -230,6 +236,12 @@ export class VideoSender {
       const config = await pickEncoder(this.kind, size.width, size.height, p, this.text, this.banned);
       if (this.stopped) return false;
       if (!config) {
+        if (this.stats.encoded) {
+          // Il marchait : la carte graphique a décroché (jeu qui se lance, pilote relancé). On les réessaie tous bientôt.
+          this.banned.clear();
+          this.retryAt = performance.now() + 1000;
+          return false;
+        }
         this.stop();
         this.onDead();
         return false;
@@ -238,9 +250,11 @@ export class VideoSender {
       const enc = new VideoEncoder({
         output: (chunk, meta) => this.output(chunk, meta),
         error: () => {
-          // Cet encodeur a échoué en route (pilote…) : on l'écarte et on passe au suivant.
+          // Échec en route : une première panne peut être passagère, on reprend le même ; s'il recommence, au suivant.
           if (this.enc === enc) {
-            this.banned.add(banKey(config));
+            const now = performance.now();
+            if (!this.stats.encoded || now - this.failedAt < 5000) this.banned.add(banKey(config));
+            this.failedAt = now;
             this.enc = null;
             this.wantKey = true;
             this.lastKey = -1e9;

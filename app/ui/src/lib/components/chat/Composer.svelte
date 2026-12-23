@@ -43,6 +43,8 @@
   let text = $state(saved?.text ?? "");
   let files = $state.raw<LocalFile[]>(saved?.files ?? []);
   if (saved?.replyTo) ctx.replyTo = saved.replyTo;
+  /** Trop gros pour la boîte aux lettres : seulement si les deux PC sont allumés. */
+  const heavy = $derived(files.filter((f) => (f.size ?? 0) > (core.settings?.offlineFileMaxMb ?? 1024) * 1024 ** 2));
   const risky = $derived(files.filter((f) => mayHideData(f.name)));
   let ta = $state<HTMLTextAreaElement>();
   let root = $state<HTMLDivElement>();
@@ -219,13 +221,14 @@
       return;
     }
     const going = { ...draft(), text: raw };
+    const replyMention = ctx.replyMention;
     const content = encode(raw, map);
     text = "";
     files = [];
     ctx.replyTo = null;
     once = false;
     map.clear();
-    const m = await core.send(ctx.channelId, content, { replyTo: going.replyTo?.id, filePaths: going.files.map((f) => f.path), once: going.once });
+    const m = await core.send(ctx.channelId, content, { replyTo: going.replyTo?.id, replyMention, filePaths: going.files.map((f) => f.path), once: going.once });
     if (!m) {
       if (core.ready) drafts.giveBack(ctx.channelId, going);
     } else if (isTauri) going.files.forEach((f) => releaseFile(f.path)); // (la démonstration les affiche encore)
@@ -432,6 +435,9 @@
           </li>
         {/each}
       </ul>
+      {#if heavy.length}
+        <p class="hidden-data">{heavy.length > 1 ? "Certains fichiers sont trop gros" : `« ${heavy[0].name} » est trop gros`} pour attendre sur un relais. Le message arrivera quand même, et le fichier suivra quand vous serez connectés en même temps.</p>
+      {/if}
       {#if risky.length}
         <p class="hidden-data">{risky.length > 1 ? "Certains de ces fichiers peuvent" : `« ${risky[0].name} » peut`} contenir un nom, une date ou un lieu que l'appli ne sait pas effacer.</p>
       {/if}

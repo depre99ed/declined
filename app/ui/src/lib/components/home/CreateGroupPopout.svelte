@@ -11,8 +11,8 @@
   import EmptyState from "../ui/EmptyState.svelte";
 
   const MAX = 19;
-  let { onclose, addTo }: { onclose: () => void; addTo?: string } = $props();
-  const existing = $derived(addTo ? (core.dm(addTo)?.memberIds ?? []) : []);
+  let { onclose, addTo, withIds = [] }: { onclose: () => void; addTo?: string; /** Déjà dans la conversation d'où l'on part : elles seront du groupe. */ withIds?: string[] } = $props();
+  const existing = $derived(addTo ? (core.dm(addTo)?.memberIds ?? []) : withIds);
   let query = $state("");
   let picked = $state<string[]>([]);
   let busy = $state(false);
@@ -32,7 +32,7 @@
       if (addTo) {
         await core.backend.addToGroupDm({ dmId: addTo, userIds: picked });
       } else {
-        const dm = await core.backend.createGroupDm({ userIds: picked });
+        const dm = await core.backend.createGroupDm({ userIds: [...withIds, ...picked] });
         if (!core.dm(dm.id)) core.dms.unshift(dm);
         nav.openDm(dm.id);
       }

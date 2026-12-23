@@ -9,6 +9,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const THUMB: (i32, i32) = (320, 180);
@@ -42,6 +43,40 @@ pub fn find(id: &str) -> Option<Target> {
         "w" => windows().into_iter().find(|w| w.0 as isize == n).map(Target::Window),
         _ => None,
     }
+}
+
+/// Nom de l'écran pour Windows (`\\.\DISPLAY1`), qui reste le même quand son numéro change.
+pub fn screen_name(t: &Target) -> Option<String> {
+    match t {
+        Target::Screen(m) => monitor(*m).map(|i| String::from_utf16_lossy(&i.szDevice)),
+        Target::Window(_) => None,
+    }
+}
+
+pub fn screen_named(name: &str) -> Option<Target> {
+    monitors().into_iter().find(|m| monitor(*m).is_some_and(|i| String::from_utf16_lossy(&i.szDevice) == name)).map(Target::Screen)
+}
+
+/// La même fenêtre, même réduite entre-temps.
+pub fn still_there(id: &str) -> Option<Target> {
+    let w = HWND(id.strip_prefix("w:")?.parse::<isize>().ok()? as *mut _);
+    // SAFETY: simple question à Windows.
+    unsafe { IsWindow(Some(w)) }.as_bool().then_some(Target::Window(w))
+}
+
+/// Ce qui, en changeant, oblige à reprendre la capture d'un écran : numéro, place, définition, jeu en plein écran exclusif.
+pub fn look(t: &Target) -> Option<(isize, [i32; 4], bool)> {
+    let Target::Screen(m) = t else { return None };
+    let r = monitor(*m)?.monitorInfo.rcMonitor;
+    // SAFETY: simple question à Windows.
+    let game = unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN);
+    Some((m.0 as isize, [r.left, r.top, r.right, r.bottom], game))
+}
+
+fn monitor(m: HMONITOR) -> Option<MONITORINFOEXW> {
+    let mut i = MONITORINFOEXW { monitorInfo: MONITORINFO { cbSize: size_of::<MONITORINFOEXW>() as u32, ..Default::default() }, ..Default::default() };
+    // SAFETY: structure de la taille annoncée.
+    unsafe { GetMonitorInfoW(m, (&raw mut i).cast()) }.as_bool().then_some(i)
 }
 
 pub fn list() -> Vec<Source> {

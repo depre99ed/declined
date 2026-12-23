@@ -107,7 +107,33 @@ impl State {
     // ------------------------------------------------------------ écrire
 
     /// Crée une opération, l'applique ici et l'envoie à tous ceux qui voient la conversation.
+    ///
+    /// Le message et son envoi sont écrits d'un bloc : si le disque refuse, il n'en reste rien et on le dit.
     pub fn publish(&mut self, chan: &str, kind: MsgOpKind) -> Res<String> {
+        if self.store.in_block() {
+            return self.publish_now(chan, kind);
+        }
+        let seq = self.out_seq;
+        self.store.take_failure();
+        self.store.begin().map_err(|_| Fail::from(NOT_SAVED))?;
+        let r = self.publish_now(chan, kind);
+        if !self.store.take_failure() && self.store.commit().is_ok() {
+            return r;
+        }
+        self.store.abort();
+        self.logs.clear(); // relus depuis le disque
+        for q in self.outbox.values_mut() {
+            q.retain(|i| i.seq <= seq);
+        }
+        self.outbox.retain(|_, q| !q.is_empty());
+        if let Ok(id) = r {
+            self.delivered.remove(&id);
+            self.emit(CoreEvent::MessageDeleted { channel_id: chan.into(), message_id: id });
+        }
+        Err(NOT_SAVED.into())
+    }
+
+    fn publish_now(&mut self, chan: &str, kind: MsgOpKind) -> Res<String> {
         let scope = self.scope(chan)?;
         if let Some(d) = self.dms.get(&scope.space) {
             let peer = d.peer.clone();
@@ -165,16 +191,21 @@ impl State {
     }
 
     pub fn send_message(&mut self, chan: &str, content: &str, reply_to: Option<String>, attachments: Vec<AttachmentMeta>) -> Res<Message> {
-        self.send_message_as(chan, content, reply_to, attachments, false)
+        self.send_message_as(chan, content, reply_to, attachments, false, false)
     }
 
     /// `once` : lecture unique.
-    pub fn send_message_as(&mut self, chan: &str, content: &str, reply_to: Option<String>, attachments: Vec<AttachmentMeta>, once: bool) -> Res<Message> {
+    pub fn send_message_as(&mut self, chan: &str, content: &str, reply_to: Option<String>, attachments: Vec<AttachmentMeta>, once: bool, ping: bool) -> Res<Message> {
         // La durée la plus courte gagne : celle de la conversation, la mienne, ou sept jours pour une
         // lecture unique que quelqu'un n'ouvrirait jamais.
         let ttl = [self.chan_ttl(chan), self.settings.my_messages_expire, once.then_some(7 * 86_400)].into_iter().flatten().min();
         self.check_slowmode(chan)?;
-        let (mentions, everyone) = parse_mentions(content);
+        let (mut mentions, everyone) = parse_mentions(content);
+        // Répondre en prévenant la personne citée vaut une mention, sans l'écrire dans le texte.
+        if let Some(r) = reply_to.as_ref().filter(|_| ping) {
+            let author = self.log(chan).get(r).map(|m| m.author.clone());
+            mentions.extend(author.filter(|a| *a != self.me && !mentions.contains(a) && ids::valid_uid(a)));
+        }
         let id = self.publish(
             chan,
             MsgOpKind::Post {
@@ -201,6 +232,23 @@ impl State {
             None => self.spaces.get(&space)?.log.state().channels.get(&parent)?.ephemeral_seconds,
         }
         .map(|t| t.clamp(5, MAX_TTL))
+    }
+
+    /// Dernières mentions, dans tous mes serveurs, ouverts ou non dans l'interface.
+    pub fn recent_mentions(&mut self) -> Vec<Message> {
+        const LOOK: usize = 300;
+        let chans: Vec<String> = self.chans.iter().filter(|(c, r)| self.spaces.contains_key(&r.space) && !self.is_hidden(c)).map(|(c, _)| c.clone()).collect();
+        let me = self.me.clone();
+        let mut found = Vec::new();
+        for c in chans {
+            if !self.grants(&me, &c).has(Permission::ReadHistory) {
+                continue;
+            }
+            found.extend(self.log(&c).messages().rev().take(LOOK).filter(|m| m.author != me && (m.mention_everyone || m.mentions.contains(&me))).map(|m| (m.at, c.clone(), m.id.clone())));
+        }
+        found.sort_by(|a, b| b.0.cmp(&a.0));
+        found.truncate(30);
+        found.into_iter().filter_map(|(_, c, id)| self.view_message(&c, &id)).collect()
     }
 
     pub fn check_slowmode(&mut self, chan: &str) -> Res<()> {

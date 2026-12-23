@@ -14,6 +14,7 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::WebviewWindow;
 use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Environment12, ICoreWebView2SharedBuffer, ICoreWebView2_17, COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_WRITE};
 use windows::core::{Interface, Result, HSTRING};
+use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem};
 use windows::Graphics::DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat};
 use windows::Win32::Foundation::{HMODULE, HWND, RECT};
@@ -32,12 +33,17 @@ const MAX: (u32, u32) = (2560, 1440);
 /// NV12 : un octet et demi par point. Un écran vertical garde la même surface.
 const SLOT: usize = (MAX.0 * MAX.1 * 3 / 2) as usize;
 
-/// Message envoyé à la page : [place, largeur, hauteur], ou [`END`, 0, 0] quand la source a disparu.
+/// Message envoyé à la page : [place, largeur, hauteur], ou [`END`, 0, 0] quand la source a disparu, ou encore
+/// [`END`, 1, code Windows] quand la capture a échoué pour de bon.
 type Tick = [u32; 3];
 const END: u32 = 999;
 /// Écran immobile : une image par seconde suffit.
 const STILL: Duration = Duration::from_secs(1);
-const GONE_AFTER: Duration = Duration::from_secs(10);
+/// Un jeu qui se lance peut figer la page un bon moment : elle n'est perdue qu'après une minute.
+const GONE_AFTER: Duration = Duration::from_secs(60);
+/// Lancer un jeu en plein écran change la définition de l'écran et peut faire décrocher la carte graphique : on
+/// recommence la capture aussi longtemps avant d'abandonner.
+const INSIST: Duration = Duration::from_secs(30);
 
 struct Running {
     /// Numéro donné par la page : arrêter un ancien partage ne touche pas au suivant.
@@ -190,7 +196,74 @@ impl Scaler {
     }
 }
 
-fn film(target: &sources::Target, shared: &Shared, stop: &AtomicBool, want: &[AtomicU32; 3], tick: &Channel<Tick>, on_ready: impl FnOnce()) -> Result<()> {
+/// Pourquoi une prise s'est terminée sans erreur.
+enum After {
+    /// Partage arrêté, ou page partie.
+    Stopped,
+    /// La fenêtre s'est fermée, ou l'écran a été débranché.
+    Gone,
+    /// L'écran vient de changer (définition, plein écran d'un jeu) : reprendre la capture à neuf.
+    Again,
+}
+
+/// Filme jusqu'à l'arrêt demandé, en reprenant tout seul après un changement d'écran ou une panne passagère.
+fn film(id: &str, target: sources::Target, shared: &Shared, stop: &AtomicBool, want: &[AtomicU32; 3], tick: &Channel<Tick>, on_ready: impl FnOnce()) -> Result<()> {
+    let screen = sources::screen_name(&target);
+    let mut ready = Some(on_ready);
+    let mut target = Some(target);
+    let begun = Instant::now();
+    let mut good = Instant::now();
+    let mut pannes = pannes();
+    while !stop.load(Ordering::Relaxed) {
+        let r = match &target {
+            Some(t) => shoot(t, shared, stop, want, tick, &mut ready, &mut good, begun, &mut pannes),
+            None => Ok(After::Again),
+        };
+        match r {
+            Ok(After::Stopped) => return Ok(()),
+            Ok(After::Gone) => {
+                let _ = tick.send([END, 0, 0]);
+                return Ok(());
+            }
+            Ok(After::Again) if target.is_none() && good.elapsed() > INSIST => {
+                let _ = tick.send([END, 0, 0]);
+                return Ok(());
+            }
+            // Refusé d'emblée, ou en panne depuis trop longtemps.
+            Err(e) if ready.is_some() || good.elapsed() > INSIST => return Err(e),
+            Ok(After::Again) => {}
+            Err(e) => {
+                tracing::warn!("capture interrompue, on reprend : {}", e.message());
+                if cfg!(debug_assertions) {
+                    eprintln!("CAPTURE interrompue à {} ms, on reprend", begun.elapsed().as_millis());
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        // Windows peut renuméroter l'écran quand sa définition change : on le retrouve par son nom.
+        target = match &screen {
+            Some(name) => sources::screen_named(name),
+            None => sources::still_there(id),
+        };
+        if target.is_none() && screen.is_none() {
+            let _ = tick.send([END, 0, 0]);
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+/// Pannes provoquées pour les essais (compilations de développement seulement) : instants en millisecondes.
+fn pannes() -> Vec<u64> {
+    if !cfg!(debug_assertions) {
+        return vec![];
+    }
+    std::env::var("DECLINED_PANNES").unwrap_or_default().split(',').filter_map(|n| n.parse().ok()).collect()
+}
+
+/// Une prise : une session de capture, du début à l'arrêt, au changement d'écran ou à l'erreur.
+#[allow(clippy::too_many_arguments)]
+fn shoot(target: &sources::Target, shared: &Shared, stop: &AtomicBool, want: &[AtomicU32; 3], tick: &Channel<Tick>, on_ready: &mut Option<impl FnOnce()>, good: &mut Instant, begun: Instant, pannes: &mut Vec<u64>) -> Result<After> {
     // SAFETY: appels Direct3D et WinRT ordinaires, sur ce seul fil.
     unsafe {
         let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED);
@@ -211,22 +284,44 @@ fn film(target: &sources::Target, shared: &Shared, stop: &AtomicBool, want: &[At
         let _ = session.SetIsCursorCaptureEnabled(true);
         // Sans cela, un écran à 100 Hz ne donne que 50 images par seconde.
         let _ = session.SetMinUpdateInterval(Duration::from_millis(1).into());
+        let closed = Arc::new(AtomicBool::new(false));
+        let c = closed.clone();
+        let _ = item.Closed(&TypedEventHandler::new(move |_, _| {
+            c.store(true, Ordering::Relaxed);
+            Ok(())
+        }));
         session.StartCapture()?;
-        on_ready();
+        if let Some(f) = on_ready.take() {
+            f();
+        }
+        let look = sources::look(target);
+        let mut looked = Instant::now();
 
         let mut scaler: Option<Scaler> = None;
         let mut due = Instant::now();
         // Dernière image, renvoyée de temps en temps quand rien ne bouge : qui arrive en route voit aussitôt l'écran.
         let mut last: Option<Direct3D11CaptureFrame> = None;
         let mut sent = Instant::now();
-        let r = (|| -> Result<()> {
+        let r = (|| -> Result<After> {
             while !stop.load(Ordering::Relaxed) {
                 let (mw, mh, fps) = (want[0].load(Ordering::Relaxed), want[1].load(Ordering::Relaxed), want[2].load(Ordering::Relaxed).clamp(1, 60));
                 let period = Duration::from_secs_f64(1.0 / fps as f64);
                 std::thread::sleep(due.saturating_duration_since(Instant::now()));
                 if window.is_some_and(|w| !IsWindow(Some(w)).as_bool()) {
-                    let _ = tick.send([END, 0, 0]);
-                    return Ok(());
+                    return Ok(After::Gone);
+                }
+                if pannes.first().is_some_and(|p| begun.elapsed().as_millis() as u64 > *p) {
+                    pannes.remove(0);
+                    return Err(windows::Win32::Foundation::E_FAIL.into());
+                }
+                if closed.load(Ordering::Relaxed) {
+                    return Ok(After::Again);
+                }
+                if looked.elapsed() > Duration::from_millis(500) {
+                    looked = Instant::now();
+                    if sources::look(target) != look {
+                        return Ok(After::Again);
+                    }
                 }
                 // La plus récente seulement.
                 let mut fresh = false;
@@ -259,7 +354,7 @@ fn film(target: &sources::Target, shared: &Shared, stop: &AtomicBool, want: &[At
                 let Some(slot) = shared.free() else {
                     // La page est en retard : on saute cette image. Muette trop longtemps (rechargée, fermée) : on arrête.
                     if sent.elapsed() > GONE_AFTER {
-                        return Ok(());
+                        return Ok(After::Gone);
                     }
                     continue;
                 };
@@ -271,11 +366,12 @@ fn film(target: &sources::Target, shared: &Shared, stop: &AtomicBool, want: &[At
                 let tex: ID3D11Texture2D = frame.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()?;
                 scaler.as_ref().expect("juste créé").run(&tex, shared, slot)?;
                 if tick.send([slot as u32, to.0, to.1]).is_err() {
-                    return Ok(()); // page rechargée
+                    return Ok(After::Stopped); // page rechargée
                 }
                 sent = Instant::now();
+                *good = sent;
             }
-            Ok(())
+            Ok(After::Stopped)
         })();
         let _ = session.Close();
         let _ = pool.Close();
@@ -316,15 +412,19 @@ pub async fn capture_start(window: WebviewWindow, take: u32, id: String, width: 
         let (tx, rx) = mpsc::channel::<std::result::Result<(), String>>();
         let (s, ok) = (stop.clone(), tx.clone());
         std::thread::spawn(move || {
+            let mut code = 0;
             let r = match sources::find(&id) {
-                Some(t) => film(&t, &shared, &s, &want, &frames, move || drop(ok.send(Ok(())))).map_err(|e| e.message()),
+                Some(t) => film(&id, t, &shared, &s, &want, &frames, move || drop(ok.send(Ok(())))).map_err(|e| {
+                    code = e.code().0 as u32;
+                    e.message()
+                }),
                 None => Err(GONE.into()),
             };
             s.store(true, Ordering::Relaxed);
             if let Err(e) = r {
                 tracing::warn!("partage d'écran : {e}");
                 let _ = tx.send(Err(e)); // sans effet si le partage avait commencé
-                let _ = frames.send([END, 0, 0]);
+                let _ = frames.send([END, 1, code]);
             }
             shared.release(&window);
         });

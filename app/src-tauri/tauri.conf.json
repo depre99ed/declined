@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Declined",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "identifier": "app.declined.messenger",
   "build": {
     "frontendDist": "../ui/dist",
@@ -21,7 +21,7 @@
         "minHeight": 500,
         "decorations": false,
         "contentProtected": true,
-        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --proxy-server=http://127.0.0.1:9 --proxy-bypass-list=<-loopback> --disable-background-networking --disable-component-update --disable-domain-reliability --no-pings --disable-breakpad --disable-crash-reporter --webrtc-ip-handling-policy=disable_non_proxied_udp --autoplay-policy=no-user-gesture-required",
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --proxy-server=http://127.0.0.1:9 --proxy-bypass-list=<-loopback> --disable-background-networking --disable-component-update --disable-domain-reliability --no-pings --disable-breakpad --disable-crash-reporter --webrtc-ip-handling-policy=disable_non_proxied_udp --autoplay-policy=no-user-gesture-required --enable-features=NetworkServiceInProcess2",
         "backgroundColor": "#000000",
         "dragDropEnabled": true
       }

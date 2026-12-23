@@ -220,7 +220,9 @@ impl App {
         if let Ok(e) = self.engine() {
             let mut st = e.st.blocking_lock();
             st.recorders = found;
-            st.broadcast_presence();
+            for u in st.call_peers() {
+                st.send_presence(&u);
+            }
             let status = self.security(&st);
             st.emit(CoreEvent::SecurityUpdated { status });
         }
@@ -665,10 +667,19 @@ impl App {
                 self.paths.check(Path::new(&path))?;
                 let raw = std::fs::read(path).map_err(|_| Fail::from("Fichier illisible."))?;
                 let plain = tokio::task::spawn_blocking(move || backup::import(&raw, &bp)).await.map_err(|e| Fail(e.to_string()))?.map_err(|_| Fail::from("wrong_password"))?;
-                let mut b: Backup = postcard::from_bytes(&plain).map_err(|_| Fail::from("Ce fichier de secours vient d'une version trop différente."))?;
+                let (mut b, rest): (Backup, &[u8]) = postcard::take_from_bytes(&plain).map_err(|_| Fail::from("Ce fichier de secours vient d'une version trop différente."))?;
+                // À la suite depuis la 1.0.4 : absents d'un fichier plus ancien.
+                let cues: Vec<(String, String, Vec<u8>)> = postcard::from_bytes(rest).unwrap_or_default();
                 let personas = std::mem::take(&mut b.personas);
                 self.create(new, Origin::Backup(Box::new(b))).await?;
                 self.restore_personas(personas).await?;
+                {
+                    let e = self.engine()?;
+                    let st = e.st.lock().await;
+                    for (cue, name, bytes) in cues {
+                        let _ = st.set_cue(&cue, &name, &bytes); // un son illisible n'empêche pas de retrouver son compte
+                    }
+                }
                 return ok(self.engine()?.st.lock().await.view_me());
             }
             "unlock" => return self.unlock(get(&a, "password")?).await.map(|_| Value::Null),
@@ -825,7 +836,8 @@ impl App {
                 for p in personas {
                     b.personas.push(p.engine.st.lock().await.export(p.engine.device_secret, with)?);
                 }
-                let plain = postcard::to_allocvec(&b)?;
+                let mut plain = postcard::to_allocvec(&b)?;
+                plain.extend(postcard::to_allocvec(&e.st.lock().await.cues()?)?);
                 let kdf = self.kdf;
                 let sealed = tokio::task::spawn_blocking(move || backup::export_with_params(&plain, &pw, kdf)).await.map_err(|e| Fail(e.to_string()))??;
                 write_atomic(Path::new(&path), &sealed)?;
@@ -887,7 +899,7 @@ impl App {
                         st.store.put_record("file", &id, &rec)?;
                         metas.push(meta);
                     }
-                    e.st.lock().await.send_message_as(&chan, &content, reply, metas, once.unwrap_or(false))
+                    e.st.lock().await.send_message_as(&chan, &content, reply, metas, once.unwrap_or(false), get(&a, "replyMention").unwrap_or(false))
                 }
                 .await;
                 if r.is_err() {
@@ -930,6 +942,8 @@ impl App {
             "removeRelay" => return e.remove_relay(&get::<String>(&a, "url")?).await.map(|_| Value::Null),
             "testRelay" => return Ok(e.test_relay(&get::<String>(&a, "url")?).await),
             "getConnectionState" => return ok(e.connection_state()),
+            "getDiagnostics" => return Ok(e.diagnostics().await),
+            "getDefaultSettings" => return ok(Settings::default()),
             "updateProfile" => return self.update_profile(&e, &a).await,
             "importDecoration" => {
                 let kind: String = get(&a, "kind")?;
@@ -984,18 +998,15 @@ impl App {
                 let id = child('e', &op);
                 return ok(st.view_server(&sid).and_then(|s| s.emojis.into_iter().find(|x| x.id == id)));
             }
+            "setCueSound" => {
+                let (cue, name): (String, String) = (get(&a, "cue")?, get(&a, "name")?);
+                let raw = sound_file(&e, &get::<String>(&a, "path")?).await?;
+                e.st.lock().await.set_cue(&cue, &name, &raw)?;
+                return DONE;
+            }
             "uploadSound" => {
-                let (_, src) = e.take_source(&get::<String>(&a, "path")?)?;
-                let bytes = tokio::task::spawn_blocking(move || {
-                    let raw = match src {
-                        Err(b) => b,
-                        Ok(p) if std::fs::metadata(&p)?.len() > 8 << 20 => return Err("Ce son est trop lourd.".into()),
-                        Ok(p) => std::fs::read(p)?,
-                    };
-                    crate::engine::sounds::clean(&raw)
-                })
-                .await
-                .map_err(|e| Fail(e.to_string()))??;
+                let raw = sound_file(&e, &get::<String>(&a, "path")?).await?;
+                let bytes = tokio::task::spawn_blocking(move || crate::engine::sounds::clean(&raw)).await.map_err(|e| Fail(e.to_string()))??;
                 let sid: String = get(&a, "serverId")?;
                 let name: String = get::<String>(&a, "name")?.trim().chars().take(32).collect();
                 if name.is_empty() {
@@ -1108,6 +1119,24 @@ impl App {
             s.input_volume = s.input_volume.clamp(0.0, 2.0);
             s.output_volume = s.output_volume.clamp(0.0, 2.0);
             s.soundboard_volume = s.soundboard_volume.clamp(0.0, 1.0);
+            if s.voice_bitrate != 0 {
+                s.voice_bitrate = s.voice_bitrate.clamp(16_000, 128_000);
+            }
+            s.voice_copies = s.voice_copies.min(4);
+            s.voice_delay_min = s.voice_delay_min.min(180);
+            if !matches!(s.video_codec.as_str(), "auto" | "h264" | "vp9" | "vp8") {
+                s.video_codec = "auto".into();
+            }
+            s.camera_height = [360, 480, 720, 1080].into_iter().min_by_key(|h: &u32| h.abs_diff(s.camera_height)).unwrap_or(720);
+            s.camera_fps = s.camera_fps.clamp(10, 60);
+            if s.udp_port != 0 {
+                s.udp_port = s.udp_port.max(1024);
+            }
+            if s.mailbox_seconds != 0 {
+                s.mailbox_seconds = s.mailbox_seconds.clamp(2, 600);
+            }
+            s.parallel_downloads = s.parallel_downloads.clamp(1, 10);
+            s.offline_file_max_mb = s.offline_file_max_mb.min(1024);
             s.recent_emojis.truncate(27);
             s.recent_emojis.retain(|e| e.len() <= 80);
             st.settings = s.clone();
@@ -1118,7 +1147,7 @@ impl App {
             if s.share_presence != old.share_presence || s.ghost_mode != old.ghost_mode {
                 st.broadcast_presence();
             }
-            (s.clone(), s.tor_enabled != old.tor_enabled || s.relay_calls != old.relay_calls)
+            (s.clone(), s.tor_enabled != old.tor_enabled || s.relay_calls != old.relay_calls || s.udp_port != old.udp_port)
         };
         self.remember_prefs(&s);
         if net_changed {
@@ -1169,6 +1198,14 @@ impl App {
                 DONE
             }
             "getSecurityStatus" => ok(self.security(st)),
+            "listCueSounds" => {
+                use base64::Engine as _;
+                ok(st.cues()?.into_iter().map(|(cue, name, b)| CueSound { cue, name, data: base64::engine::general_purpose::STANDARD.encode(b) }).collect::<Vec<_>>())
+            }
+            "resetCueSound" => {
+                st.store.delete_record("cue", &s("cue")?)?;
+                DONE
+            }
             "listDecorations" => ok(st
                 .store
                 .list_records::<(String, String)>("decoration")?
@@ -1713,6 +1750,7 @@ impl App {
                 st.close_hidden();
                 DONE
             }
+            "listMentions" => ok(st.recent_mentions()),
             "searchMessages" => ok(st.search(&serde_json::from_value(a.clone())?)?),
             "markRead" => {
                 st.mark_read(&s("channelId")?, &s("messageId")?, true);
@@ -1863,6 +1901,18 @@ fn set_private(v: &mut Vec<crate::server_state::WireOverwrite>, sid: &str, me: &
         e.deny &= !view;
     }
     v.retain(|o| o.allow != 0 || o.deny != 0);
+}
+
+/// Contenu d'un petit fichier son choisi dans l'appli.
+async fn sound_file(e: &Engine, path: &str) -> Res<Vec<u8>> {
+    let (_, src) = e.take_source(path)?;
+    tokio::task::spawn_blocking(move || match src {
+        Err(b) => Ok(b),
+        Ok(p) if std::fs::metadata(&p)?.len() > 8 << 20 => Err("Ce son est trop lourd.".into()),
+        Ok(p) => Ok(std::fs::read(p)?),
+    })
+    .await
+    .map_err(|e| Fail(e.to_string()))?
 }
 
 fn emoji_name(n: &str) -> String {

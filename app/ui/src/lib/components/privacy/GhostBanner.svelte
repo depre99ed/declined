@@ -2,7 +2,7 @@
 <script lang="ts">
   import type { User } from "../../api/types";
   import { core } from "../../state/core.svelte";
-  import { setGhost } from "../../privacy/actions";
+  import { askGhost } from "../../privacy/actions";
   import { Ghost, X } from "../../icons";
   import Button from "../ui/Button.svelte";
   let { user }: { user: User } = $props();
@@ -16,7 +16,7 @@
   }
   async function on() {
     busy = true;
-    await setGhost(true);
+    await askGhost();
     busy = false;
   }
 </script>

@@ -31,9 +31,13 @@ Ensuite : choisis un nom et un mot de passe, et donne un code d'invitation à un
 - **Mots de vérification obligatoires.** C'est ce qui prouve que personne ne s'est glissé entre vous.
 - **Tout est chiffré sur ton disque**, derrière ton mot de passe, et une clé USB si tu veux.
 - **Effacement chez les autres.** Supprimer un message l'efface aussi chez tes amis, sans leur demander. Leur copie dépend d'une clé que ton appli leur renouvelle : après 30 jours sans nouvelles de toi (réglable), elle devient illisible.
-- **Faux messages.** L'appli en envoie au hasard, impossibles à distinguer des vrais : quelqu'un qui surveille ta connexion ne sait plus quand tu discutes.
+- **Faux messages.** L'appli en envoie au hasard, de la même taille que des vrais : quelqu'un qui surveille ta connexion a bien plus de mal à savoir quand tu discutes.
 - **Peu de traces dans Windows** : la fenêtre n'apparaît pas dans les captures d'écran, et l'appli n'écrit ni dans l'historique du presse-papiers, ni dans les fichiers récents. Les photos perdent leur position GPS avant l'envoi.
-- **Bouton panique** : un raccourci efface tout ici, et chez tes amis.
+- **Bouton panique** : un raccourci efface tout sur ce PC et demande aux applis de tes amis d'effacer tes messages. Une version modifiée peut refuser.
+
+### Tout est réglable
+
+Le menu **Avancé** des paramètres montre par où passent tes données en ce moment, personne par personne, et permet de régler le port réseau, le débit et le format des appels, la relève du relais… Il se termine par la liste complète de ce que l'appli enregistre : aucun réglage n'est caché, et un contrôle automatique (`outils/verifier_contrat.py`) refuse qu'il en manque un.
 
 ### Mode fantôme
 

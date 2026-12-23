@@ -46,6 +46,8 @@ pub enum Inbound {
     /// Connexion `declined/file/1` ou `declined/call/1`.
     Connection { from: NodeId, alpn: Vec<u8>, conn: Connection },
     Connected { node: NodeId },
+    /// Une ancienne connexion est morte sans prévenir alors qu'une plus récente vit : son appli a redémarré.
+    Restarted { node: NodeId },
     Disconnected { node: NodeId },
 }
 
@@ -406,6 +408,19 @@ impl Net {
         v.last().cloned()
     }
 
+    /// Par où passent en ce moment les données vers cet appareil : genre, adresse, aller-retour (ms).
+    pub fn path_to(&self, node: &NodeId) -> Option<(&'static str, String, Option<u32>)> {
+        let id = EndpointId::from_bytes(node).ok()?;
+        let conn = self.conns.lock().unwrap().conns.get(&id)?.iter().rev().find(|c| c.close_reason().is_none()).cloned()?;
+        let paths = conn.paths();
+        let p = paths.iter().find(|p| p.is_selected()).or_else(|| paths.iter().next())?;
+        Some(match p.remote_addr() {
+            TransportAddr::Relay(u) => (if u.host_str().is_some_and(|h| h.trim_end_matches('.').ends_with(".onion")) || self.is_tor() { "tor" } else { "relay" }, u.to_string(), rtt_ms(&conn)),
+            TransportAddr::Ip(a) => ("direct", a.to_string(), rtt_ms(&conn)),
+            _ => ("other", String::new(), rtt_ms(&conn)),
+        })
+    }
+
     pub fn is_connected(&self, node: &NodeId) -> bool {
         EndpointId::from_bytes(node).ok().and_then(|id| self.live(&id)).is_some()
     }
@@ -474,6 +489,23 @@ impl Net {
             if self.live(id).is_some_and(|c| c.stable_id() != mine) {
                 return tokio::time::sleep(Duration::from_secs(1)).await;
             }
+        }
+    }
+
+    /// Vérifie que l'autre bout répond encore, sinon ferme : après un arrêt brutal, une liaison morte garde l'air
+    /// vivante une trentaine de secondes, et tout ce qu'on y envoie attend pour rien.
+    pub async fn refresh(&self, node: NodeId, probe: &[u8]) {
+        let Ok(id) = EndpointId::from_bytes(&node) else { return };
+        let Some(old) = self.live(&id) else { return };
+        let limit = Duration::from_secs(if self.tor { 10 } else { 3 });
+        let ask = async {
+            let (mut send, mut recv) = old.open_bi().await.map_err(err)?;
+            write_frame(&mut send, probe).await?;
+            send.finish().map_err(err)?;
+            read_frame(&mut recv, 64 * 1024).await
+        };
+        if !matches!(tokio::time::timeout(limit, ask).await, Ok(Ok(_))) {
+            old.close(1u32.into(), b"");
         }
     }
 
@@ -565,7 +597,7 @@ pub fn rtt_ms(conn: &Connection) -> Option<u32> {
 fn register(conns: &Conns, tx: &mpsc::Sender<Inbound>, conn: Connection) {
     let id = conn.remote_id();
     let node = *id.as_bytes();
-    let first = {
+    {
         let mut c = conns.lock().unwrap();
         let v = c.conns.entry(id).or_default();
         v.retain(|c| c.close_reason().is_none());
@@ -574,13 +606,12 @@ fn register(conns: &Conns, tx: &mpsc::Sender<Inbound>, conn: Connection) {
             return;
         }
         v.push(conn.clone());
-        v.len() == 1
-    };
+    }
     let (conns, tx) = (conns.clone(), tx.clone());
     tokio::spawn(async move {
-        if first {
-            let _ = tx.send(Inbound::Connected { node }).await;
-        }
+        // À chaque fois, même s'il reste une ancienne connexion : après un arrêt brutal, elle met 30 s à mourir, et
+        // l'autre, qui a tout oublié, attend qu'on se présente de nouveau.
+        let _ = tx.send(Inbound::Connected { node }).await;
         let room = Arc::new(Semaphore::new(MAX_STREAMS));
         while let (Ok(permit), Ok((send, recv))) = (room.clone().acquire_owned().await, conn.accept_bi().await) {
             let max = if conns.lock().unwrap().trusted.contains(&node) { MAX_FRAME } else { MAX_STRANGER_FRAME };
@@ -602,6 +633,8 @@ fn register(conns: &Conns, tx: &mpsc::Sender<Inbound>, conn: Connection) {
         };
         if last {
             let _ = tx.send(Inbound::Disconnected { node }).await;
+        } else if matches!(conn.close_reason(), Some(iroh::endpoint::ConnectionError::TimedOut)) {
+            let _ = tx.send(Inbound::Restarted { node }).await;
         }
     });
 }

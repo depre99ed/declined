@@ -47,9 +47,20 @@ export function bucket(cssWidth: number): number {
   return STEPS.find((s) => s >= px * 0.95) ?? STEPS[STEPS.length - 1];
 }
 
-// Images livrées avec l'appli : lues une fois, partagées entre les tailles et les calques (le navigateur gère le décodé).
+// Images livrées avec l'appli : partagées entre les tailles et les calques, puis rendues au système. Gardées, la visite
+// d'une seule page de boutique occupait 100 Mo pour toujours.
 const files = new Map<string, Promise<HTMLImageElement>>();
+const FILE_LIFE = 8_000;
+const fileTimers = new Map<string, ReturnType<typeof setTimeout>>();
 export function loadFile(src: string): Promise<HTMLImageElement> {
+  clearTimeout(fileTimers.get(src));
+  fileTimers.set(
+    src,
+    setTimeout(() => {
+      files.delete(src);
+      fileTimers.delete(src);
+    }, FILE_LIFE),
+  );
   let p = files.get(src);
   if (!p) {
     const img = new Image();
@@ -98,7 +109,22 @@ async function cut(p: Part, img: HTMLImageElement, w: number, h: number): Promis
   return x.canvas;
 }
 
+// Deux compositions à la fois : toutes ensemble, une page de boutique décodait 40 peintures d'un coup, et le moteur
+// d'affichage ne rend jamais tout ce qu'un pic lui a fait prendre.
+let painting = 0;
+const queue: (() => void)[] = [];
 async function paint(parts: Part[], w: number, h: number): Promise<string> {
+  if (painting >= 2) await new Promise<void>((r) => queue.push(r));
+  painting++;
+  try {
+    return await compose(parts, w, h);
+  } finally {
+    painting--;
+    queue.shift()?.();
+  }
+}
+
+async function compose(parts: Part[], w: number, h: number): Promise<string> {
   // Image seule, demandée presque à sa taille : inutile de la recopier.
   const only = parts.length === 1 ? parts[0] : null;
   if (only?.src && !only.filter && !only.mask && (only.alpha ?? 1) === 1) {
@@ -121,10 +147,44 @@ function cached(key: string, make: () => Promise<string>): Promise<string> {
   let p = images.get(key);
   if (!p) {
     p = make();
-    p.catch(() => images.delete(key));
+    p.then(
+      (url) => {
+        keyOf.set(url, key);
+        settle(url);
+      },
+      () => images.delete(key),
+    );
     images.set(key, p);
   }
   return p;
+}
+
+// Une image composée reste tant qu'un composant la montre, puis encore un peu : revenir en arrière est immédiat.
+const IMAGE_LIFE = 20_000;
+const keyOf = new Map<string, string>();
+const holders = new Map<string, number>();
+function settle(url: string) {
+  setTimeout(() => {
+    const key = keyOf.get(url);
+    if (!key || holders.get(url)) return;
+    keyOf.delete(url);
+    images.delete(key);
+    if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+  }, IMAGE_LIFE);
+}
+/** « Je montre ces images » ; rend de quoi dire « je ne les montre plus ». */
+export function hold(urls: string[]): () => void {
+  for (const u of urls) holders.set(u, (holders.get(u) ?? 0) + 1);
+  return () => {
+    for (const u of urls) {
+      const n = (holders.get(u) ?? 1) - 1;
+      if (n) holders.set(u, n);
+      else {
+        holders.delete(u);
+        settle(u);
+      }
+    }
+  };
 }
 
 /** Opacité au repos d'un calque qui scintille : à mi-course. */

@@ -5,6 +5,8 @@
   import { ui } from "./lib/state/ui.svelte";
   import { onboarding } from "./lib/state/onboarding.svelte";
   import { startAutoLock } from "./lib/state/autolock";
+  import { startRest } from "./lib/state/rest";
+  import { motion } from "./lib/decor/motion.svelte";
   import { update } from "./lib/state/update.svelte";
   import { guardClipboard } from "./lib/util/clipboard";
   import TorLine from "./lib/components/layout/TorLine.svelte";
@@ -37,6 +39,7 @@
 
   core.init();
   $effect(() => startAutoLock());
+  $effect(() => startRest());
   $effect(() => guardClipboard());
 
   // Au lancement (avant le mot de passe), à l'ouverture du coffre (Tor est alors prêt), puis régulièrement.
@@ -52,6 +55,8 @@
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.setProperty("--font-scale", String(core.settings?.fontScale ?? 1));
     document.documentElement.dataset.compact = String(core.settings?.compactMode ?? false);
+    document.documentElement.toggleAttribute("data-still", core.settings?.animations === false);
+    motion.off = core.settings?.animations === false;
   });
 
   const route = $derived(nav.route);
@@ -98,6 +103,8 @@
   }
 
   function globalKeys(e: KeyboardEvent) {
+    // Recharger la page n'a pas de sens ici, et couperait un appel.
+    if (!import.meta.env.DEV && (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r"))) return e.preventDefault();
     // Alt+← / Alt+→ : historique, comme Discord.
     if (e.altKey && e.key === "ArrowLeft") nav.goBack();
     if (e.altKey && e.key === "ArrowRight") nav.goForward();

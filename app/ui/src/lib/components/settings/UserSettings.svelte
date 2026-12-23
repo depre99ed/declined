@@ -198,7 +198,7 @@
     line-height: calc(20px * var(--font-scale));
     color: var(--interactive-normal);
     border-radius: var(--r-4);
-    white-space: nowrap;
+    text-align: left;
   }
   .edit:hover {
     color: var(--interactive-hover);

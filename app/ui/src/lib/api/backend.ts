@@ -36,6 +36,12 @@ export interface Backend {
   listDecorations(): Promise<T.CustomDecoration[]>;
   importDecoration(a: { kind: T.DecorationKind; name: string; path: string }): Promise<T.CustomDecoration>;
   deleteDecoration(a: { id: T.Id }): Promise<void>;
+  /** Dernières mentions, dans tous mes serveurs. */
+  listMentions(): Promise<T.Message[]>;
+  // Sons de l'appli remplacés par la personne, chez elle seulement
+  listCueSounds(): Promise<T.CueSound[]>;
+  setCueSound(a: { cue: T.CueName; name: string; path: string }): Promise<void>;
+  resetCueSound(a: { cue: T.CueName }): Promise<void>;
   setStatus(a: { status: T.Status }): Promise<void>;
   setCustomStatus(a: { customStatus: T.CustomStatus | null }): Promise<void>;
 
@@ -141,7 +147,7 @@ export interface Backend {
    *  Les messages de service (kind « pin », « thread_created », « system ») s'y ajoutent, sans compter dans `limit`. */
   listMessages(a: { channelId: T.Id; before?: T.Id; after?: T.Id; limit: number }): Promise<T.MessagePage>;
   getMessagesAround(a: { channelId: T.Id; messageId: T.Id; limit: number }): Promise<T.MessagePage>;
-  sendMessage(a: { channelId: T.Id; content: string; replyTo?: T.Id; filePaths: string[]; silent?: boolean; once: boolean; voice?: T.VoiceInfo }): Promise<T.Message>;
+  sendMessage(a: { channelId: T.Id; content: string; replyTo?: T.Id; filePaths: string[]; replyMention?: boolean; silent?: boolean; once: boolean; voice?: T.VoiceInfo }): Promise<T.Message>;
   sendPoll(a: { channelId: T.Id; question: string; options: string[]; multi: boolean; durationHours: number | null }): Promise<T.Message>;
   /** Remplace mon vote ; liste vide : le retire. */
   votePoll(a: { channelId: T.Id; messageId: T.Id; choices: number[] }): Promise<void>;
@@ -230,6 +236,13 @@ export interface Backend {
   /** `guard` : hors de l'historique de Windows, et effacé au bout d'une minute. */
   /** Millisecondes depuis le dernier geste sur ce PC, toutes applis confondues. */
   idleMs(): Promise<number>;
+  /** Menu « Avancé » : état réel du réseau et du stockage. */
+  getDiagnostics(): Promise<T.Diagnostics>;
+  getDefaultSettings(): Promise<T.Settings>;
+  /** Journal en mémoire ; sans `on`, lecture seule. */
+  journal(a: { on?: boolean }): Promise<[boolean, T.JournalLine[]]>;
+  /** Rendre la mémoire que le moteur d'affichage garde en réserve (l'appli n'est pas devant). */
+  rest(a: { on: boolean }): Promise<void>;
   copyText(a: { text: string; guard: boolean }): Promise<void>;
   // Pare-feu de Windows (coque)
   firewallStatus(): Promise<T.FirewallState>;

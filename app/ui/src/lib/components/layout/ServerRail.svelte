@@ -6,6 +6,7 @@
   import { openWipe } from "../../wipe";
   import { hideMenu } from "../../privacy/actions";
   import { leaveServerItem, muteServerItem } from "../../menus";
+  import { call } from "../../call/call.svelte";
   import { core } from "../../state/core.svelte";
   import { nav } from "../../state/nav.svelte";
   import { ui, type MenuItem } from "../../state/ui.svelte";
@@ -18,11 +19,21 @@
   import Logo from "./Logo.svelte";
   import Avatar from "../ui/Avatar.svelte";
   import ServerInviteModal from "../server/ServerInviteModal.svelte";
-  import type { Server } from "../../api/types";
+  import type { DmChannel, Server } from "../../api/types";
 
   const isHome = $derived(nav.route.view !== "server");
-  const unreadDms = $derived(core.dms.filter((d) => d.mentionCount > 0 && !d.isRequest));
+  // L'appel où l'on est reste sous « Messages privés » : un clic y ramène, d'où qu'on soit.
+  const callDm = $derived(call.server ? undefined : core.dms.find((d) => d.id === call.channelId));
+  const atCall = $derived(!!call.channelId && nav.channelId === call.channelId);
+  const callLabel = $derived(`Retourner dans l'appel : ${call.title}${call.server ? `, ${call.server.name}` : ""}`);
+  const unreadDms = $derived(core.dms.filter((d) => d.mentionCount > 0 && !d.isRequest && d.id !== callDm?.id));
   const entries = $derived(railEntries());
+
+  function backToCall() {
+    if (!call.channelId) return;
+    if (call.server) nav.openChannel(call.server.id, call.channelId);
+    else nav.openDm(call.channelId);
+  }
 
   /** Tout ce que fait le glisser-déposer, au clavier et au menu. */
   function placeItems(s: Server): MenuItem[] {
@@ -95,16 +106,17 @@
 
 <nav class="rail scroll-thin" aria-label="Serveurs">
   <div role="list" class="list">
-    <RailItem label="Messages privés" selected={isHome} onclick={() => nav.home()}>
+    <RailItem label="Messages privés" selected={isHome && !(callDm && atCall)} onclick={() => nav.home()}>
       <Logo size={24} />
     </RailItem>
+    {#if call.channelId && (callDm || call.server)}
+      <RailItem label={callLabel} live={call.screen ? "screen" : "voice"} selected={atCall} mentions={callDm?.mentionCount ?? 0} onclick={backToCall}>
+        {#if callDm}{@render dmIcon(callDm)}{:else if call.server}{@render serverIcon(call.server)}{/if}
+      </RailItem>
+    {/if}
     {#each unreadDms as d (d.id)}
       <RailItem label={core.dmTitle(d)} mentions={d.mentionCount} onclick={() => nav.openDm(d.id)}>
-        {#if d.kind === "dm"}
-          <Avatar src={core.avatarUrl(d.memberIds[0])} decor={styleOf(d.memberIds[0])} size={40} alt="" />
-        {:else}
-          <GroupIcon dm={d} size={40} />
-        {/if}
+        {@render dmIcon(d)}
       </RailItem>
     {/each}
     <div class="sep" role="separator"></div>
@@ -155,9 +167,21 @@
       onclick={() => nav.openServer(s.id)}
       oncontextmenu={(e) => serverMenu(e, s)}
     >
-      {#if s.icon}<img src={s.icon.url} alt="" />{:else}<span class="ini">{initials(s.name)}</span>{/if}
+      {@render serverIcon(s)}
     </RailItem>
   </div>
+{/snippet}
+
+{#snippet serverIcon(s: Server)}
+  {#if s.icon}<img src={s.icon.url} alt="" />{:else}<span class="ini">{initials(s.name)}</span>{/if}
+{/snippet}
+
+{#snippet dmIcon(d: DmChannel)}
+  {#if d.kind === "dm"}
+    <Avatar src={core.avatarUrl(d.memberIds[0])} decor={styleOf(d.memberIds[0])} size={40} alt="" />
+  {:else}
+    <GroupIcon dm={d} size={40} />
+  {/if}
 {/snippet}
 
 <style>

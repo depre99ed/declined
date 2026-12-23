@@ -8,8 +8,10 @@ class MotionState {
     query.addEventListener("change", (e) => (this.reduced = e.matches));
     document.addEventListener("visibilitychange", () => (this.hidden = document.hidden));
   }
+  /** Animations coupées dans le menu « Avancé ». */
+  off = $state(false);
   get allowed() {
-    return !this.reduced && !this.hidden;
+    return !this.reduced && !this.off && !this.hidden;
   }
 }
 export const motion = new MotionState();
@@ -29,21 +31,18 @@ export function onScreen(el: Element, cb: (visible: boolean) => void): () => voi
 }
 
 // Même idée, mais un écran et demi à l'avance : de quoi préparer une vignette avant qu'on la voie.
-const close = new WeakMap<Element, () => void>();
+const close = new WeakMap<Element, (near: boolean) => void>();
 const ahead = new IntersectionObserver(
   (entries) => {
     for (const e of entries) {
-      if (!e.isIntersecting) continue;
-      ahead.unobserve(e.target);
-      close.get(e.target)?.();
-      close.delete(e.target);
+      close.get(e.target)?.(e.isIntersecting);
     }
   },
   // `scrollMargin` agit aussi dans une zone qui défile, contrairement à `rootMargin`.
   { rootMargin: "700px", scrollMargin: "700px" } as IntersectionObserverInit,
 );
-/** Prévient une seule fois, quand l'élément approche de l'écran. */
-export function whenNear(el: Element, cb: () => void): () => void {
+/** Prévient quand l'élément approche de l'écran, et quand il s'en est bien éloigné. */
+export function whenNear(el: Element, cb: (near: boolean) => void): () => void {
   close.set(el, cb);
   ahead.observe(el);
   return () => {

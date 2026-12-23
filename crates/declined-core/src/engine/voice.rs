@@ -235,7 +235,11 @@ impl State {
     }
 
     pub fn voice_leave(&mut self) {
+        let warned = if self.recorders.is_empty() { Vec::new() } else { self.call_peers() };
         let Some(m) = self.voice.mine.take() else { return };
+        for u in warned {
+            self.send_presence(&u); // l'appel est fini : ce que j'ai d'ouvert ne la regarde plus
+        }
         for u in self.recipients(&m.chan) {
             self.voice_send(&u, &m.chan, &m.space, VoiceMsg::Leave);
         }
@@ -279,6 +283,11 @@ impl State {
         if (m.me.video && !before.video || m.me.streaming && !before.streaming) && !g.has(Permission::Video) {
             m.me = before;
             return Err("La vidéo n'est pas autorisée dans ce salon.".into());
+        }
+        if m.me.streaming {
+            self.voice.hub.lock().unwrap().previews = self.settings.screen_previews;
+        } else {
+            self.voice.hub.lock().unwrap().share_over();
         }
         self.voice.hub.lock().unwrap().muted = m.me.mute || m.me.deaf || m.me.server_mute || !g.has(Permission::Speak);
         self.announce();
@@ -374,6 +383,11 @@ impl State {
                 for c in elsewhere {
                     self.peer_left(from, &c);
                 }
+                self.voice_doubt.remove(from);
+                // Même salon, autre arrivée : son appli s'est arrêtée net et revient. Il lui faut une nouvelle clé.
+                if self.voice.rooms.get(chan).and_then(|r| r.get(from)).is_some_and(|p| p.joined_at != joined_at) {
+                    self.peer_left(from, chan);
+                }
                 let room = self.voice.rooms.entry(chan.into()).or_default();
                 let old = room.insert(from.into(), Peer { joined_at, mute, deaf, video, streaming, server_mute: false, via });
                 if let (Some(o), Some(p)) = (&old, room.get_mut(from)) {
@@ -391,6 +405,9 @@ impl State {
                     }
                     let peers = self.call_peers();
                     self.send_key(&peers);
+                    if !self.recorders.is_empty() {
+                        self.send_presence(from);
+                    }
                     self.wake.notify_one();
                 }
                 if same {
@@ -439,6 +456,9 @@ impl State {
             let peers = self.call_peers();
             self.send_key(&peers);
             self.emit_call();
+            if !self.recorders.is_empty() {
+                self.send_presence(uid); // partie avant moi : l'alerte ne la suit pas
+            }
         }
         self.emit_voice(chan);
     }

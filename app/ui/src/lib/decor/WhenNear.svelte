@@ -1,4 +1,4 @@
-<!-- Ne prépare son contenu qu'à l'approche de l'écran (longues listes de décorations). Remplit la boîte parente. -->
+<!-- Ne garde son contenu qu'autour de l'écran (longues listes de décorations). Remplit la boîte parente. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { whenNear } from "./motion.svelte";
@@ -6,7 +6,7 @@
   let el = $state<HTMLElement>();
   let near = $state(false);
   $effect(() => {
-    if (el) return whenNear(el, () => (near = true));
+    if (el) return whenNear(el, (v) => (near = v));
   });
 </script>
 

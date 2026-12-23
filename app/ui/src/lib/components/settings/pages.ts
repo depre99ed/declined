@@ -1,6 +1,6 @@
 // Plan des paramètres utilisateur : groupes, pages, sections (sous-menu) et mots-clés de recherche.
 import type { Component } from "svelte";
-import { UserRound, ShieldIcon, ShieldLock, Network, Bell, Mic, Palette, Keyboard, Info } from "../../icons";
+import { UserRound, ShieldIcon, ShieldLock, Network, Bell, Mic, Palette, Keyboard, Info, SlidersHorizontal } from "../../icons";
 import AccountPage from "./AccountPage.svelte";
 import PrivacyPage from "./PrivacyPage.svelte";
 import SecurityPage from "./SecurityPage.svelte";
@@ -10,8 +10,9 @@ import VoicePage from "./VoicePage.svelte";
 import AppearancePage from "./AppearancePage.svelte";
 import ShortcutsPage from "./ShortcutsPage.svelte";
 import AboutPage from "./AboutPage.svelte";
+import AdvancedPage from "./AdvancedPage.svelte";
 
-export type PageId = "account" | "privacy" | "security" | "network" | "notifications" | "voice" | "appearance" | "shortcuts" | "about";
+export type PageId = "account" | "privacy" | "security" | "network" | "notifications" | "voice" | "appearance" | "shortcuts" | "advanced" | "about";
 
 export interface PageDef {
   id: PageId;
@@ -85,6 +86,7 @@ export const GROUPS: { title?: string; pages: PageDef[] }[] = [
         component: NotificationsPage,
         sections: [
           { id: "notifications", label: "Notifications", keywords: "bureau sons lancement ouverture" },
+          { id: "sons", label: "Sons de l'appli", keywords: "sonnerie son personnalisé importer mp3 changer appel message notification" },
           { id: "fond", label: "En arrière-plan", keywords: "fermer fenêtre zone de notification horloge démarrer windows démarrage" },
         ],
       },
@@ -123,6 +125,22 @@ export const GROUPS: { title?: string; pages: PageDef[] }[] = [
         icon: Keyboard,
         component: ShortcutsPage,
         sections: [{ id: "raccourcis", label: "Raccourcis clavier", keywords: "touches clavier" }],
+      },
+      {
+        id: "advanced",
+        label: "Avancé",
+        icon: SlidersHorizontal,
+        component: AdvancedPage,
+        sections: [
+          { id: "liaisons", label: "Liaisons en cours", keywords: "connexion direct relais tor ping adresse ip latence pairs état" },
+          { id: "connexion", label: "Connexion", keywords: "port udp relève boîte aux lettres téléchargements simultanés hors ligne" },
+          { id: "son", label: "Son des appels", keywords: "débit opus copies redondance tampon gigue délai gain automatique" },
+          { id: "image", label: "Image des appels", keywords: "codec h264 vp9 vp8 encodage matériel caméra définition images par seconde aperçu partage" },
+          { id: "appli", label: "Appli", keywords: "mémoire ram animations stockage" },
+          { id: "chiffrement", label: "Chiffrement", keywords: "algorithmes clés empreinte argon2 ml-kem x25519 post-quantique" },
+          { id: "journal", label: "Journal", keywords: "log débogage erreurs développeur" },
+          { id: "tous", label: "Tous les réglages", keywords: "liste complète brut développeur défaut json" },
+        ],
       },
       {
         id: "about",

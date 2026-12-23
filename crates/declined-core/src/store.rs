@@ -57,6 +57,11 @@ pub struct Store {
     sealer: std::sync::Arc<dyn Sealer>,
     dir: PathBuf,
     depth: std::cell::Cell<u32>,
+    /// Une écriture a échoué (disque plein, retiré…).
+    failed: std::cell::Cell<bool>,
+    /// Essais : le disque refuse tout.
+    #[cfg(test)]
+    pub broken: std::cell::Cell<bool>,
 }
 
 const SCHEMA: &str = r#"
@@ -82,7 +87,7 @@ impl Store {
         std::fs::create_dir_all(dir.join("blobs"))?;
         let conn = Connection::open(dir.join("declined.db"))?;
         conn.execute_batch(SCHEMA)?;
-        Ok(Store { conn, sealer, dir: dir.to_path_buf(), depth: Default::default() })
+        Ok(Store { conn, sealer, dir: dir.to_path_buf(), depth: Default::default(), failed: Default::default(), #[cfg(test)] broken: Default::default() })
     }
 
     /// Base vide en mémoire : remplace la vraie pour que ses fichiers puissent être effacés.
@@ -101,7 +106,7 @@ impl Store {
         }
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
-        Ok(Store { conn, sealer: std::sync::Arc::new(Blank), dir: std::env::temp_dir().join("declined-vide"), depth: Default::default() })
+        Ok(Store { conn, sealer: std::sync::Arc::new(Blank), dir: std::env::temp_dir().join("declined-vide"), depth: Default::default(), failed: Default::default(), #[cfg(test)] broken: Default::default() })
     }
 
     pub fn dir(&self) -> &Path {
@@ -151,6 +156,30 @@ impl Store {
         Ok(())
     }
 
+    /// Annule tout le bloc. Un disque plein a pu le faire déjà : l'échec ne dit rien.
+    pub fn abort(&self) {
+        let _ = self.conn.execute_batch("ROLLBACK");
+        self.depth.set(0);
+    }
+
+    pub fn in_block(&self) -> bool {
+        self.depth.get() > 0
+    }
+
+    /// Une écriture a-t-elle échoué depuis la dernière question ?
+    pub fn take_failure(&self) -> bool {
+        self.failed.replace(false)
+    }
+
+    fn write(&self, r: rusqlite::Result<usize>) -> Result<usize> {
+        #[cfg(test)]
+        let r = if self.broken.get() { Err(rusqlite::Error::InvalidQuery) } else { r };
+        if r.is_err() {
+            self.failed.set(true);
+        }
+        Ok(r?)
+    }
+
     /// Regroupe plusieurs écritures (bien plus rapide).
     pub fn batch<R>(&self, f: impl FnOnce(&Self) -> Result<R>) -> Result<R> {
         self.begin()?;
@@ -163,10 +192,10 @@ impl Store {
 
     pub fn put<T: Serialize + ?Sized>(&self, key: &str, v: &T) -> Result<()> {
         let s = self.seal("kv", key, v)?;
-        self.conn.execute(
+        self.write(self.conn.execute(
             "INSERT INTO kv(k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
             params![key, s],
-        )?;
+        ))?;
         Ok(())
     }
 
@@ -180,14 +209,14 @@ impl Store {
     pub fn put_record<T: Serialize + ?Sized>(&self, kind: &str, id: &str, v: &T) -> Result<()> {
         let s = self.seal("record", &format!("{kind}/{id}"), &(id, v))?;
         // L'identifiant réel est scellé avec la valeur ; `idv` lie la ligne à son index.
-        self.conn.execute(
+        self.write(self.conn.execute(
             "INSERT INTO records(kind, id, v) VALUES (?1, ?2, ?3) ON CONFLICT(kind, id) DO UPDATE SET v = excluded.v",
             params![kind, self.ix(kind, id), [self.seal("record-id", kind, id)?, s].iter().fold(Vec::new(), |mut a, p| {
                 a.extend_from_slice(&(p.len() as u32).to_le_bytes());
                 a.extend_from_slice(p);
                 a
             })],
-        )?;
+        ))?;
         Ok(())
     }
 
@@ -225,7 +254,7 @@ impl Store {
     }
 
     pub fn delete_record(&self, kind: &str, id: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM records WHERE kind = ?1 AND id = ?2", params![kind, self.ix(kind, id)])?;
+        self.write(self.conn.execute("DELETE FROM records WHERE kind = ?1 AND id = ?2", params![kind, self.ix(kind, id)]))?;
         Ok(())
     }
 
@@ -233,10 +262,10 @@ impl Store {
 
     pub fn append_server_op<T: Serialize>(&self, server: &str, op_id: &str, op: &T) -> Result<()> {
         let s = self.seal("server_op", &format!("{server}/{op_id}"), op)?;
-        self.conn.execute(
+        self.write(self.conn.execute(
             "INSERT OR IGNORE INTO server_ops(server, op_id, v) VALUES (?1, ?2, ?3)",
             params![self.ix("server", server), op_id, s],
-        )?;
+        ))?;
         Ok(())
     }
 
@@ -252,7 +281,7 @@ impl Store {
     }
 
     pub fn delete_server(&self, server: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM server_ops WHERE server = ?1", [self.ix("server", server)])?;
+        self.write(self.conn.execute("DELETE FROM server_ops WHERE server = ?1", [self.ix("server", server)]))?;
         Ok(())
     }
 
@@ -263,10 +292,10 @@ impl Store {
 
     pub fn append_channel_op(&self, chan: &str, op_id: &str, author: &str, lease: Option<&str>, payload: &[u8]) -> Result<()> {
         let s = self.seal("channel_op", &format!("{chan}/{op_id}"), &(lease, payload))?;
-        self.conn.execute(
+        self.write(self.conn.execute(
             "INSERT OR REPLACE INTO channel_ops(chan, op_id, author, lease, v) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![self.ix("chan", chan), op_id, self.ix("user", author), lease.map(|l| self.ix("lease", l)), s],
-        )?;
+        ))?;
         Ok(())
     }
 
@@ -296,12 +325,12 @@ impl Store {
     }
 
     pub fn delete_channel_op(&self, chan: &str, op_id: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM channel_ops WHERE chan = ?1 AND op_id = ?2", params![self.ix("chan", chan), op_id])?;
+        self.write(self.conn.execute("DELETE FROM channel_ops WHERE chan = ?1 AND op_id = ?2", params![self.ix("chan", chan), op_id]))?;
         Ok(())
     }
 
     pub fn delete_channel(&self, chan: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM channel_ops WHERE chan = ?1", [self.ix("chan", chan)])?;
+        self.write(self.conn.execute("DELETE FROM channel_ops WHERE chan = ?1", [self.ix("chan", chan)]))?;
         Ok(())
     }
 

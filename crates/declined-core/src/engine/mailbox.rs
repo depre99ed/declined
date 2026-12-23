@@ -536,7 +536,7 @@ impl Engine {
     async fn deposit_file(&self, uid: &str, mb: &MailboxAddress, id: &str) -> Res<()> {
         let (pad, rec) = {
             let st = self.st.lock().await;
-            (st.settings.disguise_files, st.file(id).filter(|r| r.complete() && r.size <= MAILBOX_FILE_LIMIT))
+            (st.settings.disguise_files, st.file(id).filter(|r| r.complete() && r.size <= MAILBOX_FILE_LIMIT.min((st.settings.offline_file_max_mb as u64) << 20)))
         };
         // Supprimé, ou trop gros pour la boîte aux lettres : il se transmettra en direct.
         let Some(rec) = rec else { return Ok(()) };
@@ -581,8 +581,11 @@ impl Engine {
             wait = match self.check_mailbox().await {
                 // Avec Tor, le dépôt prend déjà quelques secondes : on relève plus souvent (la liaison est
                 // ouverte, une relève vide coûte un seul petit échange).
-                Ok(()) if self.tor() => 4,
-                Ok(()) => 10,
+                Ok(()) => match self.st.lock().await.settings.mailbox_seconds as u64 {
+                    0 if self.tor() => 4,
+                    0 => 10,
+                    n => n,
+                },
                 Err(x) => {
                     tracing::debug!("boîte aux lettres : {x}");
                     *self.owner.lock().await = None;
@@ -709,13 +712,17 @@ impl Engine {
                     st.store.put("mailbox_busy", &busy)?;
                     was.as_deref() == Some(busy.as_str())
                 };
+                let mut kept = true;
                 if crashed {
                     tracing::error!("dépôt ignoré : il a déjà interrompu l'appli");
                 } else {
                     // Heure arrondie à la minute par le relais : la fin de cette minute.
-                    self.take_envelope(&owner, env, (b.deposited_at.min(1 << 40) as i64) * 1000 + 59_999).await;
+                    kept = self.take_envelope(&owner, env, (b.deposited_at.min(1 << 40) as i64) * 1000 + 59_999).await;
                 }
                 self.st.lock().await.store.put("mailbox_busy", "")?;
+                if !kept {
+                    return Err(DISK.into());
+                }
                 // Effacé du relais seulement après enregistrement ici.
                 c.ack(mailbox, &[b.blob]).await.map_err(e)?;
             }
@@ -726,11 +733,12 @@ impl Engine {
     }
 
     /// `owner` : la personne à qui j'avais donné ce jeton. Elle ne peut déposer qu'en son nom.
-    async fn take_envelope(&self, owner: &str, env: Envelope, at: i64) {
+    /// Rend `false` si ce PC n'a pas pu l'enregistrer : le relais doit le garder.
+    async fn take_envelope(&self, owner: &str, env: Envelope, at: i64) -> bool {
         let mut st = self.st.lock().await;
         if st.contacts.get(owner).is_none_or(|c| c.node != env.from_node) {
             tracing::warn!("dépôt au nom d'un autre appareil : ignoré");
-            return;
+            return true;
         }
         let id = hex::encode(env.id);
         let done = st.store.get_record::<i64>("envelope", &id).ok().flatten().is_some();
@@ -743,7 +751,8 @@ impl Engine {
                 match r {
                     Ok(()) => {}
                     // Clé à revérifier : pas d'accusé, l'expéditeur garde tout.
-                    Err(x) if x.0 == LATER => return,
+                    Err(x) if x.0 == LATER => return true,
+                    Err(x) if x.0 == DISK => return false,
                     Err(x) => {
                         tracing::info!("dépôt illisible : {x}");
                         lost = true;
@@ -760,12 +769,13 @@ impl Engine {
                 }
                 st.greet(owner);
             }
-            return;
+            return true;
         }
         let _ = st.store.put_record("envelope", &id, &now_ms());
         if env.wants_ack {
             st.enqueue(owner, &AppPayload::EnvelopeAck(vec![env.id]), true, None);
         }
+        true
     }
 
     /// Aligne les jetons connus du relais sur mes contacts actuels.

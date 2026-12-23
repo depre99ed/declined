@@ -12,3 +12,8 @@
 # Jamais de clé secrète dans le dépôt
 *.secret
 *.key
+
+# Sur ce PC seulement : essais automatiques, compilations, installeurs
+/essais/
+/build/
+/installeurs/

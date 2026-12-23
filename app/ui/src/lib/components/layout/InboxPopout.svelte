@@ -1,6 +1,7 @@
-<!-- Boîte de réception : mentions récentes parmi les messages déjà chargés (aucun serveur central). -->
+<!-- Boîte de réception : mentions récentes dans tous mes serveurs, et messages privés non lus. -->
 <script lang="ts">
   import { styleOf } from "../../decor/style.svelte";
+  import type { Message } from "../../api/types";
   import { core } from "../../state/core.svelte";
   import { nav } from "../../state/nav.svelte";
   import { ui } from "../../state/ui.svelte";
@@ -10,9 +11,13 @@
   import Avatar from "../ui/Avatar.svelte";
   import EmptyState from "../ui/EmptyState.svelte";
 
+  // Le cœur regarde dans tous mes serveurs ; ce qui arrive pendant que c'est ouvert vient des salons chargés.
+  let found = $state.raw<Message[]>([]);
+  $effect(() => {
+    core.backend.listMentions().then((l) => (found = l), () => {});
+  });
   const mentions = $derived(
-    Object.values(core.channels)
-      .flatMap((c) => c.messages)
+    [...new Map([...found, ...Object.values(core.channels).flatMap((c) => c.messages)].map((m) => [m.id, m])).values()]
       .filter((m) => m.mentionsMe && !core.isMe(m.authorId))
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, 30),

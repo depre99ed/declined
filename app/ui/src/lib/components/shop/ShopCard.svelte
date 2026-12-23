@@ -44,7 +44,7 @@
   const shown = $derived(load === "ok" || kind === "avatar_frame" || kind === "name_style" || decor?.type === "custom");
 
   $effect(() => {
-    if (el) return whenNear(el, () => (near = true));
+    if (el) return whenNear(el, (v) => (near = v));
   });
 
   async function toggle() {

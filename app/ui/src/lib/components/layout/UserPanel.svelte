@@ -125,7 +125,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 42px;
+    min-height: 42px;
     padding: 0 4px;
     margin-left: -4px;
     border-radius: var(--r-8);
@@ -160,7 +160,7 @@
     font-size: var(--fs-12);
     line-height: calc(14px * var(--font-scale));
     color: var(--interactive-normal);
-    height: 14px;
+    height: calc(14px * var(--font-scale));
   }
   .sub .b {
     display: none;

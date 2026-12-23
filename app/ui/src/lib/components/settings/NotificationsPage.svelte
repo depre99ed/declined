@@ -4,6 +4,7 @@
   import Section from "./Section.svelte";
   import Row from "./Row.svelte";
   import Button from "../ui/Button.svelte";
+  import AppSounds from "./AppSounds.svelte";
   import { getGoto } from "./settingsNav";
   const s = $derived(core.settings!);
   const goto = getGoto();
@@ -23,6 +24,8 @@
     {#snippet control()}<Button variant="secondary" size="lg" onclick={() => goto("privacy", "notifications")}>Ouvrir Données et confidentialité</Button>{/snippet}
   </Row>
 </Section>
+
+<Section id="sons" title="Sons de l'appli"><AppSounds /></Section>
 
 <Section id="fond" title="En arrière-plan">
   <Row label="Rester ouverte quand je ferme la fenêtre" text={s.ghostMode ? "En mode fantôme, fermer la fenêtre verrouille et arrête l'appli." : "L'appli reste près de l'horloge et reçoit toujours messages et appels. Clic droit sur son icône pour quitter."}>

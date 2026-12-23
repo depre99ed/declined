@@ -22,7 +22,13 @@ export const SCREEN_PRESETS: Record<ScreenQuality, VideoPreset & { label: string
 const UPLOAD_BUDGET: Record<VideoKind, number> = { camera: 6_000_000, screen: 14_000_000 };
 
 /** Caméra : plus il y a de destinataires, plus l'image est petite. */
+/** Choix du menu « Avancé », lus au moment de s'en servir. */
+export const videoChoice = { codec: "auto" as "auto" | "h264" | "vp9" | "vp8", hardware: true, previews: false, camera: { height: 720, fps: 30 } };
+
 export function cameraPreset(receivers: number): VideoPreset {
+  const { height, fps } = videoChoice.camera;
+  // Une définition choisie plus haute coûte plus de débit ; à plusieurs, l'appli réduit toujours.
+  if (receivers <= 2 && (height !== 720 || fps !== 30)) return adapt("camera", { width: Math.round((height * 16) / 9 / 2) * 2, height, fps, bitrate: Math.round((1_800_000 * (height / 720) ** 1.5 * fps) / 30) }, receivers);
   const p = receivers <= 2 ? { width: 1280, height: 720, fps: 30, bitrate: 1_800_000 } : receivers <= 4 ? { width: 960, height: 540, fps: 30, bitrate: 1_100_000 } : { width: 640, height: 360, fps: 24, bitrate: 600_000 };
   return adapt("camera", p, receivers);
 }
@@ -101,7 +107,11 @@ export function candidates(kind: VideoKind, w: number, h: number, fps: number, t
 }
 
 export async function pickEncoder(kind: VideoKind, w: number, h: number, p: VideoPreset, text: boolean, banned: Set<string>): Promise<VideoEncoderConfig | null> {
-  for (const c of candidates(kind, w, h, p.fps, text)) {
+  const all = candidates(kind, w, h, p.fps, text);
+  const is = (c: VideoEncoderConfig) => ({ auto: true, h264: c.codec.startsWith("avc1"), vp9: c.codec.startsWith("vp09"), vp8: c.codec === "vp8" })[videoChoice.codec];
+  // Le format choisi d'abord ; les autres restent en secours si ce PC ne sait pas l'encoder.
+  const order = [...all.filter(is), ...all.filter((c) => !is(c))].map((c) => (videoChoice.hardware ? c : { ...c, hardwareAcceleration: "prefer-software" as const }));
+  for (const c of order) {
     if (banned.has(c.codec.slice(0, 9) + c.hardwareAcceleration)) continue;
     const config: VideoEncoderConfig = { ...c, bitrate: p.bitrate, framerate: p.fps, latencyMode: "realtime", bitrateMode: "variable" };
     if (kind === "screen") config.contentHint = text ? "text" : "motion";

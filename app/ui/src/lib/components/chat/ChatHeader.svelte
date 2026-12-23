@@ -29,6 +29,7 @@
   let threadBtn = $state<HTMLElement>();
   let addBtn = $state<HTMLElement>();
   let search = $state(nav.searchText);
+  $effect(() => void (search = nav.searchText));
   let editingName = $state(false);
   let groupName = $state("");
   let topicOpen = $state(false);
@@ -173,7 +174,7 @@
 {/if}
 {#if ui.popout === "adddm" && dm}
   <Popout anchor={addBtn} side="bottom" align="end" label="Ajouter des amis" onclose={() => (ui.popout = null)}>
-    <CreateGroupPopout addTo={dm.kind === "group_dm" ? dm.id : undefined} onclose={() => (ui.popout = null)} />
+    <CreateGroupPopout addTo={dm.kind === "group_dm" ? dm.id : undefined} withIds={dm.kind === "dm" ? dm.memberIds : []} onclose={() => (ui.popout = null)} />
   </Popout>
 {/if}
 {#if topicOpen && channel}

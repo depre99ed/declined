@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from sons import GLASS_MODES, SEED, SR, TAU, Note, NoiseBank, Room, finish_edges, normalize, samples, smooth_attack, smooth_release, synth_note, write_wav
+from sons_base import GLASS_MODES, SEED, SR, TAU, Note, NoiseBank, Room, finish_edges, normalize, samples, smooth_attack, smooth_release, synth_note, write_wav
 
 D4, FS4, A4, D5, FS5, A5, D6 = 62, 66, 69, 74, 78, 81, 86
 

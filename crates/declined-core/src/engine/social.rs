@@ -203,8 +203,12 @@ impl State {
         let hide = hide || self.status == Status::Invisible;
         let status = if hide { 4 } else { STATUS.iter().position(|s| *s == self.status).unwrap_or(0) as u8 };
         let custom = if hide { None } else { self.custom.as_ref().and_then(|c| encode(c).ok()) };
-        let recording = !self.recorders.is_empty();
-        self.enqueue(uid, &AppPayload::Presence { status, custom, recording, ghost: self.settings.ghost_mode }, false, None);
+        // Un logiciel d'enregistrement ne regarde que les gens avec qui je suis en appel.
+        let recording = !self.recorders.is_empty() && self.call_peers().iter().any(|u| u == uid);
+        // Le mode fantôme se propose à mes amis, jamais aux autres, et « Invisible » ne laisse rien paraître.
+        let friend = self.contacts.get(uid).is_some_and(|c| c.rec.rel == Relationship::Friend);
+        let ghost = self.settings.ghost_mode && friend && self.status != Status::Invisible;
+        self.enqueue(uid, &AppPayload::Presence { status, custom, recording, ghost }, false, None);
     }
 
     pub fn broadcast_presence(&mut self) {
@@ -505,6 +509,8 @@ impl State {
         self.use_invite(&invite, from);
         self.greet(from);
         self.welcome(from, &sid);
+        self.send_presence(from); // sinon chacun voit l'autre hors ligne jusqu'à la prochaine connexion
+        self.voice_connected(from);
     }
 
     fn wants_asset(&self, h: &AssetHash) -> bool {

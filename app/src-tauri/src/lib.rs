@@ -7,6 +7,8 @@
 //! - Les fichiers déchiffrés sont servis par le protocole local `declined://` (jamais Internet).
 
 mod background;
+mod journal;
+mod rest;
 mod capture;
 mod clipboard;
 mod dialogs;
@@ -329,7 +331,7 @@ fn register_hotkey(app: &AppHandle) {
 fn forward(app: &AppHandle, ev: CoreEvent) {
     if let CoreEvent::Notify { title, body, .. } = &ev {
         let focused = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
-        if !focused {
+        if !focused && !discreet() {
             // Muette : le son, lui, est joué par l'interface selon les réglages.
             let _ = app.notification().builder().title(title).body(body).silent().show();
         }
@@ -354,7 +356,24 @@ fn forget_web_data() {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Essais automatisés (compilations de développement) : fenêtre hors de l'écran, qui ne prend ni le clavier ni une
+/// place dans la barre des tâches. La personne assise devant ce PC ne doit rien voir.
+fn discreet() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("DECLINED_DISCRET").is_some()
+}
+
+fn context() -> tauri::Context {
+    let mut c = tauri::generate_context!();
+    if discreet() {
+        for w in &mut c.config_mut().app.windows {
+            (w.focus, w.skip_taskbar, w.visible) = (false, true, false);
+        }
+    }
+    c
+}
+
 pub fn run() {
+    journal::install();
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .worker_threads(4)
@@ -397,6 +416,11 @@ pub fn run() {
                 // développement : DECLINED_CAPTURE=1 laisse prendre des captures.)
                 let allow = cfg!(debug_assertions) && std::env::var_os("DECLINED_CAPTURE").is_some();
                 w.set_content_protected(!allow)?;
+                if discreet() {
+                    w.set_position(tauri::PhysicalPosition::new(-4000, 0))?;
+                    // SAFETY: notre fenêtre. `show` la mettrait au premier plan.
+                    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(w.hwnd()?.0 as _, windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE) };
+                }
             }
 
             let mut events = core.subscribe();
@@ -465,8 +489,8 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![background::idle_ms, core, stage_file, pick_files, clipboard_files, copy_text, pick_save, update_check, update_install, firewall_status, firewall_allow, tor_status, tor_bridges, tor_set_bridges, media_send, media_subscribe, capture::capture_sources, capture::capture_start, capture::capture_quality, capture::capture_stop])
-        .run(tauri::generate_context!())
+        .invoke_handler(tauri::generate_handler![background::idle_ms, rest::rest, journal::journal, core, stage_file, pick_files, clipboard_files, copy_text, pick_save, update_check, update_install, firewall_status, firewall_allow, tor_status, tor_bridges, tor_set_bridges, media_send, media_subscribe, capture::capture_sources, capture::capture_start, capture::capture_quality, capture::capture_stop])
+        .run(context())
         .expect("erreur au lancement de l'appli");
 }
 

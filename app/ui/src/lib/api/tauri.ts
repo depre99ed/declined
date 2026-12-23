@@ -35,6 +35,8 @@ const special: Partial<Backend> = {
   stageFile: ({ name, bytes }) =>
     invoke<string>("stage_file", bytes, { headers: { "x-name": encodeURIComponent(name) } }),
   idleMs: () => invoke<number>("idle_ms"),
+  journal: ({ on }) => invoke<[boolean, T.JournalLine[]]>("journal", { on: on ?? null }),
+  rest: ({ on }) => invoke("rest", { on }),
   copyText: ({ text, guard }) => invoke<void>("copy_text", { text, guard }),
   firewallStatus: () => invoke<T.FirewallState>("firewall_status"),
   firewallAllow: () => invoke<boolean>("firewall_allow"),

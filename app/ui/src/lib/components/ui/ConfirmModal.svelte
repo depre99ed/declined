@@ -13,7 +13,9 @@
     danger = false,
     onconfirm,
     onclose,
-  }: { title: string; text: string; confirm?: string; cancel?: string; danger?: boolean; onconfirm: () => unknown; onclose: () => void } = $props();
+    ongone,
+  }: { title: string; text: string; confirm?: string; cancel?: string; danger?: boolean; onconfirm: () => unknown; onclose: () => void; /** Fenêtre partie, quelle que soit la réponse. */ ongone?: () => void } = $props();
+  $effect(() => () => ongone?.());
   let busy = $state(false);
 
   async function go() {

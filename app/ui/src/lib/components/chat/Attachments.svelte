@@ -229,6 +229,9 @@
     height: 100%;
     object-fit: cover;
   }
+  .video video:fullscreen {
+    object-fit: contain;
+  }
   .play {
     position: absolute;
     left: 50%;

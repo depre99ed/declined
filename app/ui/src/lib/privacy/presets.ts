@@ -107,14 +107,14 @@ export const PRESETS: Preset[] = [
     id: "balanced",
     label: "Équilibré",
     gain: "Brouille en plus le rythme de tes envois et la taille de tes fichiers, et protège ce que tu copies.",
-    cost: "Environ 70 Mo de connexion par jour. Rien ne ralentit.",
+    cost: "Environ 70 Mo de connexion par jour et par identité. Rien ne ralentit.",
     values: balanced,
   },
   {
     id: "ghost",
     label: "Fantôme",
     gain: "Cache aussi ton adresse IP et ta présence. Tes messages s'effacent partout après un jour.",
-    cost: "Messages reçus en 3 secondes environ, 500 Mo par jour au plus, et tout s'efface après 10 mots de passe faux.",
+    cost: "Il faut un relais. Messages reçus en 3 secondes environ, autour de 500 Mo par jour et par identité, et tout s'efface après 10 mots de passe faux.",
     values: ghost,
   },
 ];

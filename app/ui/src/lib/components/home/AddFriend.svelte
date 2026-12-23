@@ -52,7 +52,7 @@
   {#if error}
     <p class="err" role="alert">{error}</p>
   {:else}
-    <p class="hint">Le code ne contient aucune donnée personnelle. Une demande d'ami doit ensuite être acceptée par l'autre personne.</p>
+    <p class="hint">Le code ne dit pas qui tu es. Il contient l'adresse de ton relais ou, si tu n'en as pas, celle de ton PC sur ton réseau. Une demande d'ami doit ensuite être acceptée par l'autre personne.</p>
   {/if}
 
   <div class="sep"></div>

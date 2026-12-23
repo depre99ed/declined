@@ -1,7 +1,7 @@
 // Moteur média d'un appel : relie capture, encodage, transport du cœur, décodage et lecture.
 // Ne connaît ni Svelte ni l'interface ; tout sort par les rappels de EngineOptions.
 import { AudioEngine, type MicOptions } from "./audio";
-import { cameraPreset, screenPreset, SCREEN_PRESETS, type ScreenQuality } from "./codecs";
+import { videoChoice, cameraPreset, screenPreset, SCREEN_PRESETS, type ScreenQuality } from "./codecs";
 import { CallError, mediaError, type MediaSource } from "./errors";
 import { CONTROL, MEDIA, buildControl, buildFrame, buildRateRequest, isLocal, parseKeyRequest, parseReceived, parseReport, type LinkReport, type VideoKind } from "./frame";
 import { openScreen, type ScreenSize } from "./nativeScreen";
@@ -323,7 +323,7 @@ export class MediaEngine {
 
   // ---------- Caméra ----------
   async startCamera(deviceId: string | null): Promise<boolean> {
-    const base: MediaTrackConstraints = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } };
+    const base: MediaTrackConstraints = { width: { ideal: Math.round((videoChoice.camera.height * 16) / 9) }, height: { ideal: videoChoice.camera.height }, frameRate: { ideal: videoChoice.camera.fps, max: videoChoice.camera.fps } };
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { ...base, deviceId: deviceId ? { exact: deviceId } : undefined } }).catch((e: DOMException) => {
@@ -366,6 +366,7 @@ export class MediaEngine {
     stream.getVideoTracks()[0].contentHint = quality === "text" ? "text" : "motion";
     this.publish("screen", stream, (n) => screenPreset(quality, n), quality === "text");
     this.local.screen!.resize = resize;
+    this.local.screen!.sender.previews = videoChoice.previews;
     this.audio.openScreenAudio(stream);
     return true;
   }
@@ -415,7 +416,12 @@ export class MediaEngine {
     });
     sender.setReceivers(this.peers.size);
     this.local[kind] = { stream, sender };
-    track.addEventListener("ended", () => this.local[kind]?.stream === stream && this.o.onEnded(kind));
+    track.addEventListener("ended", (e) => {
+      if (this.local[kind]?.stream !== stream) return;
+      const why = (e as CustomEvent<string | undefined>).detail;
+      if (typeof why === "string") this.o.onError(new CallError(kind, why));
+      this.o.onEnded(kind);
+    });
     this.o.onLocalVideo(kind, stream);
   }
 

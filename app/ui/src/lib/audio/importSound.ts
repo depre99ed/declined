@@ -1,5 +1,6 @@
 // Prépare un son pour la table : n'importe quel fichier lisible par Windows devient 5 secondes d'Opus au plus,
 // à un niveau raisonnable, sans rien garder du fichier d'origine.
+import type { CueName } from "../api/types";
 import { core } from "../state/core.svelte";
 import { FRAME, OpusFile } from "./opus";
 import { peaksOf, loudness } from "./recorder";
@@ -36,9 +37,9 @@ export async function readSound(file: File): Promise<Source> {
 }
 
 /** Extrait à partir de `startMs`, au bon niveau, avec un fondu aux coupures. */
-export function cut(src: Source, startMs: number): Float32Array<ArrayBuffer>[] {
+export function cut(src: Source, startMs: number, maxMs = MAX_SOUND_MS): Float32Array<ArrayBuffer>[] {
   const from = Math.round((startMs / 1000) * RATE);
-  const n = Math.min(src.buffer.length - from, (MAX_SOUND_MS / 1000) * RATE);
+  const n = Math.min(src.buffer.length - from, (maxMs / 1000) * RATE);
   const pcm = Array.from({ length: Math.min(2, src.buffer.numberOfChannels) }, (_, c) => src.buffer.getChannelData(c).slice(from, from + n));
   let peak = 0;
   let sum = 0;
@@ -74,6 +75,14 @@ export async function encodeSound(pcm: Float32Array[]): Promise<Uint8Array> {
     );
   }
   return file.finish(n);
+}
+
+/** Remplace un son de l'appli, chez soi seulement. Le volume choisi est mis dans le son lui-même. */
+export async function uploadCue(cue: CueName, src: Source, a: { startMs: number; maxMs: number; volume: number }) {
+  const pcm = cut(src, a.startMs, a.maxMs);
+  for (const c of pcm) for (let i = 0; i < c.length; i++) c[i] *= a.volume / 100;
+  const path = await core.backend.stageFile({ name: "son.ogg", bytes: await encodeSound(pcm) });
+  return core.backend.setCueSound({ cue, name: src.name || "Mon son", path });
 }
 
 export async function uploadSound(serverId: string, src: Source, a: { name: string; startMs: number; emoji: string | null; volume: number }) {

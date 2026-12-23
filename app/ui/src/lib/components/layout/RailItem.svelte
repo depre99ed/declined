@@ -5,7 +5,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { tooltip } from "../../actions/tooltip";
-  import { EyeOff } from "../../icons";
+  import { EyeOff, MonitorUp, Volume2 } from "../../icons";
   import NumberBadge from "../ui/NumberBadge.svelte";
 
   let {
@@ -15,6 +15,7 @@
     mentions = 0,
     accent = false,
     hidden = false,
+    live = null,
     onclick,
     oncontextmenu,
     children,
@@ -26,6 +27,8 @@
     accent?: boolean;
     /** Serveur caché, visible seulement parce que le code a été saisi. */
     hidden?: boolean;
+    /** L'appel où l'on est : en voix, ou en partageant son écran. */
+    live?: "voice" | "screen" | null;
     onclick?: () => void;
     oncontextmenu?: (e: MouseEvent) => void;
     children: Snippet;
@@ -52,6 +55,7 @@
     {@render children()}
   </button>
   {#if hidden}<span class="hid" aria-hidden="true"><EyeOff size={12} /></span>{/if}
+  {#if live}<span class="live" aria-hidden="true">{#if live === "screen"}<MonitorUp size={12} />{:else}<Volume2 size={12} />{/if}</span>{/if}
   {#if mentions > 0}
     <span class="badge"><NumberBadge count={mentions} ring /></span>
   {/if}
@@ -116,6 +120,18 @@
     border-radius: 50%;
     background: var(--bg-app);
     color: var(--interactive-normal);
+    pointer-events: none;
+  }
+  .live {
+    position: absolute;
+    right: 10px;
+    top: -4px;
+    display: flex;
+    padding: 3px;
+    border-radius: 50%;
+    border: 3px solid var(--bg-app);
+    background: var(--status-online);
+    color: var(--white);
     pointer-events: none;
   }
   .badge {

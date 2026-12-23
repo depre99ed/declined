@@ -4,7 +4,7 @@
   import { onboarding } from "../../state/onboarding.svelte";
   import { ui } from "../../state/ui.svelte";
   import { presetLabel } from "../../privacy/presets";
-  import { setGhost } from "../../privacy/actions";
+  import { askGhost, setGhost } from "../../privacy/actions";
   import Button from "../ui/Button.svelte";
   import Notice from "../ui/Notice.svelte";
   import Toggle from "../ui/Toggle.svelte";
@@ -21,7 +21,8 @@
 
   async function ghost(on: boolean) {
     busy = true;
-    await setGhost(on);
+    if (on) await askGhost();
+    else await setGhost(false);
     busy = false;
     round++;
   }

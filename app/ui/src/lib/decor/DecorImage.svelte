@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
   import { hoverHost, motion, onScreen } from "./motion.svelte";
-  import { liveLayers, stillImage, type LiveLayer } from "./render";
+  import { hold, liveLayers, stillImage, type LiveLayer } from "./render";
   import type { Resolved } from "./style.svelte";
 
   let { decor, width, play = "hover", fit = "fill", onready }: { decor: Resolved; width: number; play?: "hover" | "always" | "never"; fit?: "fill" | "cover" | "contain"; onready?: (ok: boolean) => void } = $props();
@@ -70,6 +70,9 @@
     liveLayers(want, width).then((l) => !stale && l && (live = l), fail);
     return () => (stale = true);
   });
+
+  $effect(() => (still ? hold([still]) : undefined));
+  $effect(() => (live ? hold(live.map((l) => l.url)) : undefined));
 
   // Hors de l'écran depuis un moment : l'image fixe suffit, les calques sont rendus au système.
   $effect(() => {

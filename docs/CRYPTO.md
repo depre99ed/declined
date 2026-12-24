@@ -1,6 +1,6 @@
 # Declined — chiffrement (`crates/declined-crypto`)
 
-État : première version, 2026-12-21. 63 tests passent (+ 1 test lent lancé à part), `clippy -D warnings` propre.
+État : version 1.0.6, 2026-12-24. 67 tests passent (+ 1 test lent lancé à part, + les cas publics du §15), `clippy -D warnings` propre.
 **Jamais audité par un tiers** (ni ce code, ni les deux briques post-quantiques qu'il utilise) : voir §12 et §13.
 
 ## Changements d'API par rapport au contrat
@@ -22,7 +22,7 @@ Ajouts : `kdf::{derive, mac}`, `secretbox::{seal, open}` (demandés par declined
 
 ## 1. En bref (pour un non-spécialiste)
 
-- **Deux serrures sur chaque porte.** Chaque échange de clé utilise à la fois une méthode classique éprouvée (X25519) et une méthode conçue pour résister aux ordinateurs quantiques (ML-KEM-1024, norme NIST FIPS 203). Chaque signature utilise à la fois Ed25519 et ML-DSA-87 (FIPS 204). Pour lire ou falsifier quoi que ce soit, il faut casser **les deux**. Si la méthode post-quantique, encore jeune, se révélait défaillante, la classique tient ; si un ordinateur quantique casse la classique, la post-quantique tient.
+- **Deux serrures sur chaque porte.** Chaque échange de clé utilise à la fois une méthode classique éprouvée (X25519) et une méthode conçue pour résister aux ordinateurs quantiques (ML-KEM-1024, norme NIST FIPS 203). Chaque signature utilise à la fois Ed25519 et ML-DSA-87 (FIPS 204). Pour lire un contenu ou falsifier une signature d'identité, il faut casser **les deux**. (Le transport iroh, lui, est classique seulement : il protège des métadonnées, pas le contenu ; voir `THREAT-MODEL.md` §4.) Si la méthode post-quantique, encore jeune, se révélait défaillante, la classique tient ; si un ordinateur quantique casse la classique, la post-quantique tient.
 - **Quelqu'un qui enregistre tout aujourd'hui pour déchiffrer dans vingt ans** (« récolter maintenant, déchiffrer plus tard ») n'y arrivera pas avec un ordinateur quantique : la confidentialité de tout ce qui circule repose sur l'hybride.
 - **Une clé par message.** Les clés avancent comme un cliquet : celle d'hier est détruite, donc un PC volé aujourd'hui ne rouvre pas les messages d'hier ; et dès que la conversation fait un aller-retour, de nouvelles clés sont négociées, donc un voleur de clés perd l'accès.
 - **Les mots de vérification** (10 mots français) prouvent que personne ne s'est glissé entre vous et votre ami. C'est la seule étape qui dépend de vous : comparez-les vraiment, de vive voix.
@@ -54,7 +54,7 @@ Pourquoi XChaCha20-Poly1305 plutôt qu'AES-256-GCM : nonce de 192 bits (tirage a
 - `kdf(label, clé, morceaux)` = HKDF-SHA-512( sel = clé, IKM = Σ(len64 ‖ morceau), info = étiquette ).
 - Les longueurs préfixées rendent l'encodage injectif : (`"ab"`,`"c"`) ≠ (`"a"`,`"bc"`) (testé).
 
-Étiquettes utilisées : `sig`, `fingerprint`, `kem`, `pqxdh/transcript`, `pqxdh/master`, `pqxdh/cert`, `pqxdh/transcript2`, `pqxdh/root`, `session/ad`, `session/msg-ad`, `handshake/id`, `ratchet/root`, `ratchet/chain`, `ratchet/msg`, `group/chain`, `group/msg`, `group/auth`, `group/msg-ad`, `group/auth-input`, `group/commit-chain`, `group/commit-auth`, `file/key`, `file/root` (BLAKE3), `call/key`, `call/advance`, `call/sender`, `vault/kek`, `vault/kek-usb`, `vault/duress`, `vault/child`, `vault/row`, `vault/index`, `backup/key`, `lease/commit`, `words/input`, `words/salt`, `invite/checksum`, `invite/id`, `invite/proof`, `invite/payload`, `device-list/entry`, `release/build` (BLAKE3), `ext/derive/*`, `ext/mac/*`, `ext/secretbox/*`.
+Étiquettes utilisées : `sig`, `fingerprint`, `kem`, `pqxdh/transcript`, `pqxdh/master`, `pqxdh/cert`, `pqxdh/transcript2`, `pqxdh/root`, `session/ad`, `session/msg-ad`, `handshake/id`, `ratchet/root`, `ratchet/chain`, `ratchet/msg`, `group/chain`, `group/msg`, `group/auth`, `group/msg-ad`, `group/auth-input`, `group/commit-chain`, `group/commit-auth`, `file/key`, `file/root` (BLAKE3), `call/key`, `call/advance`, `call/sender`, `vault/kek`, `vault/kek-usb`, `vault/duress`, `vault/child`, `vault/row`, `vault/index`, `backup/key`, `lease/commit`, `words/input`, `words/salt`, `invite/checksum`, `invite/id`, `invite/proof`, `invite/payload`, `device-list/entry`, `release/build` (BLAKE3), `release/update`, `ext/derive/*`, `ext/mac/*`, `ext/secretbox/*`.
 Contextes de signature : `app`, `app/<étiquette>`, `device-cert`, `prekey`, `device-list`, `pqxdh/init`, `group/sender-key`, `lease/grant`, `lease/revoke`, `wipe-order`, `release`.
 
 **Secrets en mémoire.** Type `Secret<N>` : effacé à la destruction (`zeroize`), jamais affiché, comparé en temps constant (`subtle`). Les clés privées sont stockées sous forme de graines (32 ou 64 octets) et ré-étendues à l'usage ; les bibliothèques effacent leurs états étendus. Entiers en petit-boutiste sauf mention.
@@ -75,7 +75,7 @@ Contextes de signature : `app`, `app/<étiquette>`, `device-cert`, `prekey`, `de
   `ss = SHA3-256("Declined/v1/kem" ; ss_mlkem ; ss_x25519 ; ct_x25519 ; ct_mlkem ; pk_x25519 ; pk_mlkem ; contexte)`.
   X-Wing (X25519 + ML-KEM-768) omet `ct_mlkem` et `pk_mlkem` en s'appuyant sur une propriété de ML-KEM ; ici on hache tout (combinateur générique de Giacon-Heuer-Poettering) : coût négligeable, aucune hypothèse supplémentaire sur ML-KEM.
 - Contrôles : clé d'encapsulation ML-KEM validée (contrôle de module FIPS 203 §7.2) ; secret X25519 nul refusé (points d'ordre faible) ; ML-KEM en rejet implicite.
-- `contexte` : `pqxdh/device`, `pqxdh/prekey` ou `ratchet` — un chiffré produit pour un usage ne donne pas le même secret dans un autre.
+- `contexte` : `pqxdh/device`, `pqxdh/prekey`, `ratchet` ou `order` (§9) — un chiffré produit pour un usage ne donne pas le même secret dans un autre.
 
 ---
 
@@ -252,7 +252,7 @@ nonce (12)   = émetteur(4) ‖ compteur(8) ;  AD = les 11 octets d'en-tête
 ## 10. Versions officielles (`release`)
 
 - `generate_keypair()`, `sign(&clé, &empreinte)`, `verify(&clé_publique, &empreinte, &signature)` : signature hybride, contexte `release`. `hash_build` = BLAKE3 (dérivation `Declined/v1/release/build`).
-- Clé publique officielle embarquée : `crates/declined-crypto/release-key.pub` (**vide pour l'instant** → `verify_official` rend `NoReleaseKey`). Je n'ai volontairement pas créé la vraie clé : sa moitié secrète doit naître chez l'éditeur, hors ligne. Outil : `cargo run -p declined-crypto --example release_tool -- keygen <dossier> | sign <secret> <fichier> | verify <pub> <fichier>` (testé de bout en bout).
+- Clé publique officielle embarquée : `crates/declined-crypto/release-key.pub` (2624 octets). Sa moitié secrète est chez l'éditeur, hors du dépôt. Elle est aujourd'hui rangée sur le PC qui fabrique les versions, pas sur une machine isolée : un vol de ce PC permettrait de signer une fausse version. Outil : `cargo run -p declined-crypto --example release_tool -- keygen <dossier> | sign <secret> <fichier> | verify <pub> <fichier>` (testé de bout en bout).
 - Portée réelle : prouve qu'un installeur ou une mise à jour vient de l'éditeur. Ne prouve **pas** qu'un pair distant exécute ce binaire (il peut présenter l'empreinte et la signature publiques du vrai binaire en exécutant autre chose). Le blocage des « versions non officielles » arrête les modifications naïves, pas un expert.
 
 ## 11. Invitations (`invite`), utilitaires
@@ -302,10 +302,10 @@ Vecteurs connus vérifiés dans nos tests : Ed25519 (RFC 8032 §7.1), X25519 (RF
 6. **Premiers messages** (avant la première réponse) : protégés par la clé d'appareil et la pré-clé de Bob seulement. Si ces deux secrets fuient avant la rotation/destruction de la pré-clé (≈ 3 semaines), ces premiers messages enregistrés deviennent lisibles. Dès la première réponse, le ratchet prend le relais.
 7. **Poids** : 3,2 Ko par message en tête-à-tête, 18,6 Ko pour les premiers. Acceptable en pair à pair ; optimisable plus tard (morcellement façon SPQR).
 8. **Groupes** : pas de réparation après compromission au sein d'une époque ; pas de preuve transférable d'auteur ; un émetteur malveillant peut envoyer des contenus différents à des membres différents (comme dans tout système à clés d'émetteur).
-9. **Métadonnées dans les en-têtes** : numéros d'époque et de message, taille au bloc de 64 près, nombre de destinataires d'un message de groupe sont en clair sous le transport iroh (lui-même chiffré) et dans la boîte aux lettres (à envelopper avec `secretbox`).
+9. **Métadonnées dans les en-têtes** : numéros d'époque et de message, taille au palier de bourrage près (1, 4, 16, 64 Kio, puis par 32 Kio), nombre de destinataires d'un message de groupe sont en clair sous le transport iroh (lui-même chiffré) et dans la boîte aux lettres (à envelopper avec `secretbox`).
 10. **Horloge** : baux et échéances dépendent de l'heure locale fournie par l'appelant.
 11. **Multi-appareils** : formats prêts (`DeviceCert`, `DeviceList`), synchronisation entre appareils non conçue.
-12. **Clé de publication** non créée ; attestation à distance impossible (§10).
+12. **Clé de publication** gardée sur un PC connecté, sans matériel dédié (§10) ; attestation à distance impossible (§10).
 13. `Invite::encode()` panique si plus de 4 relais ou une URL > 255 octets (`try_encode` pour une saisie libre).
 
 ---

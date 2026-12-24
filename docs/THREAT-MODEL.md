@@ -33,7 +33,7 @@ Ce document dit **qui voit quoi**, contre quoi Declined protège, et où il ne p
 | **Microsoft** (moteur d'affichage WebView2) | Rien : l'appli lui coupe tout accès au réseau. Sans cette coupure, il se connectait de lui-même à Microsoft, y compris en mode Tor (mesuré le 2026-12-22) | — |
 | **Un ami / membre d'un serveur** | Tout ce qui lui est destiné ; votre IP lors des connexions directes et des appels ; votre présence | Vos autres conversations ; les salons dont il n'a pas les clés ; rien de ce qui est écrit après son expulsion (chaque message est chiffré pour chaque membre actuel) |
 | **Un membre expulsé** | Ce qu'il a déjà reçu (jusqu'à l'effacement/au bail, s'il utilise l'appli officielle) | Les messages suivants |
-| **Quelqu'un qui intercepte un code d'invitation** | Votre empreinte, votre `node_id`, l'adresse de votre relais ; il peut tenter une demande | Se faire passer pour l'invité sans que les mots de vérification le trahissent |
+| **Quelqu'un qui intercepte un code d'invitation** | Votre empreinte, votre `node_id`, l'adresse de votre relais ; il peut tenter une demande | Vos messages et vos contacts ; se faire passer pour l'invité sans que les mots de vérification le trahissent |
 | **Voleur du PC éteint ou verrouillé** | Des fichiers chiffrés ; leur taille ; l'en-tête du coffre | Rien sans le mot de passe ; sa seule voie est de deviner le mot de passe (256 Mio et ~0,3–1 s par essai) |
 | **Logiciel espion sur le PC, coffre ouvert** | **Tout** : messages affichés, frappes, clés en mémoire, micro, écran | — |
 | **Celui qui tient le HomeLab** (vous, ou un intrus) | Tout ce que voient le relais et la boîte aux lettres ci-dessus ; peut couper le service, retarder ou supprimer des dépôts | Contenu ; ne peut ni forger ni modifier un message sans être détecté |
@@ -107,7 +107,7 @@ Le badge « version non officielle » et le blocage par défaut limitent les mod
 21. **Code d'invitation** : il contient l'adresse de votre relais ou, sans relais, celles de votre PC sur le réseau de la maison ; rien si vous cachez votre adresse.
 22. **Restauration d'un fichier de secours** : les mots de vérification restent les mêmes. Qui vole ce fichier et son mot de passe devient vous.
 23. **Salons privés** : l'appli cache leur existence aux membres qui n'y ont pas accès, mais leur nom et leur sujet circulent dans le journal du serveur : une appli modifiée peut les lire. Les messages, eux, ne partent qu'aux personnes autorisées.
-21. **Contrainte puis verrouillage** : l'envoi des ordres d'effacement continue appli verrouillée. Seule l'ancienne clé réseau reste alors en mémoire, sans aucun contenu.
+24. **Contrainte puis verrouillage** : l'envoi des ordres d'effacement continue appli verrouillée. Seule l'ancienne clé réseau reste alors en mémoire, sans aucun contenu.
 
 ## 7. Port ouvert sur la box (relais HomeLab)
 

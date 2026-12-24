@@ -4,7 +4,7 @@ For independent reviewers. Declined is a free (AGPL-3.0-or-later) Discord-like m
 
 **Status: never reviewed by an independent expert.** Most of the code was written with AI assistance, by a very small team, in a short time. That makes an outside review more useful, not less.
 
-> Draft for version 1.0.6. Figures and scope will be refreshed when it is released.
+> Written for version 1.0.6 (24 December 2026).
 
 ## What we would like reviewed, in order
 
@@ -14,7 +14,7 @@ For independent reviewers. Declined is a free (AGPL-3.0-or-later) Discord-like m
 | 2 | Identity, device certificates, invitations, verification words | `identity.rs`, `invite.rs`, `words.rs` | about 900 lines | Can anyone insert themselves between two people who did compare the words? |
 | 3 | Call frames and files | `call.rs`, `file.rs` | about 350 lines | Key changes when people join or leave a call, nonce reuse, replay. |
 | 4 | Local vault, backup file, duress password | `vault.rs`, `crates/declined-core/src/{store,app}.rs` | | What does a stolen, powered-off PC reveal? |
-| 5 | Handling of hostile input in the engine | `crates/declined-core/src/engine/` | about 12,700 lines | Permissions, limits, parsing of data from other members. |
+| 5 | Handling of hostile input in the engine | `crates/declined-core/src/engine/` | about 14,700 lines | Permissions, limits, parsing of data from other members. |
 | 6 | Self-hosted relay | `crates/declined-relay`, `deploy/homelab/` | about 5,000 lines | It faces the Internet from someone's home. |
 
 A short review could cover parts 1 and 2 only. `declined-crypto` is about 4,400 lines including its unit tests, forbids `unsafe`, and is the only crate of ours that touches primitives. `group.rs` (sender keys) is tested but **not used** by the app: please skip it.
@@ -48,12 +48,13 @@ Protection from malware on an unlocked PC, from a recipient who keeps what they 
 - The initiator signs the handshake: the recipient holds proof that a session was opened.
 - Messages sent before the first reply rest on the recipient's device key and prekey only (CRYPTO.md §13).
 - Plaintext copies in memory are not all wiped, and pages are not locked.
+- The release signing key lives on the connected PC that builds releases.
 - Builds are not reproducible yet, so a binary cannot be matched to its source.
 - Three dependencies outside our cryptography carry public advisories, explained in CRYPTO.md §15.
 
 ## Documents
 
-[CRYPTO.md](CRYPTO.md) (formats, derivations, limits), [THREAT-MODEL.md](THREAT-MODEL.md), [ARCHITECTURE.md](ARCHITECTURE.md), [FANTOME.md](FANTOME.md) (metadata protections), [RELAY.md](RELAY.md). They are in French; we will translate the first two for a review.
+[CRYPTO.md](CRYPTO.md) (formats, derivations, limits), [THREAT-MODEL.md](THREAT-MODEL.md), [ARCHITECTURE.md](ARCHITECTURE.md), [FANTOME.md](FANTOME.md) (metadata protections), [RELAY.md](RELAY.md). English translations of the first two are in `docs/en/`; the French originals prevail.
 
 ## Build and run the checks
 

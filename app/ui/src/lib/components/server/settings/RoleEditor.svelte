@@ -14,6 +14,7 @@
   import TextInput from "../../ui/TextInput.svelte";
   import Toggle from "../../ui/Toggle.svelte";
   import UserTag from "../../user/UserTag.svelte";
+  import StyledName from "../../../decor/StyledName.svelte";
   import AddRoleMembersModal from "../AddRoleMembersModal.svelte";
 
   let { server, roleId = $bindable(), oncreate, onmenu, busy }: { server: Server; roleId: string | null; oncreate: () => void; onmenu: (e: MouseEvent, r: Role) => void; busy: boolean } = $props();
@@ -29,8 +30,8 @@
 
   const COLORS = ["#1abc9c", "#2ecc71", "#3498db", "#9b59b6", "#e91e63", "#f1c40f", "#e67e22", "#e74c3c", "#95a5a6", "#607d8b", "#11806a", "#1f8b4c", "#206694", "#71368a", "#ad1457", "#c27c0e", "#a84300", "#992d22", "#979c9f", "#546e7a"];
 
-  type V = { name: string; color: string | null; hoist: boolean; mentionable: boolean; permissions: Permission[] };
-  const draft = new Draft<V>(() => ({ name: role.name, color: role.color, hoist: role.hoist, mentionable: role.mentionable, permissions: [...role.permissions].sort() }));
+  type V = { name: string; color: string | null; color2: string | null; hoist: boolean; mentionable: boolean; permissions: Permission[] };
+  const draft = new Draft<V>(() => ({ name: role.name, color: role.color, color2: role.color2 ?? null, hoist: role.hoist, mentionable: role.mentionable, permissions: [...role.permissions].sort() }));
   const v = $derived(draft.value);
   const nameError = $derived(v.name.trim() ? null : "Le rôle doit avoir un nom.");
 
@@ -41,6 +42,8 @@
         serverId: server.id,
         roleId: role.id,
         ...(everyone ? {} : { name: v.name.trim(), color: v.color, hoist: v.hoist, mentionable: v.mentionable }),
+        // La seconde couleur suit toute couleur envoyée : sans elle, le cœur revient à l'uni.
+        ...(!everyone && (v.color2 || role.color2) ? { color2: v.color ? v.color2 : null } : {}),
         permissions: $state.snapshot(v.permissions) as Permission[],
       });
       draft.reset();
@@ -135,9 +138,14 @@
             {/each}
           </div>
         </div>
+        <div class="row grad">
+          <div><div class="l">Dégradé</div><p class="d">Le nom passe d'une couleur à l'autre. Les membres restés sur une version plus ancienne voient la première.</p></div>
+          {#if v.color2}<input class="second" type="color" aria-label="Seconde couleur du dégradé" value={v.color2} oninput={(e) => (draft.value.color2 = e.currentTarget.value)} />{/if}
+          <Toggle label="Couleur en dégradé" checked={!!v.color2 && !!v.color} disabled={!editable || !v.color} onchange={(on) => (draft.value.color2 = on ? "#c297ff" : null)} />
+        </div>
         <div class="prev" aria-label="Aperçu">
           <Avatar src={avatarOf(core.me)} size={40} alt="" />
-          <div><span class="pn" style:color={v.color ?? undefined}>{core.me?.displayName}</span><p>Voilà à quoi ressemblera ton nom.</p></div>
+          <div><span class="pn"><StyledName name={core.me?.displayName ?? ""} color={v.color} color2={v.color ? v.color2 : null} /></span><p>Voilà à quoi ressemblera ton nom.</p></div>
         </div>
         <div class="sep"></div>
         <div class="row">
@@ -191,6 +199,19 @@
 </div>
 
 <style>
+  .grad {
+    margin-bottom: 16px;
+  }
+  .second {
+    flex: none;
+    width: 44px;
+    height: 32px;
+    padding: 0;
+    border: 1px solid var(--line-button);
+    border-radius: var(--r-4);
+    background: none;
+    cursor: pointer;
+  }
   .col {
     flex: none;
     width: 235px;

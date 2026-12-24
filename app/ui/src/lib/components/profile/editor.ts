@@ -1,7 +1,7 @@
 import type { DecorationKind, ProfileStyle } from "../../api/types";
 
 /** Page ouverte à l'arrivée dans l'éditeur de profil. */
-export type EditorPanel = "info" | "decor";
+export type EditorPanel = "info" | "decor" | "look";
 
 /**
  * Contrat de la case « Décorations » de l'éditeur, remplie par src/lib/decor/DecorPicker.svelte :

@@ -14,7 +14,7 @@
   import { trapFocus } from "../../actions/trapFocus";
   import { describePath } from "../../util/files";
   import { avatarOf, colorFor } from "../../util/avatar";
-  import { Check, Pencil, Sparkles, UserRound, X } from "../../icons";
+  import { Check, Palette, Pencil, Sparkles, UserRound, X } from "../../icons";
   import Button from "../ui/Button.svelte";
   import TextInput from "../ui/TextInput.svelte";
   import TextArea from "../ui/TextArea.svelte";
@@ -23,6 +23,8 @@
   import UserTag from "../user/UserTag.svelte";
   import Markdown from "../chat/Markdown.svelte";
   import ProfileHeader from "./ProfileHeader.svelte";
+  import LookPanel from "./LookPanel.svelte";
+  import { themeStyle } from "./theme";
   import { STYLE_KEY, type DecorPickerProps, type EditorPanel } from "./editor";
 
   let { panel = "info", onclose }: { panel?: EditorPanel; onclose: () => void } = $props();
@@ -32,7 +34,7 @@
 
   // Image : KEEP = actuelle, null = aucune, autre = chemin d'une nouvelle image.
   const KEEP = "keep";
-  const styleOf = (s: ProfileStyle) => ({ avatarFrame: s.avatarFrame ?? null, profileEffect: s.profileEffect ?? null, nameplate: s.nameplate ?? null, nameStyle: s.nameStyle ?? null, banner: s.banner ?? null });
+  const styleOf = (s: ProfileStyle) => ({ avatarFrame: s.avatarFrame ?? null, profileEffect: s.profileEffect ?? null, nameplate: s.nameplate ?? null, nameStyle: s.nameStyle ?? null, banner: s.banner ?? null, nameLook: s.nameLook ?? null, theme: s.theme ?? null });
   type V = { displayName: string; pronouns: string; bio: string; bannerColor: string | null; avatarPath: string | null; bannerPath: string | null; style: ReturnType<typeof styleOf> };
   const draft = new Draft<V>(() => ({
     displayName: me.displayName,
@@ -56,6 +58,8 @@
     nameplate: v.style.nameplate ?? undefined,
     nameStyle: v.style.nameStyle ?? undefined,
     banner: v.style.banner ?? undefined,
+    nameLook: v.style.nameLook ?? undefined,
+    theme: v.style.theme ?? undefined,
     custom: me.style.custom,
   });
 
@@ -98,7 +102,10 @@
   // Le catalogue est chargé à la demande.
   const pickers = import.meta.glob<{ default: Component<DecorPickerProps> }>("../../decor/DecorPicker.svelte");
   const loadPicker: (() => Promise<{ default: Component<DecorPickerProps> }>) | undefined = Object.values(pickers).at(0);
-  const onpick = (kind: DecorationKind, value: string | null) => (draft.value.style[STYLE_KEY[kind]] = value);
+  const onpick = (kind: DecorationKind, value: string | null) => {
+    draft.value.style[STYLE_KEY[kind]] = value;
+    if (kind === "name_style" && value) draft.value.style.nameLook = null; // l'un remplace l'autre
+  };
 </script>
 
 <div class="layer">
@@ -109,15 +116,16 @@
       <h1>Mon profil</h1>
       <div class="items">
         <button type="button" class={["item", { on: page === "info" }]} aria-current={page === "info" ? "page" : undefined} onclick={() => (page = "info")}><UserRound size={18} /> Informations</button>
+        <button type="button" class={["item", { on: page === "look" }]} aria-current={page === "look" ? "page" : undefined} onclick={() => (page = "look")}><Palette size={18} /> Pseudo et thème</button>
         {#if loadPicker}
           <button type="button" class={["item", { on: page === "decor" }]} aria-current={page === "decor" ? "page" : undefined} onclick={() => (page = "decor")}><Sparkles size={18} /> Décorations</button>
         {/if}
       </div>
     </nav>
     <div class="mid scroll">
-      <div class="card" style:--card-bg="var(--bg-elevated)" aria-label="Aperçu du profil">
+      <div class="card" style={themeStyle(style.theme)} class:themed={!!style.theme} style:--card-bg="var(--bg-elevated)" aria-label="Aperçu du profil">
         <ProfileEffect decor={style} />
-        <ProfileHeader seed={me.username} avatar={shown} {banner} bannerColor={v.bannerColor ?? undefined} status={me.status === "invisible" ? "offline" : me.status} customStatus={me.customStatus} decor={style} bannerH={140} avatarSize={120} />
+        <ProfileHeader seed={me.username} avatar={shown} {banner} bannerColor={v.bannerColor ?? style.theme?.[0]} status={me.status === "invisible" ? "offline" : me.status} customStatus={me.customStatus} decor={style} bannerH={140} avatarSize={120} />
         <div class="cb">
           <div class="dn"><StyledName name={v.displayName || "Sans nom"} decor={style} play="always" /></div>
           <p class="un"><UserTag username={me.username} tag={me.tag} />{#if v.pronouns.trim()}{" · " + v.pronouns}{/if}</p>
@@ -130,7 +138,9 @@
     <div class="side">
       <button type="button" class="x" aria-label="Fermer" onclick={leave}><X size={18} /></button>
       <div class="scroller scroll">
-        {#if page === "decor" && loadPicker}
+        {#if page === "look"}
+          <LookPanel name={v.displayName || me.displayName} {style} avatar={shown} onlook={(l) => ((draft.value.style.nameLook = l), l && (draft.value.style.nameStyle = null))} ontheme={(t) => (draft.value.style.theme = t)} />
+        {:else if page === "decor" && loadPicker}
           {#await loadPicker()}
             <div class="load"><Spinner /></div>
           {:then m}
@@ -203,7 +213,7 @@
     display: flex;
     width: min(1200px, calc(100vw - 64px));
     height: min(800px, calc(100vh - 64px));
-    background: var(--bg-chat);
+    background: var(--wash, none) var(--bg-chat);
     border: 1px solid var(--line-input);
     border-radius: 16px;
     box-shadow: var(--shadow-high);

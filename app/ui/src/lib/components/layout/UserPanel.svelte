@@ -92,7 +92,7 @@
     bottom: 8px;
     z-index: 20;
     width: calc(var(--rail-w) + var(--sidebar-w) - 16px);
-    background: var(--bg-app);
+    background: var(--wash, none) var(--bg-app);
     border: 1px solid var(--line-soft);
     border-radius: var(--r-8);
     /* La liste défile derrière le panneau : rien ne doit dépasser en dessous. */

@@ -267,7 +267,7 @@
     gap: 16px;
     margin: 20px -8px -36px;
     padding: 12px 8px;
-    background: var(--bg-chat);
+    background: var(--wash, none) var(--bg-chat);
   }
   .bar.top {
     margin: -24px -8px 0;

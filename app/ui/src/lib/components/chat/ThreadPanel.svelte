@@ -74,7 +74,7 @@
     flex-direction: column;
     min-height: 0;
     border-left: 1px solid var(--line);
-    background: var(--bg-chat);
+    background: var(--wash, none) var(--bg-chat);
   }
   header {
     flex: none;

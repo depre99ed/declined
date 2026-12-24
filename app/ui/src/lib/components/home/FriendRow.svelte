@@ -181,7 +181,7 @@
     background: transparent;
   }
   .row:hover .act {
-    background: var(--bg-app);
+    background: var(--wash, none) var(--bg-app);
   }
   .act:hover {
     color: var(--interactive-hover);

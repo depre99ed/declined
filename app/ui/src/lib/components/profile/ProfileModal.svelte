@@ -1,6 +1,6 @@
 <!-- Profil complet : bannière, actions, onglets À propos / Amis en commun / Serveurs en commun, note privée. -->
 <script lang="ts">
-  import { avatarOf } from "../../util/avatar";
+  import { themeStyle } from "./theme";
   import ProfileEffect from "../../decor/ProfileEffect.svelte";
   import StyledName from "../../decor/StyledName.svelte";
   import HomonymNotice from "../user/HomonymNotice.svelte";
@@ -23,6 +23,10 @@
   const user = $derived(core.user(userId));
   const me = $derived(core.me!);
   const name = $derived(core.displayName(userId));
+  const own = $derived(serverId ? core.member(serverId, userId) : undefined);
+  const theme = $derived(core.asPersona(userId, serverId) ? undefined : (own?.theme ?? (isMe ? me.style : user?.style)?.theme));
+  const banner = $derived(own?.banner?.url ?? (isMe ? me : user)?.banner?.url);
+  const bio = $derived(own?.bio ?? (isMe ? me : user)?.bio);
   $effect(() => pushLayer(() => onclose()));
   let note = $state(core.user(userId)?.note ?? "");
   let noteEl = $state<HTMLTextAreaElement>();
@@ -39,12 +43,12 @@
 <div class="layer">
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div class="overlay" onclick={onclose}></div>
-  <div class="card" role="dialog" aria-modal="true" aria-label="Profil de {name}" use:trapFocus style:--card-bg="var(--bg-modal)">
+  <div class="card" role="dialog" aria-modal="true" aria-label="Profil de {name}" use:trapFocus class:themed={!!theme} style="--card-bg:var(--bg-modal);{themeStyle(theme)}">
     <ProfileEffect decor={isMe ? me.style : user?.style} />
     {#if isMe}
-      <ProfileHeader seed={me.username} avatar={avatarOf(me)} banner={me.banner?.url} bannerColor={me.bannerColor} decor={me.style} status={core.status(userId)} customStatus={me.customStatus} bannerH={210} avatarSize={120} />
+      <ProfileHeader seed={me.username} avatar={core.avatarUrl(userId, serverId)} {banner} bannerColor={me.bannerColor ?? theme?.[0]} decor={me.style} status={core.status(userId)} customStatus={me.customStatus} bannerH={210} avatarSize={120} />
     {:else if user}
-      <ProfileHeader seed={user.username} avatar={avatarOf(user)} banner={user.banner?.url} bannerColor={user.bannerColor} decor={user.style} status={user.status} customStatus={user.customStatus} bannerH={210} avatarSize={120} />
+      <ProfileHeader seed={user.username} avatar={core.avatarUrl(userId, serverId)} {banner} bannerColor={user.bannerColor ?? theme?.[0]} decor={user.style} status={user.status} customStatus={user.customStatus} bannerH={210} avatarSize={120} />
     {/if}
     <button class="close" type="button" aria-label="Fermer" onclick={onclose}><X size={20} /></button>
     <div class="top">
@@ -69,8 +73,8 @@
     </div>
     <div class="content scroll">
         {#if user?.homonym}<section><HomonymNotice {user} /></section>{/if}
-        {#if (isMe ? me.bio : user?.bio)}
-          <section class="selectable"><Markdown content={(isMe ? me.bio : user?.bio) ?? ""} /></section>
+        {#if bio}
+          <section class="selectable"><Markdown content={bio} /></section>
         {/if}
         {#if user && !isMe}
           <section>

@@ -449,7 +449,8 @@ impl State {
             AppPayload::SyncHave { scope, days } => self.on_have(from, scope, days),
             AppPayload::AssetRequest(hashes) => {
                 for h in hashes.iter().take(64) {
-                    let Ok(Some(b)) = self.store.get_record::<Vec<u8>>("asset", &hex::encode(h)) else { continue };
+                    let stored = self.store.get_record::<Vec<u8>>("asset", &hex::encode(h)).ok().flatten();
+                    let Some(b) = stored.or_else(|| self.serve_my_sound(from, h)) else { continue };
                     if !self.within_quota(from, b.len()) {
                         break;
                     }
@@ -459,7 +460,7 @@ impl State {
             }
             AppPayload::Asset(bytes) => {
                 let h = *blake3::hash(&bytes).as_bytes();
-                if self.wants_asset(&h) {
+                if !self.sound_arrived(from, &h, &bytes) && self.wants_asset(&h) {
                     self.add_asset(&bytes)?;
                     self.asset_arrived(&h);
                 }

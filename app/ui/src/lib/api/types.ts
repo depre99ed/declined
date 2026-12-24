@@ -51,7 +51,18 @@ export interface ProfileStyle {
   nameStyle?: string; // builtin uniquement (police / dégradé / contour du pseudo)
   banner?: string;
   custom: Record<Id, BlobRef>;
+  /** Pseudo composé à la main : il remplace `nameStyle`. */
+  nameLook?: NameLook;
+  /** Couleurs principale et d'accent de la carte de profil. */
+  theme?: [string, string];
 }
+export interface NameLook {
+  font: number; // voir decor/looks.ts
+  effect: number; // 0 uni, 1 dégradé, 2 néon, 3 toon, 4 pop, 5 gomme, 6 prisme
+  colors: string[]; // « #rrggbb » ; autant que l'effet en demande
+}
+/** Changement de décorations : `null` retire. */
+export type StylePatch = { [K in "avatarFrame" | "profileEffect" | "nameplate" | "nameStyle" | "banner"]?: string | null } & { nameLook?: NameLook | null; theme?: [string, string] | null };
 /** Décoration importée par moi (reste sur mon PC tant qu'elle n'est pas portée). */
 export interface CustomDecoration {
   id: Id;
@@ -228,6 +239,8 @@ export interface Role {
   id: Id; // le rôle @everyone a l'id du serveur
   name: string;
   color: string | null; // "#rrggbb" ou null
+  /** Seconde couleur d'un dégradé. */
+  color2?: string;
   hoist: boolean; // afficher séparément dans la liste des membres
   mentionable: boolean;
   position: number; // plus grand = plus haut
@@ -275,6 +288,11 @@ export interface Member {
   serverId: Id;
   userId: Id;
   nickname?: string;
+  /** Profil propre à ce serveur. */
+  avatar?: BlobRef;
+  banner?: BlobRef;
+  bio?: string;
+  theme?: [string, string];
   roleIds: Id[];
   joinedAt: Millis;
   timeoutUntil: Millis | null; // exclusion temporaire en cours
@@ -563,6 +581,14 @@ export interface Settings {
   inputVolume: number; // 0..2
   outputVolume: number; // 0..2
   soundboardVolume: number; // 0..1, 0 = table de sons coupée
+  /** Un de mes sons, joué quand j'entre dans un salon vocal (null : aucun). */
+  entranceSound: string | null;
+  /** Entendre les sons d'entrée des autres. */
+  hearEntrySounds: boolean;
+  /** Voir les pseudos des autres sans leur style. */
+  hideNameStyles: boolean;
+  /** Couleurs de l'appli choisies ici (null : le noir d'origine). */
+  colorTheme: ColorTheme | null;
   /** Aperçu de mon partage (une image par minute) chez ceux de l'appel qui ne le regardent pas. Défaut faux. */
   screenPreviews: boolean;
   micMuted: boolean; // un redémarrage ne rouvre jamais un micro coupé
@@ -671,10 +697,34 @@ export type CoreEvent =
   | { type: "voice.updated"; channelId: Id; states: VoiceState[] }
   | { type: "call.updated"; call: CallSession | null }
   | { type: "call.incoming"; dmId: Id; fromUserId: Id }
-  | { type: "voice.sound"; channelId: Id; userId: Id; soundId: Id } // quelqu'un (ou moi) joue un son dans mon appel
+  | { type: "voice.sound"; channelId: Id; userId: Id; soundId: Id; sound?: HeardSound } // quelqu'un (ou moi) joue un son dans mon appel
   | { type: "transfer.progress"; attachmentId: Id; progress: number; state: Attachment["state"] }
   | { type: "security.updated"; status: SecurityStatus }
   | { type: "hidden.changed" }
   | ({ type: "tor.status" } & TorStatus)
   | { type: "toast"; level: "info" | "warning" | "error"; text: string }
   | { type: "connection"; state: ConnectionState };
+
+// ---------- Mes sons (locaux) ----------
+export interface MySound {
+  id: Id; // empreinte du son
+  name: string;
+  emoji?: string | null;
+  volume: number; // 0..100
+  url: string;
+}
+/** Un son perso joué dans l'appel. */
+export interface HeardSound {
+  url: string;
+  emoji?: string | null;
+  volume: number;
+  entry: boolean;
+}
+
+// ---------- Couleurs de l'appli ----------
+export interface ColorTheme {
+  from: string; // « #rrggbb »
+  to: string;
+  angle: number; // degrés
+  strength: number; // 0..100
+}

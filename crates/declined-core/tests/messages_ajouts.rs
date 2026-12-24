@@ -578,7 +578,7 @@ fn a_hostile_sound_is_never_stored() {
     ] {
         assert!(m.st.server_op(&sid, k.clone()).is_err());
         let log = &m.st.spaces[&sid].log;
-        let body = encode(&ServerOp { id: String::new(), lamport: log.next_lamport(), parents: log.heads(), salt: [3; 16], author: im.clone(), at: now_ms(), kind: k }).unwrap();
+        let body = encode(&ServerOp { id: String::new(), lamport: log.next_lamport(), parents: log.heads(), salt: [3; 16], author: im.clone(), at: now_ms(), kind: k, extra: Vec::new() }).unwrap();
         let signed = [&(sid.len() as u32).to_le_bytes()[..], sid.as_bytes(), b"/journal/", &body].concat();
         let sig = m.st.identity.sign_with_context("declined/op/1", &signed).as_bytes().to_vec();
         a.get(&im, &AppPayload::ServerOps { server: sid.clone(), ops: vec![Signed { body, sig }] });

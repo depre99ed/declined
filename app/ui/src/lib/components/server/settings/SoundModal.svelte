@@ -1,11 +1,12 @@
-<!-- Dernière étape avant d'ajouter un son : le passage gardé, un volume, et pour la table d'un serveur un nom et un emoji. -->
+<!-- Dernière étape avant d'ajouter un son (à un serveur, ou à mes sons) : le passage gardé, un volume, un nom et un emoji. -->
 <script lang="ts">
   import { errorText } from "../../../state/core.svelte";
   import { core } from "../../../state/core.svelte";
   import { ui } from "../../../state/ui.svelte";
   import type { CueName } from "../../../api/types";
   import { cues } from "../../../state/cues.svelte";
-  import { cut, MAX_SOUND_MS, uploadCue, uploadSound, type Source } from "../../../audio/importSound";
+  import { mySounds } from "../../../state/mySounds.svelte";
+  import { cut, MAX_SOUND_MS, uploadCue, uploadMySound, uploadSound, type Source } from "../../../audio/importSound";
   import { Pause, Play, SmilePlus, X } from "../../../icons";
   import Button from "../../ui/Button.svelte";
   import Modal from "../../ui/Modal.svelte";
@@ -73,7 +74,11 @@
       if (cue) {
         await uploadCue(cue.id, source, { startMs: start, maxMs: max, volume });
         await cues.load();
-      } else await uploadSound(serverId, source, { name: name.trim(), startMs: start, emoji, volume });
+      } else if (serverId) await uploadSound(serverId, source, { name: name.trim(), startMs: start, emoji, volume });
+      else {
+        await uploadMySound(source, { name: name.trim(), startMs: start, emoji, volume });
+        await mySounds.load();
+      }
       onclose();
     } catch (err) {
       ui.toast("error", errorText(err));
@@ -83,7 +88,7 @@
   }
 </script>
 
-<Modal title={cue ? `Changer « ${cue.label} »` : "Ajouter un son"} size="cc" {onclose}>
+<Modal title={cue ? `Changer « ${cue.label} »` : serverId ? "Ajouter un son" : "Ajouter à mes sons"} size="cc" {onclose}>
   <form id="sound-form" onsubmit={go}>
     <div class="ear">
       <button type="button" class="play" aria-label={playing ? "Arrêter l'écoute" : "Écouter"} onclick={listen}>{#if playing}<Pause size={18} />{:else}<Play size={18} />{/if}</button>

@@ -324,6 +324,7 @@ impl State {
             SetNickname { user, nickname } => {
                 let old = st.members.get(user)?.nickname.clone().unwrap_or_default();
                 change(&mut d, "Pseudo", text(&old), text(nickname.as_deref().unwrap_or_default()));
+                // Changement de profil seul : le pseudo est repris tel quel, rien à noter.
                 if d.is_empty() { None } else { Some((None, "member_nickname", Some(user.clone()), Some(self.name_of(user)), d)) }
             }
             Kick { user, reason } => {

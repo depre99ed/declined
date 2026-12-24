@@ -364,7 +364,7 @@
   }
   .divider span {
     padding: 2px 4px;
-    background: var(--bg-chat);
+    background: var(--wash, none) var(--bg-chat);
     font-size: var(--fs-12);
     font-weight: 600;
     line-height: calc(13px * var(--font-scale));

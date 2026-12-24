@@ -242,6 +242,7 @@ impl State {
             profile: store.get("profile")?.unwrap_or_default(),
             card_rev,
             my_card,
+            my_extra: store.get("profile_extra")?.unwrap_or_default(),
             status,
             custom,
             settings,
@@ -261,7 +262,8 @@ impl State {
             my_leases: store.list_records("mylease")?.into_iter().collect(),
             invites: store.list_records::<InviteRec>("invite")?.into_iter().map(|(_, r)| (r.invite.id(), r)).collect(),
             invite_waiters: HashMap::new(),
-            assets: store.list_records::<Vec<u8>>("asset")?.into_iter().map(|(_, b)| *blake3::hash(&b).as_bytes()).collect(),
+            assets: HashSet::new(),
+            animated: HashSet::new(),
             outbox,
             out_seq,
             wake: Arc::new(Notify::new()),
@@ -305,6 +307,13 @@ impl State {
             online_nodes: HashSet::new(),
             store,
         };
+        for (_, b) in st.store.list_records::<Vec<u8>>("asset")? {
+            let h = *blake3::hash(&b).as_bytes();
+            st.assets.insert(h);
+            if images::is_animated(&b) {
+                st.animated.insert(h);
+            }
+        }
         if !messages.is_empty() {
             st.import_messages(messages)?;
         }

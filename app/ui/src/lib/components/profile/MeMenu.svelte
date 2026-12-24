@@ -1,6 +1,7 @@
 <!-- Mon menu de profil (capture 3) : carte + statut (sous-menu avec durées) + statut perso + identifiant. -->
 <script lang="ts">
   import { avatarOf } from "../../util/avatar";
+  import { themeStyle } from "./theme";
   import ProfileEffect from "../../decor/ProfileEffect.svelte";
   import StyledName from "../../decor/StyledName.svelte";
   import UserTag from "../user/UserTag.svelte";
@@ -53,9 +54,9 @@
 
 </script>
 
-<div class="card" style:--card-bg="var(--bg-elevated)">
+<div class="card" class:themed={!!me.style.theme} style="--card-bg:var(--bg-elevated);{themeStyle(me.style.theme)}">
   <ProfileEffect decor={me.style} />
-  <ProfileHeader seed={me.username} avatar={avatarOf(me)} banner={me.banner?.url} bannerColor={me.bannerColor} status={me.status === "invisible" ? "offline" : me.status} customStatus={me.customStatus} decor={me.style} />
+  <ProfileHeader seed={me.username} avatar={avatarOf(me)} banner={me.banner?.url} bannerColor={me.bannerColor ?? me.style.theme?.[0]} status={me.status === "invisible" ? "offline" : me.status} customStatus={me.customStatus} decor={me.style} />
   <div class="body">
     <h2 class="name selectable"><StyledName name={me.displayName} decor={me.style} play="always" /></h2>
     <p class="user selectable"><UserTag username={me.username} tag={me.tag} copy />{#if me.pronouns}{" · " + me.pronouns}{/if}</p>

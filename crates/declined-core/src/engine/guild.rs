@@ -66,9 +66,14 @@ impl State {
     /// personne qui vient d'être expulsée : son appli doit savoir qu'elle ne l'est plus).
     /// Renvoie l'identifiant de l'opération, dont dérive celui de l'objet créé.
     pub fn server_op(&mut self, space: &str, kind: ServerOpKind) -> Res<String> {
+        self.server_op_with(space, kind, Vec::new())
+    }
+
+    /// `extra` : ajouts à la suite, ignorés des versions plus anciennes (`declined_proto::extra`).
+    pub fn server_op_with(&mut self, space: &str, kind: ServerOpKind, extra: Vec<u8>) -> Res<String> {
         let sp = self.spaces.get(space).ok_or(Fail::from("serveur introuvable"))?;
         let before: BTreeSet<Uid> = sp.log.state().members.keys().cloned().collect();
-        let (op, body) = self.write_op(space, sp.log.next_lamport(), sp.log.heads(), kind)?;
+        let (op, body) = self.write_op(space, sp.log.next_lamport(), sp.log.heads(), kind, extra)?;
         sp.log.check(&op)?;
         let sig = self.identity.sign_with_context(OP_CONTEXT, &signed_bytes(space, &body)).as_bytes().to_vec();
         let id = op.id.clone();
@@ -89,12 +94,13 @@ impl State {
         Ok(id)
     }
 
-    fn write_op(&self, space: &str, lamport: u64, parents: Vec<String>, kind: ServerOpKind) -> Res<(ServerOp, Vec<u8>)> {
+    fn write_op(&self, space: &str, lamport: u64, parents: Vec<String>, kind: ServerOpKind, extra: Vec<u8>) -> Res<(ServerOp, Vec<u8>)> {
         if !shape_ok(&kind) {
             return Err("Nom ou texte refusé : trop long, ou avec des caractères invisibles.".into());
         }
-        let mut op = ServerOp { id: String::new(), lamport, parents, salt: declined_crypto::random_id(), author: self.me.clone(), at: now_ms(), kind };
-        let body = encode(&op)?;
+        let mut op = ServerOp { id: String::new(), lamport, parents, salt: declined_crypto::random_id(), author: self.me.clone(), at: now_ms(), kind, extra };
+        let mut body = encode(&op)?;
+        body.extend_from_slice(&op.extra);
         if body.len() > MAX_SERVER_OP {
             return Err("Ce changement est trop volumineux.".into());
         }
@@ -104,7 +110,7 @@ impl State {
 
     /// Crée un serveur ou un groupe : son identifiant découle de l'acte de création signé.
     pub fn create_space(&mut self, first: ServerOpKind) -> Res<String> {
-        let (op, body) = self.write_op("", 1, Vec::new(), first)?;
+        let (op, body) = self.write_op("", 1, Vec::new(), first, Vec::new())?;
         let id = space_id(&op.kind, &body);
         let op = ServerOp { id: ids::derive('o', "serveur", &[id.as_bytes(), &body]), ..op };
         let mut log = ServerLog::new(&id);

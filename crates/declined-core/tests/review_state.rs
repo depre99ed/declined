@@ -81,7 +81,7 @@ impl Pc {
         let mut p = (space.len() as u32).to_le_bytes().to_vec();
         p.extend_from_slice(space.as_bytes());
         p.extend_from_slice(b"/journal/");
-        let op = ServerOp { id: String::new(), lamport, parents, salt: declined_crypto::random_id(), author: self.id(), at: now_ms(), kind };
+        let op = ServerOp { id: String::new(), lamport, parents, salt: declined_crypto::random_id(), author: self.id(), at: now_ms(), kind, extra: Vec::new() };
         self.sign(&p, encode(&op).unwrap())
     }
     /// Opération bien formée, écrite comme si `seen` était tout ce que je connaissais
@@ -1098,7 +1098,7 @@ fn ok4_plain_exif_is_removed_and_small_assets_are_accepted() {
 /// Journaux seuls (aucune signature : elle est vérifiée au-dessus) : opération écrite par `who`
 /// comme s'il ne connaissait que `seen`.
 fn lop(seen: &ServerLog, id: &str, who: &str, kind: ServerOpKind) -> ServerOp {
-    ServerOp { id: id.into(), lamport: seen.next_lamport(), parents: seen.heads(), salt: [0; 16], author: who.into(), at: 1_000, kind }
+    ServerOp { id: id.into(), lamport: seen.next_lamport(), parents: seen.heads(), salt: [0; 16], author: who.into(), at: 1_000, kind, extra: Vec::new() }
 }
 
 fn put(l: &mut ServerLog, id: &str, who: &str, kind: ServerOpKind) {
@@ -1109,7 +1109,7 @@ fn put(l: &mut ServerLog, id: &str, who: &str, kind: ServerOpKind) {
 /// Serveur d'« o » avec ces membres.
 fn small(members: &[&str]) -> ServerLog {
     let mut l = ServerLog::new("s");
-    l.extend(vec![ServerOp { id: "g".into(), lamport: 1, parents: vec![], salt: [0; 16], author: "o".into(), at: 1, kind: ServerOpKind::CreateServer { name: "S".into() } }]);
+    l.extend(vec![ServerOp { id: "g".into(), lamport: 1, parents: vec![], salt: [0; 16], author: "o".into(), at: 1, kind: ServerOpKind::CreateServer { name: "S".into() }, extra: Vec::new() }]);
     for m in members {
         put(&mut l, &format!("add-{m}"), "o", add(m));
     }
@@ -1386,7 +1386,7 @@ fn n4_removal_cost_is_not_quadratic() {
         let ops: Vec<ServerOp> = (0..n)
             .map(|i| {
                 let id = format!("o{i:032x}");
-                ServerOp { id: id.clone(), lamport: old.next_lamport() + i as u64, parents: std::mem::replace(&mut parent, vec![id]), salt: [0; 16], author: "m".into(), at: 1, kind: cat("x") }
+                ServerOp { id: id.clone(), lamport: old.next_lamport() + i as u64, parents: std::mem::replace(&mut parent, vec![id]), salt: [0; 16], author: "m".into(), at: 1, kind: cat("x"), extra: Vec::new() }
             })
             .collect();
         let t = std::time::Instant::now();
@@ -1406,7 +1406,7 @@ fn n4_removal_cost_is_not_quadratic() {
 fn n5_one_member_cannot_fill_the_log() {
     let mut l = small(&["m"]);
     let (h, base) = (l.heads(), l.next_lamport());
-    let ops = (0..20_000).map(|i| ServerOp { id: format!("o{i:032x}"), lamport: base, parents: h.clone(), salt: [0; 16], author: "m".into(), at: 1, kind: nick("m", "x") }).collect();
+    let ops = (0..20_000).map(|i| ServerOp { id: format!("o{i:032x}"), lamport: base, parents: h.clone(), salt: [0; 16], author: "m".into(), at: 1, kind: nick("m", "x"), extra: Vec::new() }).collect();
     let t = std::time::Instant::now();
     l.extend(ops);
     println!("20 000 surnoms : {:.1} s", t.elapsed().as_secs_f64());

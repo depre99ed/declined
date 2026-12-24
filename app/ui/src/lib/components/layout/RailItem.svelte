@@ -118,7 +118,7 @@
     display: flex;
     padding: 2px;
     border-radius: 50%;
-    background: var(--bg-app);
+    background: var(--wash, none) var(--bg-app);
     color: var(--interactive-normal);
     pointer-events: none;
   }

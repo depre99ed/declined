@@ -20,6 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
+use declined_proto::extra::{self, RoleExtra, ServerProfile};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::child;
@@ -133,6 +134,10 @@ pub struct ServerOp {
     pub author: UserId,
     pub at: i64,
     pub kind: ServerOpKind,
+    /// Ajouts depuis la 1.0.5, à la suite de l'opération (voir `declined_proto::extra`) : lus des mêmes
+    /// octets signés, ignorés par les versions plus anciennes. Jamais un droit n'en dépend.
+    #[serde(skip)]
+    pub extra: Vec<u8>,
 }
 
 impl ServerOpKind {
@@ -155,6 +160,8 @@ pub struct RoleState {
     pub hoist: bool,
     pub mentionable: bool,
     pub permissions: u64,
+    /// Seconde couleur d'un dégradé.
+    pub color2: Option<[u8; 3]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -185,6 +192,24 @@ pub struct MemberState {
     pub nickname: Option<String>,
     pub roles: BTreeSet<ObjId>,
     pub joined_at: i64,
+    /// Profil choisi pour ce serveur seulement.
+    pub profile: Option<MemberProfile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemberProfile {
+    /// Empreintes d'images, en hexadécimal.
+    pub avatar: Option<String>,
+    pub banner: Option<String>,
+    pub bio: Option<String>,
+    pub theme: Option<[[u8; 3]; 2]>,
+}
+
+/// Un profil de serveur reçu : ce qui est hors bornes n'existe pas. Tout vide : retour au profil normal.
+fn member_profile(p: ServerProfile) -> Option<MemberProfile> {
+    let bio = p.bio.filter(|b| !b.trim().is_empty() && b.chars().count() <= 190 && crate::ids::clean_text(&b.replace('\n', " ")));
+    let out = MemberProfile { avatar: p.avatar.map(hex::encode), banner: p.banner.map(hex::encode), bio, theme: p.theme };
+    (out.avatar.is_some() || out.banner.is_some() || out.bio.is_some() || out.theme.is_some()).then_some(out)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -973,7 +998,8 @@ impl ServerState {
 
     /// Images et sons dont ce serveur a besoin.
     pub fn blobs(&self) -> impl Iterator<Item = &String> {
-        self.icon_blob.iter().chain(&self.banner_blob).chain(self.emojis.values().map(|e| &e.blob)).chain(self.sounds.values().map(|s| &s.blob))
+        let profiles = self.members.values().filter_map(|m| m.profile.as_ref()).flat_map(|p| p.avatar.iter().chain(&p.banner));
+        self.icon_blob.iter().chain(&self.banner_blob).chain(self.emojis.values().map(|e| &e.blob)).chain(self.sounds.values().map(|s| &s.blob)).chain(profiles)
     }
 
     /// Membres qui peuvent lire un salon : ce sont eux qui reçoivent les clés de ce salon.
@@ -1040,7 +1066,7 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
         st.name = name.trim().into();
         st.owner = a.into();
         st.everyone_permissions = Permission::everyone_defaults();
-        st.members.insert(a.into(), MemberState { user: a.into(), nickname: None, roles: BTreeSet::new(), joined_at: op.at });
+        st.members.insert(a.into(), MemberState { user: a.into(), nickname: None, roles: BTreeSet::new(), joined_at: op.at, profile: None });
         return Ok(());
     }
     if let CreateGroup { name, members } = &op.kind {
@@ -1056,7 +1082,7 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
         st.everyone_permissions = Permission::everyone_defaults()
             | perms_from_slice(&[Permission::ManageServer, Permission::ManageChannels, Permission::PinMessages]);
         for u in std::iter::once(a).chain(members.iter().map(String::as_str)) {
-            st.members.insert(u.into(), MemberState { user: u.into(), nickname: None, roles: BTreeSet::new(), joined_at: op.at });
+            st.members.insert(u.into(), MemberState { user: u.into(), nickname: None, roles: BTreeSet::new(), joined_at: op.at, profile: None });
         }
         let id = st.id.clone();
         st.channels.insert(id.clone(), ChannelState {
@@ -1126,7 +1152,7 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
                 }
                 // Expulsée « en même temps » par quelqu'un de moins haut placé : la cession gagne.
                 st.bans.remove(to);
-                st.members.insert(to.clone(), MemberState { user: to.clone(), nickname: None, roles: BTreeSet::new(), joined_at: op.at });
+                st.members.insert(to.clone(), MemberState { user: to.clone(), nickname: None, roles: BTreeSet::new(), joined_at: op.at, profile: None });
             }
             st.owner = to.clone();
         }
@@ -1146,7 +1172,7 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
                 return Err(OpError::Invalid("rôle"));
             }
             // Nouveau rôle placé tout en bas, comme Discord.
-            st.roles.push(RoleState { id: id.clone(), name: name.trim().into(), color: None, hoist: false, mentionable: false, permissions: Permission::everyone_defaults() });
+            st.roles.push(RoleState { id: id.clone(), name: name.trim().into(), color: None, hoist: false, mentionable: false, permissions: Permission::everyone_defaults(), color2: None });
         }
         UpdateRole { id, name, color, hoist, mentionable, permissions } => {
             need(st, a, Permission::ManageRoles)?;
@@ -1190,6 +1216,11 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
             }
             if let Some(c) = color {
                 r.color = c.clone();
+            }
+            // Dégradé. Une couleur changée sans lui (version plus ancienne) revient à l'uni.
+            let second = extra::read::<RoleExtra>(&op.extra);
+            if color.is_some() || second.is_some() {
+                r.color2 = second.and_then(|x| x.color2).filter(|_| r.color.is_some());
             }
             if let Some(h) = hoist {
                 r.hoist = *h;
@@ -1429,7 +1460,7 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
             if !invite_code_hash.is_empty() && !st.used_invites.insert(format!("{invite_code_hash}:{user}")) {
                 return Err(OpError::Invalid("invitation déjà utilisée"));
             }
-            st.members.insert(user.clone(), MemberState { user: user.clone(), nickname: None, roles: BTreeSet::new(), joined_at: op.at });
+            st.members.insert(user.clone(), MemberState { user: user.clone(), nickname: None, roles: BTreeSet::new(), joined_at: op.at, profile: None });
         }
         Leave => {
             if a == st.owner {
@@ -1479,7 +1510,13 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
                     return Err(OpError::Invalid("pseudo"));
                 }
             }
-            st.members.get_mut(user).ok_or(OpError::NotMember)?.nickname = nickname.clone().filter(|n| !n.trim().is_empty());
+            let own = user == a;
+            let m = st.members.get_mut(user).ok_or(OpError::NotMember)?;
+            m.nickname = nickname.clone().filter(|n| !n.trim().is_empty());
+            // Personne ne choisit le profil d'un autre : un modérateur ne change que le pseudo.
+            if let Some(p) = extra::read::<ServerProfile>(&op.extra).filter(|_| own) {
+                m.profile = member_profile(p);
+            }
         }
         Kick { user, .. } => {
             need(st, a, Permission::KickMembers)?;
@@ -1602,6 +1639,7 @@ mod tests {
             author: author.into(),
             at: n as i64,
             kind,
+            extra: Vec::new(),
         }
     }
 

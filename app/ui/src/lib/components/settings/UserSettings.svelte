@@ -159,7 +159,7 @@
     display: flex;
     width: min(1400px, calc(100vw - 64px));
     height: max(calc(100vh - 144px), min(600px, calc(100vh - 32px)));
-    background: var(--bg-chat);
+    background: var(--wash, none) var(--bg-chat);
     border: 1px solid var(--line);
     border-radius: var(--r-12);
     box-shadow: var(--shadow-high);
@@ -172,7 +172,7 @@
     display: flex;
     flex-direction: column;
     border-right: 1px solid var(--line);
-    background: var(--bg-sidebar);
+    background: var(--wash, none) var(--bg-sidebar);
   }
   .who {
     display: flex;

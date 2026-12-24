@@ -232,6 +232,9 @@ async fn duress_orders_do_not_show_an_address_kept_behind_the_relay() {
     let desc = a.engine().st.lock().await.relays[0].desc.clone();
     let config = RelayDesc::parse(&desc).unwrap().config(false).unwrap();
     let spy = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .clear_ip_transports()
+        .bind_addr((std::net::Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
         .secret_key(iroh::SecretKey::generate())
         .alpns(vec![declined_proto::ALPN_MSG.to_vec()])
         .relay_mode(iroh::RelayMode::Custom(iroh::RelayMap::from(config)))
@@ -410,7 +413,7 @@ fn a_backdated_timeout_does_not_erase_the_past() {
         let mut log = ServerLog::new("s1");
         let mut add = |author: &str, at: i64, kind: Op| {
             let n = log.next_lamport();
-            let op = ServerOp { id: format!("op{n}"), lamport: n, parents: log.heads(), salt: [0; 16], author: author.into(), at, kind };
+            let op = ServerOp { id: format!("op{n}"), lamport: n, parents: log.heads(), salt: [0; 16], author: author.into(), at, kind, extra: Vec::new() };
             assert_eq!(log.extend(vec![op]).len(), 1, "opération {n} refusée");
             (format!("op{n}"), log.state().clone())
         };

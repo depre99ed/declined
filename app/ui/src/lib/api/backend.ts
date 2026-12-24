@@ -30,7 +30,7 @@ export interface Backend {
     avatarPath?: string | null;
     bannerPath?: string | null;
     /** Décorations portées (null = retirer). « custom » est rempli par le cœur. */
-    style?: { avatarFrame?: string | null; profileEffect?: string | null; nameplate?: string | null; nameStyle?: string | null; banner?: string | null };
+    style?: T.StylePatch;
   }): Promise<T.Me>;
   // Décorations importées (fichiers image/animation : PNG, APNG, GIF, WebP, 1 Mo max après réduction)
   listDecorations(): Promise<T.CustomDecoration[]>;
@@ -117,7 +117,7 @@ export interface Backend {
 
   // Rôles et modération
   createRole(a: { serverId: T.Id; name: string }): Promise<T.Role>;
-  updateRole(a: { serverId: T.Id; roleId: T.Id; name?: string; color?: string | null; hoist?: boolean; mentionable?: boolean; permissions?: T.Permission[] }): Promise<T.Role>;
+  updateRole(a: { serverId: T.Id; roleId: T.Id; name?: string; color?: string | null; color2?: string | null; hoist?: boolean; mentionable?: boolean; permissions?: T.Permission[] }): Promise<T.Role>;
   deleteRole(a: { serverId: T.Id; roleId: T.Id }): Promise<void>;
   reorderRoles(a: { serverId: T.Id; roleIds: T.Id[] }): Promise<void>;
   setMemberRoles(a: { serverId: T.Id; userId: T.Id; roleIds: T.Id[] }): Promise<void>;
@@ -141,6 +141,14 @@ export interface Backend {
   deleteSound(a: { serverId: T.Id; soundId: T.Id }): Promise<void>;
   /** Dans mon appel en cours : un son livré (« builtin:… ») ou du serveur de l'appel. Revient par « voice.sound ». */
   playSound(a: { soundId: T.Id }): Promise<void>;
+  // Mes sons : locaux ; joués dans un appel avec l'identifiant « mine:<id> ».
+  listMySounds(): Promise<T.MySound[]>;
+  /** Même format que `uploadSound`. Renvoie l'identifiant. */
+  addMySound(a: { name: string; path: string; emoji: string | null; volume: number }): Promise<T.Id>;
+  updateMySound(a: { id: T.Id; name?: string; emoji?: string | null; volume?: number }): Promise<void>;
+  deleteMySound(a: { id: T.Id }): Promise<void>;
+  /** Mon profil dans un seul serveur. Champ absent : inchangé ; null : celui de partout. */
+  setServerProfile(a: { serverId: T.Id; nickname?: string | null; avatarPath?: string | null; bannerPath?: string | null; bio?: string | null; theme?: [string, string] | null }): Promise<T.Server>;
 
   // Messages
   /** Les derniers messages ; `before` / `after` : la page juste avant ou juste après ce message.

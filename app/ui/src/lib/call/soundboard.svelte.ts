@@ -4,6 +4,7 @@ import { core, errorText } from "../state/core.svelte";
 import { ui } from "../state/ui.svelte";
 import { call } from "./call.svelte";
 import { sounds } from "./sounds";
+import { mySounds } from "../state/mySounds.svelte";
 
 export interface BoardSound {
   id: T.Id;
@@ -29,6 +30,9 @@ export const BUILTIN: BoardSound[] = (
   ] as const
 ).map(([id, name, emoji]) => ({ id: `builtin:${id}`, name, emoji, volume: 1, missing: false }));
 
+/** Mes sons, joués avec « mine:<empreinte> ». */
+export const mineSounds = (): BoardSound[] => mySounds.list.map((s) => ({ id: `mine:${s.id}`, name: s.name, emoji: s.emoji ?? NOTE, volume: s.volume / 100, url: s.url, missing: false }));
+
 export const soundsOf = (s: T.Server | undefined): BoardSound[] =>
   [...(s?.sounds ?? [])].sort((a, b) => a.createdAt - b.createdAt).map((x) => ({ id: x.id, name: x.name, emoji: x.emoji ?? NOTE, volume: x.volume / 100, url: x.audio?.url, missing: !x.audio }));
 
@@ -47,7 +51,7 @@ class Soundboard {
   private n = 0;
 
   find(id: T.Id, server = call.server): BoardSound | undefined {
-    return BUILTIN.find((s) => s.id === id) ?? soundsOf(server).find((s) => s.id === id);
+    return BUILTIN.find((s) => s.id === id) ?? mineSounds().find((s) => s.id === id) ?? soundsOf(server).find((s) => s.id === id);
   }
 
   /** Pourquoi je ne peux pas en jouer, sinon null. */
@@ -72,9 +76,12 @@ class Soundboard {
     }
   }
 
-  onSound(channelId: T.Id, userId: T.Id, soundId: T.Id) {
+  onSound(channelId: T.Id, userId: T.Id, soundId: T.Id, heard?: T.HeardSound) {
     if (core.call?.channelId !== channelId) return;
-    const s = this.find(soundId);
+    // Son perso : le sien arrive avec ce qu'il faut pour le jouer.
+    const s: BoardSound | undefined = heard
+      ? { id: soundId, name: heard.entry ? "Son d'entrée" : "Son perso", emoji: heard.emoji ?? NOTE, volume: heard.volume / 100, url: heard.url, missing: false }
+      : this.find(soundId);
     if (!s) return;
     const n = ++this.n;
     this.marks[userId] = { emoji: s.emoji, name: s.name, n };

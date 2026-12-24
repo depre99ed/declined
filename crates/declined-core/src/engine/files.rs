@@ -636,6 +636,8 @@ impl Engine {
                 let other = if super::sounds::is_sound(&b) { "audio/ogg" } else { "application/octet-stream" };
                 Ok(whole(images::mime_of(&b).unwrap_or(other).into(), b))
             }
+            // Son perso : le mien, ou celui que quelqu'un vient de jouer.
+            (Some("s"), Some(h)) => Ok(whole("audio/ogg".into(), self.st.blocking_lock().sound_bytes(h).ok_or(Fail::from("absent"))?)),
             (Some("t"), Some(chan)) => {
                 let (Some(msg), Some(id)) = (it.next(), it.next()) else { return Err("adresse".into()) };
                 let mut st = self.st.blocking_lock();

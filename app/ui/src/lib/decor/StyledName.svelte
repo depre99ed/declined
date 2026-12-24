@@ -7,8 +7,12 @@
   import type { ProfileStyle } from "../api/types";
   import { hoverHost, motion, onScreen } from "./motion.svelte";
   import { worn } from "./style.svelte";
+  import { lookCss, readable } from "./looks";
 
-  let { name, decor, color, play = "hover" }: { name: string; decor?: ProfileStyle | null; color?: string | null; play?: "hover" | "always" | "never" } = $props();
+  let { name, decor, color, color2, play = "hover" }: { name: string; decor?: ProfileStyle | null; color?: string | null; /** Rôle en dégradé. */ color2?: string | null; play?: "hover" | "always" | "never" } = $props();
+  const look = $derived(lookCss(decor?.nameLook));
+  const hex = (c?: string | null) => !!c && /^#[0-9a-f]{6}$/i.test(c);
+  const roles = $derived(hex(color) && hex(color2) ? `linear-gradient(90deg,${readable(color!)},${readable(color2!)})` : null);
 
   const r = $derived(worn(decor, "name_style"));
   const id = $derived(r?.type === "builtin" ? r.item.id : null);
@@ -36,9 +40,15 @@
   });
 </script>
 
-{#if id}<span bind:this={el} class="sn sn-{id}" class:clip={CLIP.has(id)} class:sn-play={on}>{name}</span>{:else}<span class="plain" style:color={color ?? undefined}>{name}</span>{/if}
+{#if look}<span class="sn look" class:clip={look.clip} style={look.style}>{name}</span>{:else if id}<span bind:this={el} class="sn sn-{id}" class:clip={CLIP.has(id)} class:sn-play={on}>{name}</span>{:else if roles}<span class="sn clip" style:background-image={roles}>{name}</span>{:else}<span class="plain" style:color={color ?? undefined}>{name}</span>{/if}
 
 <style>
+  /* Place pour le contour et la lueur, coupés sinon avec le débordement. Pas de marge négative : le nom
+     serait abrégé (« … ») même avec toute la place. */
+  .look {
+    padding: 0 0.12em;
+    line-height: 1.35;
+  }
   .plain {
     overflow: hidden;
     text-overflow: ellipsis;

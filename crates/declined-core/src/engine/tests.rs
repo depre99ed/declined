@@ -354,6 +354,13 @@ async fn backup_restores_identity_and_friends() {
     assert!(a.try_call("setCueSound", json!({ "cue": "message", "name": "x", "path": png.to_str().unwrap() })).await.is_err());
     let a_cues = a.call("listCueSounds", json!({})).await;
     assert_eq!(a_cues.as_array().unwrap().len(), 1);
+    // Mes sons et le style de mon profil (1.0.5) partent aussi dans le fichier de secours.
+    a.call("addMySound", json!({ "name": "Klaxon", "emoji": null, "volume": 70, "path": concat!(env!("CARGO_MANIFEST_DIR"), "/../../app/ui/src/assets/soundboard/goutte.ogg") })).await;
+    a.call("updateProfile", json!({ "style": { "theme": ["#102030", "#405060"], "nameLook": { "font": 2, "effect": 0, "colors": ["#ffcc00"] } } })).await;
+    assert!(a.try_call("updateProfile", json!({ "style": { "theme": ["url(x)", "#405060"] } })).await.is_err());
+    let a_sounds = a.call("listMySounds", json!({})).await;
+    let a_style = a.call("getMe", json!({})).await["style"].clone();
+    assert_eq!(a_style["nameLook"]["colors"], json!(["#ffcc00"]));
     let file = b.dir.path().join("secours.declined-backup");
     a.call("exportBackup", json!({ "path": file.to_str().unwrap(), "backupPassword": "autre mot de passe", "includeMessages": true })).await;
     assert!(!std::fs::read(&file).unwrap().windows(9).any(|w| w == "à garder".as_bytes()));
@@ -368,6 +375,8 @@ async fn backup_restores_identity_and_friends() {
     assert_eq!(n.texts(&dm).await, ["à garder", "aussi"]);
     assert_eq!(n.call("listDecorations", json!({})).await, a_decorations);
     assert_eq!(n.call("listCueSounds", json!({})).await, a_cues);
+    assert_eq!(n.call("listMySounds", json!({})).await, a_sounds);
+    assert_eq!(n.call("getMe", json!({})).await["style"], a_style);
     n.call("resetCueSound", json!({ "cue": "ring_in" })).await;
     assert_eq!(n.call("listCueSounds", json!({})).await, json!([]));
     // L'appareil a changé : Bob est prévenu et la conversation attend qu'il revérifie.
@@ -496,6 +505,20 @@ async fn a_new_pairing_line_replaces_an_expired_one() {
     assert_eq!(a.call("testRelay", json!({ "url": url })).await["ok"], true);
     // Et on peut se faire un ami aussitôt après.
     befriend(&a, &b).await;
+}
+
+/// Changer un réglage ne doit jamais faire disparaître le relais de l'écran, même quand le réseau redémarre.
+#[tokio::test(flavor = "multi_thread")]
+async fn changing_a_setting_keeps_the_relay_listed() {
+    let r = relay().await;
+    let a = Pc::new("alice").await;
+    let cfg = a.call("addRelay", json!({ "ticket": r.ticket(), "label": "HomeLab" })).await;
+    for patch in [json!({ "sendTyping": false }), json!({ "relayCalls": true })] {
+        let s = a.call("updateSettings", json!({ "patch": patch })).await;
+        assert_eq!(s["relays"][0]["url"], cfg["url"], "liste de relais vide après {patch}");
+        assert_eq!(s["relays"][0]["isMine"], true);
+    }
+    assert_eq!(a.call("getSettings", json!({})).await["relays"].as_array().unwrap().len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

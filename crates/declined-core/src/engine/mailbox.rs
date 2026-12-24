@@ -804,6 +804,13 @@ pub fn url_of(desc: &str) -> String {
     desc.split('#').next().unwrap_or("").to_string()
 }
 
+impl State {
+    /// Mes relais tels qu'ils sont enregistrés, sans rien demander au réseau.
+    pub fn relay_list(&self) -> Vec<RelayConfig> {
+        self.relays.iter().map(|r| view_relay(r, None, None)).collect()
+    }
+}
+
 fn view_relay(r: &RelayRec, online: Option<bool>, mailbox: Option<MailboxUsage>) -> RelayConfig {
     RelayConfig { url: url_of(&r.desc), label: r.label.clone(), is_mine: r.mailbox.is_some(), online, mailbox }
 }

@@ -19,7 +19,7 @@
   <span class="av"><Avatar src={core.avatarUrl(m.authorId)} decor={styleOf(m.authorId)} size={40} /></span>
   <div class="c">
     <div class="h">
-      <span class="n"><StyledName name={core.displayName(m.authorId, serverId)} decor={styleOf(m.authorId)} {color} /></span>
+      <span class="n"><StyledName name={core.displayName(m.authorId, serverId)} decor={styleOf(m.authorId)} {color} color2={core.roleColor2(serverId, m.authorId)} /></span>
       <span class="t">{messageTimestamp(m.createdAt, core.now)}</span>
     </div>
     {#if veil.on}

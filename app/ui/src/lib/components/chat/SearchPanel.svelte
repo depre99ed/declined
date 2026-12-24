@@ -134,7 +134,7 @@
     display: flex;
     flex-direction: column;
     border-left: 1px solid var(--line);
-    background: var(--bg-sidebar);
+    background: var(--wash, none) var(--bg-sidebar);
     min-height: 0;
   }
   header {

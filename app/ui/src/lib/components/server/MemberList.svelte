@@ -59,7 +59,7 @@
             <Avatar src={core.avatarUrl(m.userId, server.id)} decor={persona ? undefined : styleOf(m.userId)} size={32} status={g.offline ? null : core.status(m.userId)} alt="" />
             <span class="txt">
               <span class="name">
-                <span class="ellipsis"><StyledName name={core.displayName(m.userId, server.id)} decor={persona ? undefined : styleOf(m.userId)} {color} /></span>
+                <span class="ellipsis"><StyledName name={core.displayName(m.userId, server.id)} decor={persona ? undefined : styleOf(m.userId)} {color} color2={core.roleColor2(server.id, m.userId)} /></span>
                 {#if server.ownerId === m.userId}<span class="crown" use:tooltip={"Propriétaire du serveur"}><Crown size={14} /></span>{/if}
                 {#if u}<SecurityBadges user={u} size={14} />{/if}
                 <TimeoutMark serverId={server.id} userId={m.userId} />
@@ -82,7 +82,7 @@
     width: var(--members-w);
     padding: 0 8px 16px 8px;
     border-left: 1px solid var(--line);
-    background: var(--bg-sidebar);
+    background: var(--wash, none) var(--bg-sidebar);
   }
   h3 {
     padding: 24px 8px 4px;

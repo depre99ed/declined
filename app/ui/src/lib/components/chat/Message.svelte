@@ -125,7 +125,7 @@
       </button>
       <span class="ctime" use:tooltip={fullDate(m.createdAt)}>{timeOnly(m.createdAt)}</span>
       <h3 class="head">
-        <button class="name" type="button" onclick={profile} oncontextmenu={authorMenu}><StyledName {name} {decor} {color} /></button>
+        <button class="name" type="button" onclick={profile} oncontextmenu={authorMenu}><StyledName {name} {decor} {color} color2={core.roleColor2(ctx.serverId, m.authorId)} /></button>
         {#if author}<SecurityBadges user={author} size={14} />{/if}
         <TimeoutMark serverId={ctx.serverId} userId={m.authorId} />
         <time class="time" datetime={new Date(m.createdAt).toISOString()} use:tooltip={fullDate(m.createdAt)}>{messageTimestamp(m.createdAt, core.now)}</time>

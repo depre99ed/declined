@@ -17,7 +17,7 @@ body {
   font-size: var(--fs-16);
   line-height: 1.25;
   color: var(--text-normal);
-  background: var(--bg-app);
+  background: var(--wash, none) var(--bg-app);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   user-select: none;
@@ -199,4 +199,17 @@ ol {
 .declined-tooltip.visible {
   opacity: 1;
   transform: scale(1);
+}
+
+/* Carte de profil à deux couleurs (voir components/profile/theme.ts) : filet aux couleurs pleines, fond très
+   assombri, textes discrets éclaircis pour rester lisibles (contraste vérifié dans tests/contrast.test.ts). */
+.themed {
+  --card-bg: var(--theme-under-a) !important;
+  --text-muted: #b9bbc2;
+  --interactive-normal: #c4c6cc;
+  --link: #9dbcff;
+  border: 2px solid transparent !important;
+  background:
+    linear-gradient(180deg, var(--theme-under-a), var(--theme-under-b)) padding-box,
+    linear-gradient(180deg, var(--theme-a), var(--theme-b)) border-box !important;
 }

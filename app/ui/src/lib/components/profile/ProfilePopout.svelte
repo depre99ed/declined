@@ -1,6 +1,6 @@
 <!-- Mini-profil (capture 18) : ouvert depuis un nom, un avatar, la liste des membres... -->
 <script lang="ts">
-  import { avatarOf } from "../../util/avatar";
+  import { themeStyle } from "./theme";
   import ProfileEffect from "../../decor/ProfileEffect.svelte";
   import StyledName from "../../decor/StyledName.svelte";
   import HomonymNotice from "../user/HomonymNotice.svelte";
@@ -26,6 +26,12 @@
   const user = $derived(core.user(info.userId));
   const me = $derived(core.me!);
   const name = $derived(core.displayName(info.userId, info.serverId));
+  // Ce que la personne a choisi pour ce serveur passe avant son profil général.
+  const own = $derived(info.serverId ? core.member(info.serverId, info.userId) : undefined);
+  const persona = $derived(core.asPersona(info.userId, info.serverId));
+  const theme = $derived(persona ? undefined : (own?.theme ?? (isMe ? me.style : user?.style)?.theme));
+  const banner = $derived(own?.banner?.url ?? (isMe ? me : user)?.banner?.url);
+  const bio = $derived(own?.bio ?? (isMe ? me : user)?.bio);
   const roles = $derived(info.serverId ? core.memberRoles(info.serverId, info.userId).filter((r) => r.name !== "@everyone") : []);
   let el = $state<HTMLDivElement>();
   let pos = $state({ x: -9999, y: 0 });
@@ -74,12 +80,12 @@
   }
 </script>
 
-<div class="pop" bind:this={el} use:portal style:left="{pos.x}px" style:top="{pos.y}px" role="dialog" aria-label="Profil de {name}" style:--card-bg="var(--bg-elevated)">
+<div class="pop" bind:this={el} use:portal role="dialog" aria-label="Profil de {name}" class:themed={!!theme} style="--card-bg:var(--bg-elevated);{themeStyle(theme)}" style:left="{pos.x}px" style:top="{pos.y}px">
   <ProfileEffect decor={isMe ? me.style : user?.style} />
   {#if isMe}
-    <ProfileHeader seed={me.username} avatar={avatarOf(me)} banner={me.banner?.url} bannerColor={me.bannerColor} decor={me.style} status={core.status(me.userId)} customStatus={me.customStatus} />
+    <ProfileHeader seed={me.username} avatar={core.avatarUrl(info.userId, info.serverId)} {banner} bannerColor={me.bannerColor ?? theme?.[0]} decor={me.style} status={core.status(me.userId)} customStatus={me.customStatus} />
   {:else if user}
-    <ProfileHeader seed={user.username} avatar={avatarOf(user)} banner={user.banner?.url} bannerColor={user.bannerColor} decor={user.style} status={user.status} customStatus={user.customStatus}>
+    <ProfileHeader seed={user.username} avatar={core.avatarUrl(info.userId, info.serverId)} {banner} bannerColor={user.bannerColor ?? theme?.[0]} decor={user.style} status={user.status} customStatus={user.customStatus}>
       {#snippet actions()}
         <button type="button" aria-label="Plus" use:tooltip={"Plus"} onclick={more}><Ellipsis size={18} /></button>
       {/snippet}
@@ -91,8 +97,8 @@
       {#if user}<SecurityBadges {user} />{/if}
     </button>
     <p class="user"><UserTag username={isMe ? me.username : user?.username} tag={isMe ? me.tag : user?.tag} copy />{#if (isMe ? me.pronouns : user?.pronouns)}{" · " + (isMe ? me.pronouns : user?.pronouns)}{/if}</p>
-    {#if (isMe ? me.bio : user?.bio)}
-      <div class="bio"><Markdown content={(isMe ? me.bio : user?.bio) ?? ""} /></div>
+    {#if bio}
+      <div class="bio"><Markdown content={bio} /></div>
     {/if}
     {#if roles.length}
       <div class="roles">

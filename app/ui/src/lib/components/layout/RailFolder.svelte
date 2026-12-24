@@ -122,7 +122,7 @@
     justify-content: center;
     overflow: hidden;
     border-radius: 5px;
-    background: var(--bg-app);
+    background: var(--wash, none) var(--bg-app);
     color: var(--text-normal);
     font-size: 8px;
     font-weight: 600;

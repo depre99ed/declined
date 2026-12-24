@@ -16,7 +16,7 @@
   let { value, kind, name, about, onclose }: { value: string; kind: DecorationKind; name: string; about?: string; onclose: () => void } = $props();
   const me = $derived(core.me!);
   const on = $derived(isWorn(value, kind));
-  const style = $derived<ProfileStyle>({ ...me.style, [FIELD[kind]]: value });
+  const style = $derived<ProfileStyle>({ ...me.style, [FIELD[kind]]: value, ...(kind === "name_style" ? { nameLook: undefined } : {}) });
   let busy = $state(false);
 
   async function toggle() {

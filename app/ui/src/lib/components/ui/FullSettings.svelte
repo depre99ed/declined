@@ -89,7 +89,7 @@
     inset: 0;
     z-index: 200;
     display: flex;
-    background: var(--bg-chat);
+    background: var(--wash, none) var(--bg-chat);
     animation: in var(--t-mid) var(--ease);
   }
   header {
@@ -105,7 +105,7 @@
     display: flex;
     justify-content: flex-end;
     padding: 68px 0 60px 16px;
-    background: var(--bg-sidebar);
+    background: var(--wash, none) var(--bg-sidebar);
     scrollbar-gutter: stable;
   }
   .nav {

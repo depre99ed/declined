@@ -7,6 +7,8 @@
   import DecorImage from "../../decor/DecorImage.svelte";
   import { worn, type Resolved } from "../../decor/style.svelte";
   import StatusShape from "./StatusShape.svelte";
+  import { isAnimated, still } from "../../actions/still";
+  import { hoverHost, motion } from "../../decor/motion.svelte";
 
   let {
     src,
@@ -34,6 +36,24 @@
   const cadre = $derived(size < 24 ? null : frame !== undefined ? frame : worn(decor, "avatar_frame"));
 
   const uid = $props.id();
+  // Un avatar animé est figé dans les listes, bouge au survol (ou sur la carte de profil), jamais si les
+  // animations sont réduites.
+  let root = $state<HTMLSpanElement>();
+  let hovered = $state(false);
+  const moving = $derived(isAnimated(src));
+  const frozen = $derived(moving && !(motion.allowed && (play === "always" || hovered)));
+  $effect(() => {
+    if (!root || !moving) return;
+    const host = hoverHost(root);
+    const on = () => (hovered = true);
+    const off = () => (hovered = false);
+    host.addEventListener("mouseenter", on);
+    host.addEventListener("mouseleave", off);
+    return () => {
+      host.removeEventListener("mouseenter", on);
+      host.removeEventListener("mouseleave", off);
+    };
+  });
   const TABLE: Record<number, [number, number]> = { 16: [6, 2], 20: [7, 2], 24: [8, 2.5], 32: [10, 3], 40: [12, 3], 56: [15, 4], 80: [16, 6], 92: [20, 6], 120: [24, 8] };
   const geo = $derived(TABLE[size] ?? [Math.round(size * 0.3), Math.max(2, Math.round(size * 0.08))]);
   const dot = $derived(geo[0]);
@@ -71,7 +91,9 @@
     </mask>
     <g mask="url(#av-{uid})">
       <rect width={size} height={size} fill="var(--bg-icon)" />
-      {#if src}
+      {#if src && frozen}
+        <foreignObject width={size} height={size}><canvas use:still={src} width={size * 2} height={size * 2} style="display:block;width:{size}px;height:{size}px"></canvas></foreignObject>
+      {:else if src}
         <image href={src} width={size} height={size} preserveAspectRatio="xMidYMid slice" />
       {/if}
     </g>
@@ -79,6 +101,13 @@
   </svg>
 {/snippet}
 
+{#if moving}
+  <span class="anim" bind:this={root} style:width="{size}px" style:height="{size}px">{@render whole()}</span>
+{:else}
+  {@render whole()}
+{/if}
+
+{#snippet whole()}
 {#if cadre}
   <!-- Le cadre déborde de l'avatar (4/3) sans prendre de place ; pastille et anneau de parole passent devant. -->
   <span class="deco" style:width="{size}px" style:height="{size}px" style:--cut={showStatus && !typing ? `radial-gradient(circle ${dot / 2 + ring}px at ${size / 6 + pos + dot / 2}px ${size / 6 + pos + dot / 2}px, transparent 97%, #000)` : "none"}>
@@ -92,8 +121,13 @@
 {:else}
   {@render rond(true)}
 {/if}
+{/snippet}
 
 <style>
+  .anim {
+    display: block;
+    flex: none;
+  }
   .avatar {
     flex: none;
     overflow: visible;

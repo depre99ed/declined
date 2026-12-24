@@ -13,6 +13,7 @@ import AddServerModal from "./components/server/AddServerModal.svelte";
 import CreateChannelModal from "./components/server/CreateChannelModal.svelte";
 import CreateCategoryModal from "./components/server/CreateCategoryModal.svelte";
 import NicknameModal from "./components/server/NicknameModal.svelte";
+import ServerProfileModal from "./components/server/ServerProfileModal.svelte";
 import KickModal from "./components/server/KickModal.svelte";
 import BanModal from "./components/server/BanModal.svelte";
 import TransferModal from "./components/server/TransferModal.svelte";
@@ -26,6 +27,7 @@ export const openCategorySettings = (serverId: T.Id, categoryId: T.Id) => ui.ope
 export const openAddServer = () => ui.openModal(AddServerModal, {});
 export const openCreateChannel = (serverId: T.Id, categoryId: T.Id | null = null, kind: T.ChannelKind = "text") => ui.openModal(CreateChannelModal, { serverId, categoryId, kind });
 export const openCreateCategory = (serverId: T.Id) => ui.openModal(CreateCategoryModal, { serverId });
+export const openServerProfile = (serverId: T.Id) => ui.openModal(ServerProfileModal, { serverId });
 export const openNickname = (serverId: T.Id, userId: T.Id) => ui.openModal(NicknameModal, { serverId, userId });
 export const openKick = (serverId: T.Id, userId: T.Id) => ui.openModal(KickModal, { serverId, userId });
 export const openBan = (serverId: T.Id, userId: T.Id) => ui.openModal(BanModal, { serverId, userId });

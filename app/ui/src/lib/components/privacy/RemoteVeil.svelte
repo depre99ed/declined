@@ -23,7 +23,7 @@
     justify-content: center;
     gap: 8px;
     padding: 16px;
-    background: var(--bg-chat);
+    background: var(--wash, none) var(--bg-chat);
     text-align: center;
     animation: in var(--t-fast) var(--ease);
   }

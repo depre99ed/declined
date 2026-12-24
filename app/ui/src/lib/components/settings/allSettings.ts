@@ -70,6 +70,10 @@ export const EXPLAIN: Record<keyof Settings, string> = {
   autostart: "Démarrer avec Windows.",
   showMessagePreviewInNotifications: "Texte du message dans les notifications.",
   callVolumes: "Volume réglé pour chaque personne en appel.",
+  entranceSound: "Celui de tes sons joué quand tu entres dans un salon vocal (vide = aucun).",
+  hearEntrySounds: "Entendre les sons d'entrée des autres.",
+  hideNameStyles: "Voir les pseudos des autres sans police ni effet.",
+  colorTheme: "Couleurs de l'appli choisies dans Apparence (vide = le noir d'origine).",
 };
 
 /** Tenus par une autre page, ou par l'appli elle-même. */

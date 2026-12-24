@@ -6,6 +6,9 @@
   import Section from "./Section.svelte";
   import RadioRow from "./RadioRow.svelte";
   const s = $derived(core.settings!);
+  import ThemeCreator from "./ThemeCreator.svelte";
+  import Toggle from "../ui/Toggle.svelte";
+  import Row from "./Row.svelte";
   const themes = [
     { id: "dark" as const, label: "Sombre", color: "#313338" },
     { id: "black" as const, label: "Noir", color: "#000000" },
@@ -21,14 +24,22 @@
     <div class="l">Thèmes par défaut</div>
     <div class="themes" role="radiogroup" aria-label="Thème">
       {#each themes as t (t.id)}
-        <button type="button" role="radio" aria-checked={s.theme === t.id} class={["th", { on: s.theme === t.id }]} onclick={() => core.setSettings({ theme: t.id })}>
+        {@const on = !s.colorTheme && s.theme === t.id}
+        <button type="button" role="radio" aria-checked={on} class={["th", { on }]} onclick={() => core.setSettings({ theme: t.id, colorTheme: null })}>
           <span class="sw" style:background={t.color}></span>
-          {#if s.theme === t.id}<span class="ck"><Check size={14} strokeWidth={3} /></span>{/if}
+          {#if on}<span class="ck"><Check size={14} strokeWidth={3} /></span>{/if}
           <span class="n">{t.label}</span>
         </button>
       {/each}
     </div>
   </div>
+  <ThemeCreator />
+</Section>
+
+<Section id="pseudos" title="Styles des pseudos">
+  <Row label="Ne pas voir les styles des autres" text="Leurs noms s'affichent simplement, sans police ni effet. Les tiens ne changent pas. Ton style à toi se choisit dans « Modifier le profil ».">
+    {#snippet control()}<Toggle label="Ne pas voir les styles des autres" checked={s.hideNameStyles} onchange={(v) => core.setSettings({ hideNameStyles: v })} />{/snippet}
+  </Row>
 </Section>
 
 <Section id="texte" title="Taille du texte" text="S'applique aux messages et à toute l'interface.">

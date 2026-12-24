@@ -38,7 +38,7 @@
     height: 100%;
     display: flex;
     flex-direction: column;
-    background: var(--bg-app);
+    background: var(--wash, none) var(--bg-app);
   }
   header {
     flex: none;

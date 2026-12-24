@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { themeVars } from "./lib/util/appTheme";
   import { core } from "./lib/state/core.svelte";
   import { nav } from "./lib/state/nav.svelte";
   import { ui } from "./lib/state/ui.svelte";
@@ -50,7 +51,16 @@
     return () => clearInterval(t);
   });
 
-  const theme = $derived(core.settings?.theme ?? "black");
+  // Mes couleurs, posées sur le noir : rien d'elles ne sort de ce PC.
+  const colours = $derived(themeVars(core.settings?.colorTheme));
+  let painted: string[] = [];
+  $effect(() => {
+    const root = document.documentElement.style;
+    for (const k of painted) root.removeProperty(k);
+    painted = Object.keys(colours ?? {});
+    for (const k of painted) root.setProperty(k, colours![k]);
+  });
+  const theme = $derived(colours ? "black" : (core.settings?.theme ?? "black"));
   $effect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.setProperty("--font-scale", String(core.settings?.fontScale ?? 1));
@@ -217,13 +227,13 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--bg-app);
+    background: var(--wash, none) var(--bg-app);
   }
   .app {
     height: 100%;
     display: flex;
     flex-direction: column;
-    background: var(--bg-app);
+    background: var(--wash, none) var(--bg-app);
     min-width: 940px;
   }
   .app.resizing {
@@ -247,7 +257,7 @@
     border-top: 1px solid var(--line);
     border-left: 1px solid var(--line);
     border-top-left-radius: var(--r-8);
-    background: var(--bg-chat);
+    background: var(--wash, none) var(--bg-chat);
     overflow: hidden;
   }
   .sidebar {
@@ -256,7 +266,7 @@
     width: var(--sidebar-w);
     display: flex;
     flex-direction: column;
-    background: var(--bg-sidebar);
+    background: var(--wash, none) var(--bg-sidebar);
     border-right: 1px solid var(--line);
     min-height: 0;
   }
@@ -274,7 +284,7 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    background: var(--bg-chat);
+    background: var(--wash, none) var(--bg-chat);
   }
   @media (max-width: 1100px) {
     .sidebar {

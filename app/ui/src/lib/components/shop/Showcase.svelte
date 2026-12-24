@@ -19,7 +19,7 @@
   let { id = $bindable(), onsee }: { id: CollectionId; onsee: (id: CollectionId) => void } = $props();
   const me = $derived(core.me!);
   const c = $derived(COLLECTIONS.find((x) => x.id === id)!);
-  const style = $derived<ProfileStyle>({ ...me.style, ...setOf(c) });
+  const style = $derived<ProfileStyle>({ ...me.style, ...setOf(c), nameLook: undefined }) /* le style de l'ensemble, pas le mien */;
   const banner = (of: Collection) => resolve("builtin:" + of.hero.banner, "banner")!;
   /** Ma carte tient dans la scène, quelle que soit sa hauteur. */
   let stageH = $state(0);

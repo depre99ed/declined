@@ -77,7 +77,7 @@ impl Pc {
         let mut p = (space.len() as u32).to_le_bytes().to_vec();
         p.extend_from_slice(space.as_bytes());
         p.extend_from_slice(b"/journal/");
-        let op = ServerOp { id: String::new(), lamport: seen.next_lamport(), parents: seen.heads(), salt: declined_crypto::random_id(), author: self.id(), at, kind };
+        let op = ServerOp { id: String::new(), lamport: seen.next_lamport(), parents: seen.heads(), salt: declined_crypto::random_id(), author: self.id(), at, kind, extra: Vec::new() };
         self.sign(&p, encode(&op).unwrap())
     }
     fn slog(&self, space: &str) -> ServerLog {

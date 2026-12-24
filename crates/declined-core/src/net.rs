@@ -236,6 +236,20 @@ pub struct Net {
     open: bool,
 }
 
+/// Versions d'essai : l'appli n'écoute que sur ce PC, sinon Windows ouvre une demande de pare-feu à chaque
+/// compilation. `DECLINED_RESEAU=1` rouvre le réseau. Sans effet sur la version publiée.
+fn loopback() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("DECLINED_RESEAU").is_none()
+}
+
+fn local_only(b: iroh::endpoint::Builder) -> iroh::endpoint::Builder {
+    if loopback() {
+        b.clear_ip_transports().bind_addr((std::net::Ipv4Addr::LOCALHOST, 0)).expect("adresse locale")
+    } else {
+        b
+    }
+}
+
 /// Le premier circuit vers une `.onion` peut prendre une dizaine de secondes ; les suivants le réutilisent.
 pub fn connect_timeout(tor: bool) -> Duration {
     Duration::from_secs(if tor { 25 } else { 10 })
@@ -252,7 +266,7 @@ impl Net {
             map.insert(c.url.clone(), Arc::new(c));
         }
         // Toujours « Custom », même vide : un relais peut être ajouté plus tard.
-        let build = || test_ca(Endpoint::builder(presets::Minimal))
+        let build = || local_only(test_ca(Endpoint::builder(presets::Minimal)))
             .secret_key(SecretKey::from_bytes(&device_secret))
             .alpns(vec![ALPN_MSG.to_vec(), ALPN_FILE.to_vec(), ALPN_CALL.to_vec()])
             .relay_mode(RelayMode::Custom(map.clone()))
@@ -269,6 +283,8 @@ impl Net {
             b = b.proxy_url(tor_identity(p).parse().map_err(err)?);
         } else if hidden {
             b = b.clear_ip_transports();
+        } else if opt.port != 0 && loopback() {
+            b = b.clear_ip_transports().bind_addr((std::net::Ipv4Addr::LOCALHOST, opt.port)).map_err(err)?;
         } else if opt.port != 0 {
             b = b.bind_addr((std::net::Ipv4Addr::UNSPECIFIED, opt.port)).map_err(err)?;
         }

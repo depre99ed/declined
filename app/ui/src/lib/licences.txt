@@ -49,8 +49,8 @@ bitvec 1.1.1 : MIT
 blake2 0.11.0 : MIT OR Apache-2.0
 blake3 1.8.9 : CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception
 blanket 0.3.0 : MIT
-block-buffer 0.10.4 : MIT OR Apache-2.0
 block-buffer 0.12.3 : MIT OR Apache-2.0
+block-buffer 0.10.4 : MIT OR Apache-2.0
 brotli 9.1.6 : BSD-3-Clause AND MIT
 brotli-decompressor 6.4.2 : BSD-3-Clause/MIT
 bs58 0.5.1 : MIT/Apache-2.0
@@ -69,8 +69,8 @@ cfg-if 1.0.5 : MIT OR Apache-2.0
 chacha20 0.10.2 : MIT OR Apache-2.0
 chacha20poly1305 0.11.0 : Apache-2.0 OR MIT
 chrono 0.4.46 : MIT OR Apache-2.0
-cipher 0.4.4 : MIT OR Apache-2.0
 cipher 0.5.3 : MIT OR Apache-2.0
+cipher 0.4.4 : MIT OR Apache-2.0
 clap 4.6.10 : MIT OR Apache-2.0
 clap_builder 4.6.10 : MIT OR Apache-2.0
 clap_derive 4.6.9 : MIT OR Apache-2.0
@@ -82,8 +82,8 @@ color_quant 1.1.0 : MIT
 colorchoice 1.0.6 : MIT OR Apache-2.0
 compression-codecs 0.4.49 : MIT OR Apache-2.0
 compression-core 0.4.34 : MIT OR Apache-2.0
-const-oid 0.10.3 : Apache-2.0 OR MIT
 const-oid 0.9.6 : Apache-2.0 OR MIT
+const-oid 0.10.3 : Apache-2.0 OR MIT
 constant_time_eq 0.6.2 : CC0-1.0 OR MIT-0 OR Apache-2.0
 convert_case 0.10.0 : MIT
 cookie 0.18.4 : MIT OR Apache-2.0
@@ -97,8 +97,8 @@ crossbeam-channel 0.5.17 : MIT OR Apache-2.0
 crossbeam-queue 0.3.14 : MIT OR Apache-2.0
 crossbeam-utils 0.8.23 : MIT OR Apache-2.0
 crypto-bigint 0.5.5 : Apache-2.0 OR MIT
-crypto-common 0.2.2 : MIT OR Apache-2.0
 crypto-common 0.1.7 : MIT OR Apache-2.0
+crypto-common 0.2.2 : MIT OR Apache-2.0
 cssparser 0.38.0 : MPL-2.0
 cssparser-macros 0.7.1 : MPL-2.0
 ctor 1.0.15 : Apache-2.0 OR MIT
@@ -107,20 +107,20 @@ ctutils 0.4.9 : Apache-2.0 OR MIT
 curve25519-dalek 5.1.0 : BSD-3-Clause
 curve25519-dalek-derive 0.1.1 : MIT/Apache-2.0
 darling 0.24.1 : MIT
-darling 0.21.3 : MIT
 darling 0.14.4 : MIT
+darling 0.21.3 : MIT
 darling_core 0.14.4 : MIT
 darling_core 0.24.1 : MIT
 darling_core 0.21.3 : MIT
-darling_macro 0.24.1 : MIT
 darling_macro 0.21.3 : MIT
+darling_macro 0.24.1 : MIT
 darling_macro 0.14.4 : MIT
 dashmap 6.2.1 : MIT
 data-encoding 2.11.1 : MIT
 data-encoding-macro 0.1.21 : MIT
 data-encoding-macro-internal 0.1.19 : MIT
-der 0.8.3 : Apache-2.0 OR MIT
 der 0.7.10 : Apache-2.0 OR MIT
+der 0.8.3 : Apache-2.0 OR MIT
 der-parser 10.0.0 : MIT OR Apache-2.0
 deranged 0.5.9 : MIT OR Apache-2.0
 derive-deftly 1.14.0 : MIT
@@ -131,8 +131,8 @@ derive_builder_macro_fork_arti 0.11.2 : MIT/Apache-2.0
 derive_more 2.1.1 : MIT
 derive_more-impl 2.1.1 : MIT
 diatomic-waker 0.2.3 : MIT OR Apache-2.0
-digest 0.11.3 : MIT OR Apache-2.0
 digest 0.10.7 : MIT OR Apache-2.0
+digest 0.11.3 : MIT OR Apache-2.0
 directories 6.0.0 : MIT OR Apache-2.0
 dirs 6.0.0 : MIT OR Apache-2.0
 dirs 7.0.0 : MIT OR Apache-2.0
@@ -212,16 +212,16 @@ hash32 0.2.1 : MIT OR Apache-2.0
 hashbrown 0.12.3 : MIT OR Apache-2.0
 hashbrown 0.14.5 : MIT OR Apache-2.0
 hashbrown 0.17.2 : MIT OR Apache-2.0
-hashbrown 0.16.1 : MIT OR Apache-2.0
 hashbrown 0.15.5 : MIT OR Apache-2.0
+hashbrown 0.16.1 : MIT OR Apache-2.0
 hashlink 0.10.0 : MIT OR Apache-2.0
 hashx 0.10.1 : LGPL-3.0-only (texte absent du paquet)
 heapless 0.7.17 : MIT OR Apache-2.0
 heck 0.5.0 : MIT OR Apache-2.0
 hex 0.4.3 : MIT OR Apache-2.0
 hkdf 0.13.0 : MIT OR Apache-2.0
-hmac 0.13.0 : MIT OR Apache-2.0
 hmac 0.12.1 : MIT OR Apache-2.0
+hmac 0.13.0 : MIT OR Apache-2.0
 hostname-validator 1.1.1 : MIT
 html5ever 0.40.1 : MIT OR Apache-2.0
 http 1.6.0 : MIT OR Apache-2.0
@@ -250,8 +250,8 @@ idna_adapter 1.2.2 : Apache-2.0 OR MIT
 image 0.25.10 : MIT OR Apache-2.0
 image-webp 0.2.5 : MIT OR Apache-2.0
 imara-diff 0.2.0 : Apache-2.0
-indexmap 2.15.0 : Apache-2.0 OR MIT
 indexmap 1.9.3 : Apache-2.0 OR MIT
+indexmap 2.15.0 : Apache-2.0 OR MIT
 infer 0.22.0 : MIT
 inout 0.1.4 : MIT OR Apache-2.0
 inout 0.2.6 : MIT OR Apache-2.0
@@ -269,21 +269,21 @@ iroh-relay 1.7.0 : MIT OR Apache-2.0
 is_terminal_polyfill 1.70.2 : MIT OR Apache-2.0
 itertools 0.15.0 : MIT OR Apache-2.0
 itoa 1.0.19 : MIT OR Apache-2.0
-jiff 0.2.46 : Unlicense OR MIT
 jiff 1.1.1 : Unlicense OR MIT
-jiff-core 1.1.1 : Unlicense OR MIT
+jiff 0.2.46 : Unlicense OR MIT
 jiff-core 0.1.8 : Unlicense OR MIT
-jiff-tzdb 1.0.0 : Unlicense OR MIT
+jiff-core 1.1.1 : Unlicense OR MIT
 jiff-tzdb 0.1.10 : Unlicense OR MIT
-jiff-tzdb-platform 1.0.0 : Unlicense OR MIT
+jiff-tzdb 1.0.0 : Unlicense OR MIT
 jiff-tzdb-platform 0.1.3 : Unlicense OR MIT
+jiff-tzdb-platform 1.0.0 : Unlicense OR MIT
 json-patch 5.0.0 : MIT/Apache-2.0
 jsonptr 0.8.2 : MIT OR Apache-2.0
 k12 0.5.1 : Apache-2.0 OR MIT
 keccak 0.2.4 : Apache-2.0 OR MIT
 kem 0.3.0 : Apache-2.0 OR MIT
-keyboard-types 0.8.3 : MIT OR Apache-2.0
 keyboard-types 0.7.0 : MIT OR Apache-2.0
+keyboard-types 0.8.3 : MIT OR Apache-2.0
 lazy_static 1.5.1 : MIT OR Apache-2.0
 libc 0.2.192 : MIT OR Apache-2.0
 liblzma 0.4.9 : MIT OR Apache-2.0
@@ -395,15 +395,15 @@ quick-error 2.0.1 : MIT/Apache-2.0
 quick-xml 0.42.0 : MIT
 quote 1.0.47 : MIT OR Apache-2.0
 radium 0.7.0 : MIT
-rand 0.10.5 : MIT OR Apache-2.0
-rand 0.8.8 : MIT OR Apache-2.0
 rand 0.9.5 : MIT OR Apache-2.0
+rand 0.8.8 : MIT OR Apache-2.0
+rand 0.10.5 : MIT OR Apache-2.0
 rand_chacha 0.3.1 : MIT OR Apache-2.0
-rand_chacha 0.10.1 : MIT OR Apache-2.0
 rand_chacha 0.9.0 : MIT OR Apache-2.0
+rand_chacha 0.10.1 : MIT OR Apache-2.0
+rand_core 0.10.1 : MIT OR Apache-2.0
 rand_core 0.6.4 : MIT OR Apache-2.0
 rand_core 0.9.5 : MIT OR Apache-2.0
-rand_core 0.10.1 : MIT OR Apache-2.0
 rand_jitter 0.6.1 : MIT OR Apache-2.0
 rand_pcg 0.10.3 : MIT OR Apache-2.0
 rangemap 1.10.0 : MIT/Apache-2.0
@@ -442,8 +442,8 @@ same-file 1.0.6 : Unlicense/MIT
 sanitize-filename 0.6.0 : MIT
 saturating-time 0.6.0 : MIT OR Apache-2.0 (texte absent du paquet)
 schannel 0.1.31 : MIT
-schemars 0.8.22 : MIT
 schemars 0.9.0 : MIT
+schemars 0.8.22 : MIT
 schemars 1.2.3 : MIT
 schemars_derive 0.8.22 : MIT
 scopeguard 1.2.0 : MIT OR Apache-2.0
@@ -471,8 +471,8 @@ serialize-to-javascript-impl 0.1.2 : MIT OR Apache-2.0
 servo_arc 0.5.0 : MIT OR Apache-2.0
 sha1 0.11.0 : MIT OR Apache-2.0
 sha1_smol 1.0.1 : BSD-3-Clause
-sha2 0.11.3 : MIT OR Apache-2.0
 sha2 0.10.9 : MIT OR Apache-2.0
+sha2 0.11.3 : MIT OR Apache-2.0
 sha3 0.12.0 : MIT OR Apache-2.0
 shake 0.1.0 : MIT OR Apache-2.0
 sharded-slab 0.1.7 : MIT
@@ -489,10 +489,10 @@ slotmap-careful 0.9.2 : MIT OR Apache-2.0 (texte absent du paquet)
 smallvec 1.16.7 : MIT OR Apache-2.0
 socket2 0.6.7 : MIT OR Apache-2.0
 spez 0.1.2 : BSD-2-Clause
-spin 0.10.1 : MIT
 spin 0.9.9 : MIT
-spki 0.8.1 : Apache-2.0 OR MIT
+spin 0.10.1 : MIT
 spki 0.7.3 : Apache-2.0 OR MIT
+spki 0.8.1 : Apache-2.0 OR MIT
 sponge-cursor 0.1.0 : MIT OR Apache-2.0
 ssh-cipher-fork-arti 0.2.0 : Apache-2.0 OR MIT
 ssh-encoding-fork-arti 0.2.0 : Apache-2.0 OR MIT
@@ -501,20 +501,20 @@ stable_deref_trait 1.2.1 : MIT OR Apache-2.0
 static_assertions 1.1.0 : MIT OR Apache-2.0
 string_cache 0.11.0 : MIT OR Apache-2.0
 strobe-rs 0.13.0 : MIT/Apache-2.0
-strsim 0.10.0 : MIT
 strsim 0.11.1 : MIT
+strsim 0.10.0 : MIT
 strum 0.28.0 : MIT
 strum_macros 0.28.0 : MIT
 subtle 2.6.1 : BSD-3-Clause
 svelte 5.63.0 : MIT
-syn 1.0.109 : MIT OR Apache-2.0
-syn 3.0.10 : MIT OR Apache-2.0
 syn 2.0.119 : MIT OR Apache-2.0
+syn 3.0.10 : MIT OR Apache-2.0
+syn 1.0.109 : MIT OR Apache-2.0
 sync_wrapper 1.0.3 : Apache-2.0
 synstructure 0.14.0 : MIT
 synstructure 0.13.2 : MIT
-sysinfo 0.38.4 : MIT
 sysinfo 0.37.2 : MIT
+sysinfo 0.38.4 : MIT
 tao 0.38.0 : Apache-2.0
 tap 1.0.1 : MIT
 tauri 2.13.1 : Apache-2.0 OR MIT
@@ -547,8 +547,8 @@ tokio-rustls-acme 0.11.0 : Apache-2.0 OR MIT
 tokio-stream 0.1.19 : MIT
 tokio-util 0.7.20 : MIT
 tokio-websockets 0.13.4 : MIT
-toml 0.8.23 : MIT OR Apache-2.0
 toml 1.2.3+spec-1.1.0 : MIT OR Apache-2.0
+toml 0.8.23 : MIT OR Apache-2.0
 toml_datetime 1.1.3+spec-1.1.0 : MIT OR Apache-2.0
 toml_datetime 0.6.11 : MIT OR Apache-2.0
 toml_edit 0.22.27 : MIT OR Apache-2.0
@@ -637,34 +637,34 @@ widestring 1.2.1 : MIT OR Apache-2.0
 winapi 0.3.9 : MIT/Apache-2.0
 winapi-util 0.1.11 : Unlicense OR MIT
 window-vibrancy 0.8.1 : Apache-2.0 OR MIT
-windows 0.61.3 : MIT OR Apache-2.0
 windows 0.62.2 : MIT OR Apache-2.0
-windows-collections 0.2.0 : MIT OR Apache-2.0
+windows 0.61.3 : MIT OR Apache-2.0
 windows-collections 0.3.2 : MIT OR Apache-2.0
+windows-collections 0.2.0 : MIT OR Apache-2.0
 windows-core 0.61.2 : MIT OR Apache-2.0
 windows-core 0.62.2 : MIT OR Apache-2.0
 windows-future 0.2.1 : MIT OR Apache-2.0
 windows-future 0.3.2 : MIT OR Apache-2.0
 windows-implement 0.60.2 : MIT OR Apache-2.0
 windows-interface 0.59.3 : MIT OR Apache-2.0
-windows-link 0.1.3 : MIT OR Apache-2.0
 windows-link 0.2.1 : MIT OR Apache-2.0
 windows-link 0.101.0 : MIT OR Apache-2.0
-windows-numerics 0.2.0 : MIT OR Apache-2.0
+windows-link 0.1.3 : MIT OR Apache-2.0
 windows-numerics 0.3.1 : MIT OR Apache-2.0
+windows-numerics 0.2.0 : MIT OR Apache-2.0
 windows-registry 0.101.0 : MIT OR Apache-2.0
 windows-result 0.101.0 : MIT OR Apache-2.0
-windows-result 0.3.4 : MIT OR Apache-2.0
 windows-result 0.4.1 : MIT OR Apache-2.0
-windows-strings 0.5.1 : MIT OR Apache-2.0
-windows-strings 0.101.0 : MIT OR Apache-2.0
+windows-result 0.3.4 : MIT OR Apache-2.0
 windows-strings 0.4.2 : MIT OR Apache-2.0
+windows-strings 0.101.0 : MIT OR Apache-2.0
+windows-strings 0.5.1 : MIT OR Apache-2.0
 windows-sys 0.59.0 : MIT OR Apache-2.0
 windows-sys 0.101.0 : MIT OR Apache-2.0
 windows-sys 0.61.2 : MIT OR Apache-2.0
 windows-targets 0.52.6 : MIT OR Apache-2.0
-windows-threading 0.1.0 : MIT OR Apache-2.0
 windows-threading 0.2.1 : MIT OR Apache-2.0
+windows-threading 0.1.0 : MIT OR Apache-2.0
 windows-version 0.1.7 : MIT OR Apache-2.0
 windows_x86_64_msvc 0.52.6 : MIT OR Apache-2.0
 winnow 1.0.5 : MIT
@@ -2521,7 +2521,7 @@ SOFTWARE.
 ------------------------------------------------------------------------
 block-buffer
 
-Copyright (c) 2018-2019 The RustCrypto Project Developers
+Copyright (c) 2018-2025 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -2550,7 +2550,7 @@ DEALINGS IN THE SOFTWARE.
 ------------------------------------------------------------------------
 block-buffer
 
-Copyright (c) 2018-2025 The RustCrypto Project Developers
+Copyright (c) 2018-2019 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3019,7 +3019,7 @@ limitations under the License.
 ------------------------------------------------------------------------
 cipher
 
-Copyright (c) 2016-2020 RustCrypto Developers
+Copyright (c) 2016-2025 RustCrypto Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3048,7 +3048,7 @@ DEALINGS IN THE SOFTWARE.
 ------------------------------------------------------------------------
 cipher
 
-Copyright (c) 2016-2025 RustCrypto Developers
+Copyright (c) 2016-2020 RustCrypto Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3181,9 +3181,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------
-const-oid, cpufeatures, der, k12, pkcs8
+const-oid
 
-Copyright (c) 2020-2026 The RustCrypto Project Developers
+Copyright (c) 2020-2022 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3210,9 +3210,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-const-oid
+const-oid, cpufeatures, der, k12, pkcs8
 
-Copyright (c) 2020-2022 The RustCrypto Project Developers
+Copyright (c) 2020-2026 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3480,9 +3480,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-crypto-common, kem
+crypto-common
 
-Copyright (c) 2021-2026 RustCrypto Developers
+Copyright (c) 2021 RustCrypto Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3509,9 +3509,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-crypto-common
+crypto-common, kem
 
-Copyright (c) 2021 RustCrypto Developers
+Copyright (c) 2021-2026 RustCrypto Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -4234,9 +4234,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------
-digest
+digest, hmac
 
-Copyright (c) 2017-2025 RustCrypto Developers
 Copyright (c) 2017 Artyom Pavlov
 
 Permission is hereby granted, free of charge, to any
@@ -4264,8 +4263,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-digest, hmac
+digest
 
+Copyright (c) 2017-2025 RustCrypto Developers
 Copyright (c) 2017 Artyom Pavlov
 
 Permission is hereby granted, free of charge, to any
@@ -8882,7 +8882,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------
-rand
+rand, rand_chacha, rand_core, rand_jitter, rand_pcg
 
 Copyrights in the Rand project are retained by their contributors. No
 copyright assignment is required to contribute to the Rand project.
@@ -8891,8 +8891,8 @@ For full authorship information, see the version control history.
 
 Except as otherwise noted (below and/or in individual files), Rand is
 licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
-<https://www.apache.org/licenses/LICENSE-2.0> or the MIT license
-<LICENSE-MIT> or <https://opensource.org/license/mit>, at your option.
+<http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+<LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 
 The Rand project includes code from the Rust project
 published under these same licenses.
@@ -8928,7 +8928,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-rand, rand_chacha, rand_core, rand_jitter, rand_pcg
+rand
 
 Copyrights in the Rand project are retained by their contributors. No
 copyright assignment is required to contribute to the Rand project.
@@ -8937,8 +8937,8 @@ For full authorship information, see the version control history.
 
 Except as otherwise noted (below and/or in individual files), Rand is
 licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
-<http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
-<LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
+<https://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+<LICENSE-MIT> or <https://opensource.org/license/mit>, at your option.
 
 The Rand project includes code from the Rust project
 published under these same licenses.

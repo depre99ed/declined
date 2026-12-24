@@ -1,5 +1,6 @@
 //! Traduction de l'état interne vers ce que l'interface affiche.
 
+use declined_proto::extra::{hex_colour, CardExtra};
 use declined_proto::wire::{AssetHash, Style};
 
 use super::state::*;
@@ -18,7 +19,7 @@ fn hex_ref(h: &str) -> Option<BlobRef> {
 }
 
 impl State {
-    fn style(&self, s: &Style) -> ProfileStyle {
+    fn style(&self, s: &Style, x: &CardExtra, hide_name: bool) -> ProfileStyle {
         let mut custom = std::collections::BTreeMap::new();
         for d in [&s.avatar_frame, &s.profile_effect, &s.nameplate, &s.banner].into_iter().flatten() {
             if let Some(h) = d.strip_prefix("custom:") {
@@ -31,14 +32,25 @@ impl State {
             avatar_frame: s.avatar_frame.clone(),
             profile_effect: s.profile_effect.clone(),
             nameplate: s.nameplate.clone(),
-            name_style: s.name_style.clone(),
+            name_style: s.name_style.clone().filter(|_| !hide_name),
+            name_look: x.name.as_ref().filter(|_| !hide_name).map(|n| NameLookView { font: n.font, effect: n.effect, colors: n.colors.iter().map(hex_colour).collect() }),
+            theme: x.theme.map(|t| t.map(|c| hex_colour(&c))),
             banner: s.banner.clone(),
             custom,
         }
     }
 
+    /// Avatar ou bannière : « #anim » dit à l'interface qu'elle bouge (le protocole local n'en tient pas compte).
+    fn portrait(&self, h: &AssetHash) -> BlobRef {
+        let mut r = asset_ref(h);
+        if self.animated.contains(h) {
+            r.url.push_str("#anim");
+        }
+        r
+    }
+
     fn have(&self, h: &Option<AssetHash>) -> Option<BlobRef> {
-        h.as_ref().filter(|h| self.assets.contains(*h)).map(asset_ref)
+        h.as_ref().filter(|h| self.assets.contains(*h)).map(|h| self.portrait(h))
     }
 
     pub fn view_me(&self) -> Me {
@@ -56,7 +68,7 @@ impl State {
             status: self.status,
             custom_status: self.custom.clone(),
             fingerprint: self.fingerprint().to_string(),
-            style: self.style(&p.style),
+            style: self.style(&p.style, &self.my_extra, false),
             created_at: self.created_at,
         }
     }
@@ -84,7 +96,7 @@ impl State {
             recording_detected: c.recording,
             key_changed: c.rec.key_changed,
             ghost: c.ghost && c.online,
-            style: self.style(&p.style),
+            style: self.style(&p.style, &c.extra, self.settings.hide_name_styles),
         })
     }
 
@@ -160,6 +172,7 @@ impl State {
             id: id.into(),
             name: "@everyone".into(),
             color: None,
+            color2: None,
             hoist: false,
             mentionable: false,
             position: 0,
@@ -170,6 +183,7 @@ impl State {
             id: r.id.clone(),
             name: r.name.clone(),
             color: r.color.clone(),
+            color2: r.color2.as_ref().map(declined_proto::extra::hex_colour),
             hoist: r.hoist,
             mentionable: r.mentionable,
             position: n - i as i32,
@@ -236,7 +250,22 @@ impl State {
             members: st
                 .members
                 .values()
-                .map(|m| Member { server_id: id.into(), user_id: m.user.clone(), nickname: m.nickname.clone().or_else(|| (self.persona && m.user == self.me).then(|| self.profile.display_name.clone())), role_ids: m.roles.iter().cloned().collect(), joined_at: m.joined_at, timeout_until: st.timeout_until(&m.user, now) })
+                .map(|m| {
+                    let own = m.profile.as_ref();
+                    let image = |h: &Option<String>| h.as_deref().and_then(|h| hex::decode(h).ok()?.try_into().ok()).filter(|b: &AssetHash| self.assets.contains(b)).map(|b| self.portrait(&b));
+                    Member {
+                        server_id: id.into(),
+                        user_id: m.user.clone(),
+                        nickname: m.nickname.clone().or_else(|| (self.persona && m.user == self.me).then(|| self.profile.display_name.clone())),
+                        role_ids: m.roles.iter().cloned().collect(),
+                        joined_at: m.joined_at,
+                        avatar: own.and_then(|p| image(&p.avatar)),
+                        banner: own.and_then(|p| image(&p.banner)),
+                        bio: own.and_then(|p| p.bio.clone()),
+                        theme: own.and_then(|p| p.theme).map(|t| t.map(|c| hex_colour(&c))),
+                        timeout_until: st.timeout_until(&m.user, now),
+                    }
+                })
                 .collect(),
             emojis: st
                 .emojis

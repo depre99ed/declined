@@ -168,7 +168,7 @@
     align-items: center;
     justify-content: center;
     border-radius: 50%;
-    background: var(--bg-app);
+    background: var(--wash, none) var(--bg-app);
   }
   .dt {
     flex: 1;

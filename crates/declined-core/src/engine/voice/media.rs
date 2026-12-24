@@ -1091,7 +1091,7 @@ mod tests {
     const ALPN: &[u8] = b"essai";
 
     async fn endpoint() -> Endpoint {
-        let b = Endpoint::builder(presets::Minimal).alpns(vec![ALPN.to_vec()]).relay_mode(RelayMode::Disabled).clear_address_lookup();
+        let b = Endpoint::builder(presets::Minimal).alpns(vec![ALPN.to_vec()]).relay_mode(RelayMode::Disabled).clear_address_lookup().clear_ip_transports().bind_addr((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
         b.transport_config(transport()).bind().await.unwrap()
     }
 

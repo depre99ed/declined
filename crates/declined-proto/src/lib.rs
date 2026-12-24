@@ -1,6 +1,7 @@
 //! Wire types shared by the app and the relay. No logic, no crypto primitives.
 //! Every top-level frame carries a version so formats can evolve.
 
+pub mod extra;
 pub mod mailbox;
 pub mod wire;
 

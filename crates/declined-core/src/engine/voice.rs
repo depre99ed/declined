@@ -75,6 +75,10 @@ pub struct Voice {
     pub closing: Vec<Net>,
     /// Dernier son joué par chacun.
     pub sounds_at: BTreeMap<Uid, Instant>,
+    /// Sons perso des autres, en mémoire seulement : (empreinte, octets).
+    pub heard: std::collections::VecDeque<(String, Arc<Vec<u8>>)>,
+    /// Son perso demandé à chacun, pas encore arrivé (un à la fois).
+    pub wanted: BTreeMap<Uid, super::sounds::Wanted>,
 }
 
 impl State {
@@ -219,6 +223,7 @@ impl State {
         }
         self.wake.notify_one();
         self.emit_call();
+        self.play_entrance();
         self.view_call().ok_or("appel".into())
     }
 

@@ -8,6 +8,7 @@ import { nav } from "./nav.svelte";
 import { onboarding } from "./onboarding.svelte";
 import { onDoor, onFriendRequest, onMessageForChime } from "./chime";
 import { cues } from "./cues.svelte";
+import { mySounds } from "./mySounds.svelte";
 import { drafts } from "./drafts";
 
 export interface ChannelMessages {
@@ -170,6 +171,7 @@ class CoreStore {
       if (Date.now() - me.createdAt < 60_000) forgetPreferences();
       this.pruneNav();
       await cues.load().catch(() => {}); // avant le son d'ouverture
+      await mySounds.load().catch(() => {});
       if (!this.ready) {
         onDoor(true);
         ui.micMuted = settings.micMuted;
@@ -188,6 +190,7 @@ class CoreStore {
   private clear() {
     this.ready = false;
     cues.clear();
+    mySounds.clear();
     void this.backend.journal({ on: false }).catch(() => {}); // le journal ne survit pas au verrouillage
     this.me = null;
     this.users = {};
@@ -213,6 +216,8 @@ class CoreStore {
   adopt(next: T.Settings, before = this.settings) {
     if (next.torEnabled && !before?.torEnabled && !next.hideTor) this.torHint = true;
     if (!next.torEnabled) this.torHint = false;
+    // Le cœur rend la liste sans interroger les relais : l'état déjà mesuré reste affiché.
+    next.relays = next.relays.map((r) => before?.relays.find((o) => o.url === r.url) ?? r);
     this.settings = next;
   }
 
@@ -411,6 +416,9 @@ class CoreStore {
 
   avatarUrl(userId: T.Id, serverId?: T.Id | null): string | undefined {
     if (this.asPersona(userId, serverId)) return monogramAvatar(this.displayName(userId, serverId));
+    // Photo propre à ce serveur.
+    const own = serverId ? this.member(serverId, userId)?.avatar?.url : undefined;
+    if (own) return own;
     if (this.isMe(userId)) return avatarOf(this.me);
     return avatarOf(this.users[userId]);
   }
@@ -446,6 +454,11 @@ class CoreStore {
   roleColor(serverId: T.Id | null | undefined, userId: T.Id): string | null {
     if (!serverId) return null;
     return this.memberRoles(serverId, userId).find((r) => r.color)?.color ?? null;
+  }
+  /** Seconde couleur du même rôle, s'il est en dégradé. */
+  roleColor2(serverId: T.Id | null | undefined, userId: T.Id): string | null {
+    if (!serverId) return null;
+    return this.memberRoles(serverId, userId).find((r) => r.color)?.color2 ?? null;
   }
 
   dm(id: T.Id | null | undefined): T.DmChannel | undefined {

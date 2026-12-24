@@ -11,7 +11,7 @@ import { ArrowDownUp, User, MessageCircle, Phone, UserX, Ban, IdCard, ShieldChec
 import ConfirmModal from "./components/ui/ConfirmModal.svelte";
 import ProfileModal from "./components/profile/ProfileModal.svelte";
 import VerifyModal from "./components/verify/VerifyModal.svelte";
-import { openBan, openCategorySettings, openChannelSettings, openCreateCategory, openCreateChannel, openKick, openNickname, openServerSettings, openTransfer } from "./open";
+import { openBan, openCategorySettings, openChannelSettings, openCreateCategory, openCreateChannel, openKick, openNickname, openServerProfile, openServerSettings, openTransfer } from "./open";
 import { placeChannel, siblings } from "./state/order.svelte";
 import { openWipe } from "./wipe";
 import { hideMenu } from "./privacy/actions";
@@ -281,7 +281,7 @@ export function serverHeaderMenu(s: T.Server): MenuItem[] {
     items.push({ label: "Créer une catégorie", icon: Folder, onclick: () => openCreateCategory(s.id) });
   }
   if (items.length) items.push({ kind: "separator" });
-  if (core.can(s.id, "CHANGE_NICKNAME")) items.push({ label: "Changer mon pseudo", icon: Pencil, onclick: () => openNickname(s.id, core.me!.userId) });
+  if (core.can(s.id, "CHANGE_NICKNAME")) items.push({ label: "Mon profil sur ce serveur", icon: Pencil, onclick: () => openServerProfile(s.id) });
   items.push(muteServerItem(s));
   items.push(...hideMenu(s.id, s.name, s.hidden));
   items.push({ label: "Effacer mes messages ici", icon: Eraser, danger: true, onclick: () => openWipe(s.id, `le serveur ${s.name}`) });

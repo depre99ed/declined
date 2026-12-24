@@ -90,3 +90,9 @@ export async function uploadSound(serverId: string, src: Source, a: { name: stri
   const path = await core.backend.stageFile({ name: "son.ogg", bytes });
   return core.backend.uploadSound({ serverId, name: a.name, path, emoji: a.emoji, volume: a.volume });
 }
+
+/** Ajoute à « Mes sons », gardés chez moi. */
+export async function uploadMySound(src: Source, a: { name: string; startMs: number; emoji: string | null; volume: number }) {
+  const path = await core.backend.stageFile({ name: "son.ogg", bytes: await encodeSound(cut(src, a.startMs)) });
+  return core.backend.addMySound({ name: a.name, path, emoji: a.emoji, volume: a.volume });
+}

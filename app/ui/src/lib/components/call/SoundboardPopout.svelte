@@ -2,9 +2,10 @@
 <script lang="ts">
   import { core } from "../../state/core.svelte";
   import { call } from "../../call/call.svelte";
-  import { board, BUILTIN, soundsOf, type BoardSound } from "../../call/soundboard.svelte";
+  import { board, BUILTIN, mineSounds, soundsOf, type BoardSound } from "../../call/soundboard.svelte";
+  import { addMySound } from "../sounds/pick";
   import { tooltip } from "../../actions/tooltip";
-  import { Pause, Search, Volume2, VolumeX } from "../../icons";
+  import { Pause, Plus, Search, Volume2, VolumeX } from "../../icons";
   import Slider from "../ui/Slider.svelte";
   import { openServerSettings } from "../../open";
 
@@ -13,6 +14,9 @@
   let volume = $state(core.settings?.soundboardVolume ?? 0.7);
   const server = $derived(call.server);
   const manage = $derived(!!server && core.can(server.id, "MANAGE_EXPRESSIONS"));
+  /** Sous une identité séparée, mes sons me trahiraient : le cœur ne les a d'ailleurs pas. */
+  const persona = $derived(!!server?.separateIdentity);
+  const mine = $derived(persona ? [] : mineSounds().filter((s) => s.name.toLowerCase().includes(q.trim().toLowerCase())));
   const groups = $derived(
     [
       { title: server?.name ?? "", sounds: soundsOf(server) },
@@ -24,6 +28,17 @@
   const hint = $derived(volume === 0 ? "Volume à 0 : tu n'entendras aucun son de la table." : null);
   const off = (s: BoardSound) => !!board.blocked || s.missing;
 </script>
+
+{#snippet cell(s: BoardSound)}
+  <div class="cell" class:off={off(s)} class:rest={board.resting}>
+    <button type="button" class="go" disabled={off(s)} aria-label="Jouer {s.name}" use:tooltip={s.missing ? "Ce son n'est pas encore arrivé" : null} onclick={() => board.play(s.id)}>
+      <span class="emoji" aria-hidden="true">{s.emoji}</span><span class="ellipsis">{s.name}</span>
+    </button>
+    <button type="button" class="pre" class:on={board.preview === s.id} disabled={s.missing} aria-label={board.preview === s.id ? "Arrêter l'écoute" : `Écouter ${s.name} sans l'envoyer`} use:tooltip={"Écouter pour toi seulement"} onclick={() => board.listen(s)}>
+      {#if board.preview === s.id}<Pause size={16} />{:else}<Volume2 size={16} />{/if}
+    </button>
+  </div>
+{/snippet}
 
 <div class="sb">
   <div class="head">
@@ -39,22 +54,26 @@
   </div>
   {#if board.blocked || hint}<p class="why" role="status">{board.blocked ?? hint}</p>{/if}
   <div class="list scroll">
+    {#if persona}
+      <p class="none-mine">Tes sons personnels ne sont pas proposés sous une identité séparée.</p>
+    {:else if !q.trim() || mine.length}
+      <div class="mine-head">
+        <h3>Mes sons</h3>
+        <button type="button" class="add-mine" onclick={addMySound}><Plus size={16} />Ajouter</button>
+      </div>
+      {#if mine.length}
+        <div class="grid">{#each mine as s (s.id)}{@render cell(s)}{/each}</div>
+      {:else}
+        <p class="none-mine">Aucun pour l'instant. Ajoute un MP3, un WAV ou un OGG.</p>
+      {/if}
+    {/if}
     {#each groups as g (g.title)}
       <h3 class="ellipsis">{g.title}</h3>
       <div class="grid">
-        {#each g.sounds as s (s.id)}
-          <div class="cell" class:off={off(s)} class:rest={board.resting}>
-            <button type="button" class="go" disabled={off(s)} aria-label="Jouer {s.name}" use:tooltip={s.missing ? "Ce son n'est pas encore arrivé" : null} onclick={() => board.play(s.id)}>
-              <span class="emoji" aria-hidden="true">{s.emoji}</span><span class="ellipsis">{s.name}</span>
-            </button>
-            <button type="button" class="pre" class:on={board.preview === s.id} disabled={s.missing} aria-label={board.preview === s.id ? "Arrêter l'écoute" : `Écouter ${s.name} sans l'envoyer`} use:tooltip={"Écouter pour toi seulement"} onclick={() => board.listen(s)}>
-              {#if board.preview === s.id}<Pause size={16} />{:else}<Volume2 size={16} />{/if}
-            </button>
-          </div>
-        {/each}
+        {#each g.sounds as s (s.id)}{@render cell(s)}{/each}
       </div>
     {:else}
-      <p class="none">Aucun son ne porte ce nom.</p>
+      {#if !mine.length}<p class="none">Aucun son ne porte ce nom.</p>{/if}
     {/each}
     {#if manage && !q && server && !server.sounds.length}
       <button type="button" class="add" onclick={() => openServerSettings(server.id, "sounds")}>Ajouter des sons à {server.name}</button>
@@ -209,6 +228,28 @@
   .none {
     padding: 32px 0;
     text-align: center;
+    font-size: var(--fs-14);
+    color: var(--text-muted);
+  }
+  .mine-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .add-mine {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 4px;
+    font-size: var(--fs-14);
+    font-weight: 500;
+    color: var(--link);
+  }
+  .add-mine:hover {
+    text-decoration: underline;
+  }
+  .none-mine {
+    margin-top: 4px;
     font-size: var(--fs-14);
     color: var(--text-muted);
   }

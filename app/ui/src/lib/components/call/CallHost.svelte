@@ -42,7 +42,7 @@
     if (!core.ready) return;
     return core.backend.subscribe((e) => {
       if (e.type === "call.incoming") call.ringIncoming(e.dmId, e.fromUserId);
-      else if (e.type === "voice.sound") board.onSound(e.channelId, e.userId, e.soundId);
+      else if (e.type === "voice.sound") board.onSound(e.channelId, e.userId, e.soundId, e.sound);
       // L'appelant a raccroché : la sonnerie s'arrête.
       else if (e.type === "voice.updated" && e.channelId === call.incoming?.dmId && !e.states.some((s) => !core.isMe(s.userId))) call.clearIncoming();
       else if (e.type === "app.phase" && e.phase !== "unlocked") call.clearIncoming();

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use declined_crypto::vault::{backup, duress, KdfParams, Stretched, Vault, VaultHeader};
 use declined_crypto::Secret;
+use declined_proto::extra::{parse_colour, NameLook, ServerProfile};
 use declined_proto::wire::*;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -669,7 +670,9 @@ impl App {
                 let plain = tokio::task::spawn_blocking(move || backup::import(&raw, &bp)).await.map_err(|e| Fail(e.to_string()))?.map_err(|_| Fail::from("wrong_password"))?;
                 let (mut b, rest): (Backup, &[u8]) = postcard::take_from_bytes(&plain).map_err(|_| Fail::from("Ce fichier de secours vient d'une version trop différente."))?;
                 // À la suite depuis la 1.0.4 : absents d'un fichier plus ancien.
-                let cues: Vec<(String, String, Vec<u8>)> = postcard::from_bytes(rest).unwrap_or_default();
+                let (cues, rest): (Vec<(String, String, Vec<u8>)>, &[u8]) = postcard::take_from_bytes(rest).unwrap_or((Vec::new(), &[]));
+                // Puis, depuis la 1.0.5, mes sons et le style de mon profil.
+                let mine: Personal = postcard::from_bytes(rest).unwrap_or_default();
                 let personas = std::mem::take(&mut b.personas);
                 self.create(new, Origin::Backup(Box::new(b))).await?;
                 self.restore_personas(personas).await?;
@@ -678,6 +681,20 @@ impl App {
                     let st = e.st.lock().await;
                     for (cue, name, bytes) in cues {
                         let _ = st.set_cue(&cue, &name, &bytes); // un son illisible n'empêche pas de retrouver son compte
+                    }
+                    for (id, s) in mine.sounds.into_iter().take(crate::engine::sounds::MAX_MY_SOUNDS) {
+                        if crate::engine::sounds::is_sound(&s.bytes) && crate::ids::valid_hex(&id, 64) {
+                            let _ = st.store.put_record("mysound", &id, &s);
+                        }
+                    }
+                }
+                {
+                    let e = self.engine()?;
+                    let mut st = e.st.lock().await;
+                    let extra = mine.extra.checked();
+                    if extra != st.my_extra {
+                        st.my_extra = extra;
+                        st.refresh_card()?;
                     }
                 }
                 return ok(self.engine()?.st.lock().await.view_me());
@@ -837,7 +854,11 @@ impl App {
                     b.personas.push(p.engine.st.lock().await.export(p.engine.device_secret, with)?);
                 }
                 let mut plain = postcard::to_allocvec(&b)?;
-                plain.extend(postcard::to_allocvec(&e.st.lock().await.cues()?)?);
+                {
+                    let st = e.st.lock().await;
+                    plain.extend(postcard::to_allocvec(&st.cues()?)?);
+                    plain.extend(postcard::to_allocvec(&Personal { sounds: st.my_sounds()?, extra: st.my_extra.clone() })?);
+                }
                 let kdf = self.kdf;
                 let sealed = tokio::task::spawn_blocking(move || backup::export_with_params(&plain, &pw, kdf)).await.map_err(|e| Fail(e.to_string()))??;
                 write_atomic(Path::new(&path), &sealed)?;
@@ -981,6 +1002,39 @@ impl App {
                 })?;
                 return ok(st.view_server(&id));
             }
+            // Mon profil dans un seul serveur (les versions d'avant la 1.0.5 n'en voient que le pseudo).
+            "setServerProfile" => {
+                let avatar = self.icon(&e, &a, "avatarPath", 320, 320).await?;
+                let banner = self.icon(&e, &a, "bannerPath", 1024, 512).await?;
+                let id: String = get(&a, "serverId")?;
+                let mut st = e.st.lock().await;
+                let me = st.me.clone();
+                let m = st.spaces.get(&id).filter(|s| !s.log.state().is_group).and_then(|s| s.log.state().members.get(&me)).ok_or(Fail::from("serveur introuvable"))?;
+                let nickname = patch::<String>(&a, "nickname")?.unwrap_or_else(|| m.nickname.clone()).map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+                let old = m.profile.clone();
+                let bytes = |h: Option<&String>| h.and_then(|h| hex::decode(h).ok()).and_then(|b| b.try_into().ok());
+                let mut p = ServerProfile {
+                    avatar: avatar.unwrap_or_else(|| bytes(old.as_ref().and_then(|p| p.avatar.as_ref()))),
+                    banner: banner.unwrap_or_else(|| bytes(old.as_ref().and_then(|p| p.banner.as_ref()))),
+                    bio: old.as_ref().and_then(|p| p.bio.clone()),
+                    theme: old.as_ref().and_then(|p| p.theme),
+                };
+                if let Some(v) = patch::<String>(&a, "bio")? {
+                    let v = v.map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+                    if v.as_ref().is_some_and(|v| v.chars().count() > 190 || !crate::ids::clean_text(&v.replace('\n', " "))) {
+                        return Err("Bio : 190 caractères au plus, sans caractère invisible.".into());
+                    }
+                    p.bio = v;
+                }
+                if let Some(v) = patch::<[String; 2]>(&a, "theme")? {
+                    p.theme = match v {
+                        None => None,
+                        Some(t) => Some([parse_colour(&t[0]).ok_or(Fail::from("Couleur invalide."))?, parse_colour(&t[1]).ok_or(Fail::from("Couleur invalide."))?]),
+                    };
+                }
+                st.server_op_with(&id, Op::SetNickname { user: me, nickname }, declined_proto::extra::tail(&p))?;
+                return ok(st.view_server(&id));
+            }
             "updateGroupDm" => {
                 let icon = self.icon(&e, &a, "iconPath", 256, 256).await?;
                 let id: String = get(&a, "dmId")?;
@@ -1003,6 +1057,13 @@ impl App {
                 let raw = sound_file(&e, &get::<String>(&a, "path")?).await?;
                 e.st.lock().await.set_cue(&cue, &name, &raw)?;
                 return DONE;
+            }
+            "addMySound" => {
+                let raw = sound_file(&e, &get::<String>(&a, "path")?).await?;
+                let bytes = tokio::task::spawn_blocking(move || crate::engine::sounds::clean(&raw)).await.map_err(|e| Fail(e.to_string()))??;
+                let name: String = get(&a, "name")?;
+                let id = e.st.lock().await.add_my_sound(&name, get(&a, "emoji")?, get(&a, "volume")?, bytes)?;
+                return Ok(json!(id));
             }
             "uploadSound" => {
                 let raw = sound_file(&e, &get::<String>(&a, "path")?).await?;
@@ -1087,8 +1148,35 @@ impl App {
             }
         }
         check_profile(&p)?;
-        if p != st.profile {
+        let mut x = st.my_extra.clone();
+        if let Some(s) = a.get("style").filter(|s| s.is_object()) {
+            if let Some(v) = patch::<NameLookView>(s, "nameLook")? {
+                x.name = match v {
+                    None => None,
+                    Some(v) => {
+                        let colors = v.colors.iter().map(|c| parse_colour(c)).collect::<Option<Vec<_>>>().ok_or(Fail::from("Couleur invalide."))?;
+                        let look = NameLook { font: v.font, effect: v.effect, colors };
+                        if !look.valid() {
+                            return Err("Style de pseudo invalide.".into());
+                        }
+                        // L'un remplace l'autre.
+                        p.style.name_style = None;
+                        Some(look)
+                    }
+                };
+            } else if patch::<String>(s, "nameStyle")?.flatten().is_some() {
+                x.name = None;
+            }
+            if let Some(v) = patch::<[String; 2]>(s, "theme")? {
+                x.theme = match v {
+                    None => None,
+                    Some(t) => Some([parse_colour(&t[0]).ok_or(Fail::from("Couleur invalide."))?, parse_colour(&t[1]).ok_or(Fail::from("Couleur invalide."))?]),
+                };
+            }
+        }
+        if p != st.profile || x != st.my_extra {
             st.profile = p;
+            st.my_extra = x;
             st.refresh_card()?;
         }
         st.emit_me();
@@ -1119,6 +1207,10 @@ impl App {
             s.input_volume = s.input_volume.clamp(0.0, 2.0);
             s.output_volume = s.output_volume.clamp(0.0, 2.0);
             s.soundboard_volume = s.soundboard_volume.clamp(0.0, 1.0);
+            s.entrance_sound = s.entrance_sound.filter(|h| crate::ids::valid_hex(h, 64));
+            if s.color_theme.to_string().len() > 2_000 {
+                s.color_theme = Value::Null;
+            }
             if s.voice_bitrate != 0 {
                 s.voice_bitrate = s.voice_bitrate.clamp(16_000, 128_000);
             }
@@ -1147,7 +1239,13 @@ impl App {
             if s.share_presence != old.share_presence || s.ghost_mode != old.ghost_mode {
                 st.broadcast_presence();
             }
-            (s.clone(), s.tor_enabled != old.tor_enabled || s.relay_calls != old.relay_calls || s.udp_port != old.udp_port)
+            if s.hide_name_styles != old.hide_name_styles {
+                let all: Vec<_> = st.contacts.keys().cloned().collect();
+                all.iter().for_each(|u| st.emit_user(u));
+            }
+            // La liste vit à part des réglages : sans elle, l'écran croirait qu'il n'y a plus de relais.
+            let shown = Settings { relays: st.relay_list(), ..s.clone() };
+            (shown, s.tor_enabled != old.tor_enabled || s.relay_calls != old.relay_calls || s.udp_port != old.udp_port)
         };
         self.remember_prefs(&s);
         if net_changed {
@@ -1198,6 +1296,20 @@ impl App {
                 DONE
             }
             "getSecurityStatus" => ok(self.security(st)),
+            // ---- mes sons (locaux : les autres ne les reçoivent que lorsque je les joue)
+            "listMySounds" => ok(st
+                .my_sounds()?
+                .into_iter()
+                .map(|(id, s)| MySoundView { url: format!("{}/s/{id}", crate::engine::view::BLOB_BASE), id, name: s.name, emoji: s.emoji, volume: s.volume })
+                .collect::<Vec<_>>()),
+            "updateMySound" => {
+                st.update_my_sound(&s("id")?, get(a, "name")?, patch(a, "emoji")?, get(a, "volume")?)?;
+                DONE
+            }
+            "deleteMySound" => {
+                st.delete_my_sound(&s("id")?)?;
+                DONE
+            }
             "listCueSounds" => {
                 use base64::Engine as _;
                 ok(st.cues()?.into_iter().map(|(cue, name, b)| CueSound { cue, name, data: base64::engine::general_purpose::STANDARD.encode(b) }).collect::<Vec<_>>())
@@ -1559,14 +1671,28 @@ impl App {
             }
             "updateRole" => {
                 let (sid, id) = (s("serverId")?, s("roleId")?);
-                st.server_op(&sid, Op::UpdateRole {
+                let mut color: Option<Option<String>> = patch(a, "color")?;
+                // Dégradé : la seconde couleur voyage à la suite. La changer seule reprend la première.
+                let extra = match patch::<String>(a, "color2")? {
+                    None => Vec::new(),
+                    Some(c2) => {
+                        if color.is_none() {
+                            let sp = st.spaces.get(&sid).ok_or(Fail::from("serveur introuvable"))?;
+                            color = Some(sp.log.state().roles.iter().find(|r| r.id == id).and_then(|r| r.color.clone()));
+                        }
+                        let color2 = c2.as_deref().filter(|c| !c.is_empty()).map(|c| declined_proto::extra::parse_colour(c).ok_or(Fail::from("Couleur invalide."))).transpose()?;
+                        declined_proto::extra::tail(&declined_proto::extra::RoleExtra { color2 })
+                    }
+                };
+                let kind = Op::UpdateRole {
                     id: id.clone(),
                     name: get(a, "name")?,
-                    color: patch(a, "color")?,
+                    color,
                     hoist: get(a, "hoist")?,
                     mentionable: get(a, "mentionable")?,
                     permissions: get::<Option<Vec<Permission>>>(a, "permissions")?.map(|p| perms_from_slice(&p)),
-                })?;
+                };
+                st.server_op_with(&sid, kind, extra)?;
                 ok(role(st, &sid, &id))
             }
             "deleteRole" => {
@@ -1904,6 +2030,13 @@ fn set_private(v: &mut Vec<crate::server_state::WireOverwrite>, sid: &str, me: &
 }
 
 /// Contenu d'un petit fichier son choisi dans l'appli.
+/// Ajouté à la suite du fichier de secours depuis la 1.0.5 (ignoré avant).
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Personal {
+    sounds: Vec<(String, crate::engine::sounds::MySound)>,
+    extra: declined_proto::extra::CardExtra,
+}
+
 async fn sound_file(e: &Engine, path: &str) -> Res<Vec<u8>> {
     let (_, src) = e.take_source(path)?;
     tokio::task::spawn_blocking(move || match src {

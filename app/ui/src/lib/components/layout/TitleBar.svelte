@@ -72,7 +72,7 @@
     display: grid;
     grid-template-columns: 1fr auto 1fr;
     align-items: center;
-    background: var(--bg-app);
+    background: var(--wash, none) var(--bg-app);
     color: var(--interactive-normal);
   }
   .left {

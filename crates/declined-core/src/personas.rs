@@ -371,6 +371,10 @@ impl App {
                     if old.share_presence != now.share_presence || old.ghost_mode != now.ghost_mode {
                         st.broadcast_presence();
                     }
+                    if old.hide_name_styles != now.hide_name_styles {
+                        let all: Vec<_> = st.contacts.keys().cloned().collect();
+                        all.iter().for_each(|u| st.emit_user(u));
+                    }
                 }
                 return Ok(Some(v));
             }

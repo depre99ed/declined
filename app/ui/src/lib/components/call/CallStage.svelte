@@ -116,7 +116,7 @@
     align-items: center;
     justify-content: center;
     padding: 15px 16px 66px;
-    background: var(--bg-app);
+    background: var(--wash, none) var(--bg-app);
     overflow: hidden;
   }
   /* Au-dessus de toute l'appli, qu'on cache : menus, fenêtres et messages, affichés à côté, restent visibles. */

@@ -3,9 +3,11 @@
 //! Un son reçu vient d'un inconnu possible. Il n'est accepté que sous une forme unique (Opus dans Ogg,
 //! réécrit par [`clean`]) : ni nom, ni date, ni réglage de volume caché, ni durée qui mente.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use declined_proto::wire::VoiceMsg;
+use declined_proto::wire::{AppPayload, AssetHash, VoiceMsg};
+use serde::{Deserialize, Serialize};
 
 use super::state::*;
 use super::voice::Peer;
@@ -175,7 +177,229 @@ pub fn clean_cue(cue: &str, b: &[u8]) -> Res<Vec<u8>> {
     if out.len() > MAX_CUE { Err("Ce son est trop lourd : 1 Mio au plus.".into()) } else { Ok(out) }
 }
 
+// ---------------------------------------------------------------- mes sons
+//
+// Ils restent chez moi (et dans mon fichier de secours). Les autres n'en reçoivent les octets que
+// lorsque je les joue dans un appel où ils sont, sur leur demande. Dans le réseau, un son perso est
+// `mine:<empreinte>:<volume>[:<emoji>]` (`entry:` pour un son d'entrée) dans le même message `Sound`
+// que les autres : une 1.0.4 ne le connaît pas et l'ignore.
+
+pub const MAX_MY_SOUNDS: usize = 48;
+/// Sons des autres gardés en mémoire (jamais sur le disque).
+const HEARD: usize = 24;
+/// Un son demandé qui arrive plus tard n'est plus joué : le moment est passé.
+const LATE: Duration = Duration::from_secs(8);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MySound {
+    pub name: String,
+    pub emoji: Option<String>,
+    pub volume: u8,
+    pub at: i64,
+    pub bytes: Vec<u8>,
+}
+
+/// Un son perso tel qu'il est annoncé.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Announce {
+    pub entry: bool,
+    pub hash: String,
+    pub volume: u8,
+    pub emoji: Option<String>,
+}
+
+/// Un son attendu de quelqu'un.
+pub struct Wanted {
+    what: Announce,
+    chan: String,
+    at: Instant,
+}
+
+/// Un emoji, pas du texte : affiché chez les autres.
+pub fn valid_emoji(e: &str) -> bool {
+    !e.is_empty() && e.len() <= 64 && e.chars().count() <= 16 && ids::clean_text(e) && !e.chars().any(|c| c.is_alphabetic() || c.is_whitespace() || c == ':')
+}
+
+impl Announce {
+    pub fn parse(id: &str) -> Option<Announce> {
+        let (entry, rest) = id.strip_prefix("mine:").map(|r| (false, r)).or_else(|| id.strip_prefix("entry:").map(|r| (true, r)))?;
+        let mut it = rest.splitn(3, ':');
+        let hash = it.next().filter(|h| ids::valid_hex(h, 64))?.to_string();
+        let volume = it.next()?.parse::<u8>().ok().filter(|v| *v <= 100)?;
+        let emoji = match it.next() {
+            None => None,
+            Some(e) => Some(Some(e).filter(|e| valid_emoji(e))?.to_string()),
+        };
+        Some(Announce { entry, hash, volume, emoji })
+    }
+
+    fn write(&self) -> String {
+        let kind = if self.entry { "entry" } else { "mine" };
+        let emoji = self.emoji.as_ref().map(|e| format!(":{e}")).unwrap_or_default();
+        format!("{kind}:{}:{}{emoji}", self.hash, self.volume)
+    }
+
+    fn heard(&self) -> HeardSound {
+        HeardSound { url: format!("{}/s/{}", super::view::BLOB_BASE, self.hash), emoji: self.emoji.clone(), volume: self.volume, entry: self.entry }
+    }
+}
+
+fn sound_name(name: &str) -> Res<String> {
+    let name: String = name.trim().chars().take(32).collect();
+    if name.is_empty() || !ids::clean_text(&name) {
+        return Err("Donne un nom à ce son.".into());
+    }
+    Ok(name)
+}
+
+fn sound_emoji(e: Option<String>) -> Res<Option<String>> {
+    match e.filter(|e| !e.is_empty()) {
+        Some(e) if !valid_emoji(&e) => Err("Choisis un emoji standard.".into()),
+        e => Ok(e),
+    }
+}
+
 impl State {
+    pub fn my_sounds(&self) -> Res<Vec<(String, MySound)>> {
+        let mut v = self.store.list_records::<MySound>("mysound")?;
+        v.sort_by(|a, b| (a.1.at, &a.0).cmp(&(b.1.at, &b.0)));
+        Ok(v)
+    }
+
+    pub fn my_sound(&self, id: &str) -> Option<MySound> {
+        ids::valid_hex(id, 64).then(|| self.store.get_record("mysound", id).ok().flatten()).flatten()
+    }
+
+    /// `bytes` : sortie de [`clean`]. Renvoie l'identifiant du son (son empreinte).
+    pub fn add_my_sound(&mut self, name: &str, emoji: Option<String>, volume: u8, bytes: Vec<u8>) -> Res<String> {
+        if !is_sound(&bytes) {
+            return Err("Ce fichier audio n'est pas lisible.".into());
+        }
+        let (name, emoji) = (sound_name(name)?, sound_emoji(emoji)?);
+        let id = hex::encode(blake3::hash(&bytes).as_bytes());
+        if self.my_sound(&id).is_some() {
+            return Err("Ce son est déjà dans tes sons.".into());
+        }
+        if self.my_sounds()?.len() >= MAX_MY_SOUNDS {
+            return Err("48 sons au plus : supprimes-en un d'abord.".into());
+        }
+        self.store.put_record("mysound", &id, &MySound { name, emoji, volume: volume.min(100), at: now_ms(), bytes })?;
+        Ok(id)
+    }
+
+    pub fn update_my_sound(&mut self, id: &str, name: Option<String>, emoji: Option<Option<String>>, volume: Option<u8>) -> Res<()> {
+        let mut s = self.my_sound(id).ok_or(Fail::from("Ce son n'existe plus."))?;
+        if let Some(n) = name {
+            s.name = sound_name(&n)?;
+        }
+        if let Some(e) = emoji {
+            s.emoji = sound_emoji(e)?;
+        }
+        if let Some(v) = volume {
+            s.volume = v.min(100);
+        }
+        Ok(self.store.put_record("mysound", id, &s)?)
+    }
+
+    pub fn delete_my_sound(&mut self, id: &str) -> Res<()> {
+        if !ids::valid_hex(id, 64) {
+            return Err("Ce son n'existe plus.".into());
+        }
+        self.store.delete_record("mysound", id)?;
+        if self.settings.entrance_sound.as_deref() == Some(id) {
+            self.settings.entrance_sound = None;
+            self.store.put("settings", &serde_json::to_string(&self.settings)?)?;
+        }
+        self.need_compact = true;
+        Ok(())
+    }
+
+    /// Les octets d'un son perso : le mien, ou celui d'un autre gardé en mémoire.
+    pub fn sound_bytes(&self, id: &str) -> Option<Vec<u8>> {
+        self.voice.heard.iter().find(|(h, _)| h == id).map(|(_, b)| b.to_vec()).or_else(|| self.my_sound(id).map(|s| s.bytes))
+    }
+
+    /// Un son perso demandé par quelqu'un de mon appel, et par personne d'autre.
+    pub fn serve_my_sound(&self, to: &str, h: &AssetHash) -> Option<Vec<u8>> {
+        self.call_peers().iter().any(|u| u == to).then(|| self.my_sound(&hex::encode(h)).map(|s| s.bytes)).flatten()
+    }
+
+    /// Octets reçus : est-ce un son que j'attendais de cette personne ?
+    pub fn sound_arrived(&mut self, from: &str, h: &AssetHash, bytes: &[u8]) -> bool {
+        let hx = hex::encode(h);
+        if self.voice.wanted.get(from).is_none_or(|w| w.what.hash != hx) {
+            return false;
+        }
+        let w = self.voice.wanted.remove(from).expect("présent");
+        if !is_sound(bytes) {
+            return true;
+        }
+        self.voice.heard.retain(|(k, _)| *k != hx);
+        self.voice.heard.push_back((hx, Arc::new(bytes.to_vec())));
+        while self.voice.heard.len() > HEARD {
+            self.voice.heard.pop_front();
+        }
+        if w.at.elapsed() < LATE && self.voice.mine.as_ref().is_some_and(|m| m.chan == w.chan) && self.voice.rooms.get(&w.chan).is_some_and(|r| r.contains_key(from)) {
+            self.emit_sound(&w.chan, from, &w.what);
+        }
+        true
+    }
+
+    fn emit_sound(&self, chan: &str, user: &str, a: &Announce) {
+        let id = format!("mine:{}", a.hash);
+        self.emit(CoreEvent::SoundPlayed { channel_id: chan.into(), user_id: user.into(), sound_id: id, sound: Some(a.heard()) });
+    }
+
+    /// Joue un de mes sons dans l'appel en cours. `entry` : mon son d'entrée.
+    fn play_mine(&mut self, id: &str, entry: bool) -> Res<()> {
+        let m = self.voice.mine.as_ref().ok_or(Fail::from("Rejoins un appel pour jouer un son."))?;
+        let (chan, space, peer) = (m.chan.clone(), m.space.clone(), m.me.clone());
+        let me = self.me.clone();
+        // Une identité séparée n'a pas mes sons : les y jouer la relierait à moi.
+        let s = self.my_sound(id).ok_or(Fail::from("Ce son n'est pas disponible dans cet appel."))?;
+        if !self.may_play(&me, &chan, &peer) {
+            return Err("Réactive ton micro et ton casque pour jouer un son.".into());
+        }
+        if !self.sound_turn(&me, MY_GAP) {
+            return Ok(());
+        }
+        let a = Announce { entry, hash: id.into(), volume: s.volume, emoji: s.emoji };
+        for u in self.call_peers() {
+            self.voice_send(&u, &chan, &space, VoiceMsg::Sound { id: a.write() });
+        }
+        self.emit_sound(&chan, &me, &a);
+        Ok(())
+    }
+
+    /// J'entre dans un salon vocal de serveur : mon son d'entrée, si j'en ai choisi un.
+    pub fn play_entrance(&mut self) {
+        let Some(id) = self.settings.entrance_sound.clone() else { return };
+        if self.settings.mic_muted || self.settings.deafened || self.voice.mine.as_ref().is_none_or(|m| !m.space.starts_with('s')) {
+            return;
+        }
+        if let Err(e) = self.play_mine(&id, true) {
+            tracing::debug!("son d'entrée : {e}");
+        }
+    }
+
+    /// Quelqu'un joue un de ses sons : je le demande si je ne l'ai pas.
+    fn on_personal(&mut self, from: &str, chan: &str, a: Announce) {
+        if a.entry && !self.settings.hear_entry_sounds {
+            return;
+        }
+        let Some(p) = self.voice.rooms.get(chan).and_then(|r| r.get(from)).cloned() else { return };
+        if !self.may_play(from, chan, &p) || !self.sound_turn(from, GAP) {
+            return;
+        }
+        if self.sound_bytes(&a.hash).is_some() {
+            self.voice.wanted.remove(from);
+            return self.emit_sound(chan, from, &a);
+        }
+        let Some(h) = hex::decode(&a.hash).ok().and_then(|h| h.try_into().ok()) else { return };
+        self.voice.wanted.insert(from.into(), Wanted { what: a, chan: chan.into(), at: Instant::now() });
+        self.enqueue(from, &AppPayload::AssetRequest(vec![h]), false, None);
+    }
+
     /// (son, nom du fichier choisi, contenu)
     pub fn cues(&self) -> Res<Vec<(String, String, Vec<u8>)>> {
         Ok(self.store.list_records::<(String, Vec<u8>)>("cue")?.into_iter().map(|(c, (n, b))| (c, n, b)).collect())
@@ -208,6 +432,9 @@ impl State {
     }
 
     pub fn play_sound(&mut self, id: &str) -> Res<()> {
+        if let Some(mine) = id.strip_prefix("mine:") {
+            return self.play_mine(mine, false);
+        }
         let m = self.voice.mine.as_ref().ok_or(Fail::from("Rejoins un appel pour jouer un son."))?;
         let (chan, space, peer) = (m.chan.clone(), m.space.clone(), m.me.clone());
         let me = self.me.clone();
@@ -223,7 +450,7 @@ impl State {
         for u in self.call_peers() {
             self.voice_send(&u, &chan, &space, VoiceMsg::Sound { id: id.into() });
         }
-        self.emit(CoreEvent::SoundPlayed { channel_id: chan, user_id: me, sound_id: id.into() });
+        self.emit(CoreEvent::SoundPlayed { channel_id: chan, user_id: me, sound_id: id.into(), sound: None });
         Ok(())
     }
 
@@ -231,9 +458,12 @@ impl State {
     pub fn on_sound(&mut self, from: &str, chan: &str, id: &str) {
         let Some(m) = self.voice.mine.as_ref().filter(|m| m.chan == chan) else { return };
         let space = m.space.clone();
+        if let Some(a) = Announce::parse(id) {
+            return self.on_personal(from, chan, a);
+        }
         let Some(p) = self.voice.rooms.get(chan).and_then(|r| r.get(from)).cloned() else { return };
         if self.may_play(from, chan, &p) && self.knows_sound(&space, id) && self.sound_turn(from, GAP) {
-            self.emit(CoreEvent::SoundPlayed { channel_id: chan.into(), user_id: from.into(), sound_id: id.into() });
+            self.emit(CoreEvent::SoundPlayed { channel_id: chan.into(), user_id: from.into(), sound_id: id.into(), sound: None });
         }
     }
 }

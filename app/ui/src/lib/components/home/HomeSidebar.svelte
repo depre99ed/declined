@@ -107,7 +107,7 @@
     padding: 0 8px;
   }
   :global([data-theme="dark"]) .search {
-    background: var(--bg-app);
+    background: var(--wash, none) var(--bg-app);
     border-color: transparent;
     color: var(--text-muted);
   }

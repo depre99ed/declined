@@ -13,6 +13,7 @@
   import { GROUPS } from "./privacyOptions";
   import MicTest from "./MicTest.svelte";
   import NoiseTest from "./NoiseTest.svelte";
+  import MySounds from "./MySounds.svelte";
 
   const s = $derived(core.settings!);
   const calls = GROUPS.find((g) => g.id === "appels")!;
@@ -90,6 +91,10 @@
     {#key s.inputDeviceId}<MicTest />{/key}
     <p class="note">Le son du test reste dans l'appli : il n'est ni enregistré, ni envoyé.</p>
   </div>
+</Section>
+
+<Section id="sons" title="Mes sons" text="Ta table de sons personnelle, jouable dans tout appel : privé, groupe ou salon vocal. Elle reste sur ton PC ; les autres reçoivent un son seulement quand tu le joues avec eux. Une identité séparée n'y a pas accès.">
+  <MySounds />
 </Section>
 
 <Section id="traitement" title="Traitement du son">

@@ -7,6 +7,8 @@
   import DecorImage from "../../decor/DecorImage.svelte";
   import { worn } from "../../decor/style.svelte";
   import EmojiGlyph from "../chat/EmojiGlyph.svelte";
+  import { isAnimated, still } from "../../actions/still";
+  import { motion } from "../../decor/motion.svelte";
 
   let {
     seed,
@@ -40,7 +42,7 @@
 </script>
 
 <div class="head" style:--bh="{bannerH}px" style:--as="{avatarSize}px">
-  <div class="banner" style:background={color}>{#if art}<DecorImage decor={art} width={bannerH > 150 ? 600 : 340} {play} fit="cover" />{:else if banner}<img src={banner} alt="" />{/if}</div>
+  <div class="banner" style:background={color}>{#if art}<DecorImage decor={art} width={bannerH > 150 ? 600 : 340} {play} fit="cover" />{:else if banner}{#if isAnimated(banner) && (!motion.allowed || play === "never")}<canvas use:still={banner} width="680" height={bannerH * 2}></canvas>{:else}<img src={banner} alt="" />{/if}{/if}</div>
   {#if actions}<div class="actions">{@render actions()}</div>{/if}
   <div class="avatar">
     <Avatar src={avatar} {decor} {play} size={avatarSize} {status} alt="" />
@@ -66,7 +68,8 @@
   .banner {
     overflow: hidden;
   }
-  .banner img {
+  .banner img,
+  .banner canvas {
     width: 100%;
     height: 100%;
     object-fit: cover;

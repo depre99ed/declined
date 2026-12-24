@@ -202,7 +202,7 @@
     justify-content: center;
     border: 3px solid var(--bg-elevated);
     border-radius: 18px;
-    background: var(--bg-app);
+    background: var(--wash, none) var(--bg-app);
     font-size: var(--fs-16);
     font-weight: 500;
     overflow: hidden;

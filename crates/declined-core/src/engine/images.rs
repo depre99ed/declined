@@ -45,7 +45,7 @@ pub fn mime_of(bytes: &[u8]) -> Option<&'static str> {
     })
 }
 
-fn is_animated(bytes: &[u8]) -> bool {
+pub fn is_animated(bytes: &[u8]) -> bool {
     let has = |n: &[u8]| bytes.windows(n.len()).take(4096).any(|w| w == n);
     match mime_of(bytes) {
         Some("image/gif") => true,

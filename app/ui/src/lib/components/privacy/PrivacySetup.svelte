@@ -215,7 +215,7 @@
     bottom: -56px;
     padding: 16px 0 24px;
     margin-top: 16px;
-    background: var(--bg-app);
+    background: var(--wash, none) var(--bg-app);
     border-top: 1px solid var(--line);
   }
   .actions :global(.ghost:first-child) {

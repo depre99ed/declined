@@ -36,7 +36,7 @@
     width: var(--members-w);
     padding: 0 8px 16px;
     border-left: 1px solid var(--line);
-    background: var(--bg-sidebar);
+    background: var(--wash, none) var(--bg-sidebar);
   }
   h3 {
     padding: 24px 8px 8px;

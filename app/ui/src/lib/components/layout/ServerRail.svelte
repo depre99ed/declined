@@ -217,7 +217,7 @@
     flex: none;
     width: var(--rail-w);
     padding-bottom: calc(var(--userpanel-h) + 16px);
-    background: var(--bg-app);
+    background: var(--wash, none) var(--bg-app);
   }
   .rail::-webkit-scrollbar {
     width: 0;

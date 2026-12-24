@@ -82,6 +82,19 @@ pub struct ProfileStyle {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub banner: Option<String>,
     pub custom: std::collections::BTreeMap<Id, BlobRef>,
+    /// Pseudo composé à la main : il remplace `name_style`.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub name_look: Option<NameLookView>,
+    /// Couleurs principale et d'accent de la carte de profil.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub theme: Option<[String; 2]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NameLookView {
+    pub font: u8,
+    pub effect: u8,
+    pub colors: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -348,6 +361,9 @@ pub struct Role {
     pub id: Id,
     pub name: String,
     pub color: Option<String>,
+    /// Seconde couleur d'un dégradé.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub color2: Option<String>,
     pub hoist: bool,
     pub mentionable: bool,
     pub position: i32,
@@ -422,6 +438,15 @@ pub struct Member {
     pub nickname: Option<String>,
     pub role_ids: Vec<Id>,
     pub joined_at: Millis,
+    /// Profil propre à ce serveur.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub avatar: Option<BlobRef>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub banner: Option<BlobRef>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub bio: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub theme: Option<[String; 2]>,
     /// Fin de l'exclusion temporaire en cours.
     pub timeout_until: Option<Millis>,
 }
@@ -890,6 +915,14 @@ pub struct Settings {
     pub offline_file_max_mb: u32,
     pub rest_in_background: bool,
     pub animations: bool,
+    /// Un de mes sons, joué quand j'entre dans un salon vocal (`None` : aucun).
+    pub entrance_sound: Option<String>,
+    /// Entendre les sons d'entrée des autres.
+    pub hear_entry_sounds: bool,
+    /// Voir les pseudos des autres sans leur style.
+    pub hide_name_styles: bool,
+    /// Couleurs de l'appli choisies ici (`null` : le noir d'origine). Lu par l'interface seulement.
+    pub color_theme: serde_json::Value,
 }
 
 impl Default for Settings {
@@ -962,8 +995,34 @@ impl Default for Settings {
             offline_file_max_mb: 1024,
             rest_in_background: true,
             animations: true,
+            entrance_sound: None,
+            hear_entry_sounds: true,
+            hide_name_styles: false,
+            color_theme: serde_json::Value::Null,
         }
     }
+}
+
+/// Un son perso joué dans l'appel : où le lire, et comment.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeardSound {
+    pub url: String,
+    pub emoji: Option<String>,
+    pub volume: u8,
+    /// Son d'entrée.
+    pub entry: bool,
+}
+
+/// Un de mes sons, tel que l'interface le liste.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MySoundView {
+    pub id: String,
+    pub name: String,
+    pub emoji: Option<String>,
+    pub volume: u8,
+    pub url: String,
 }
 
 /// Son de l'appli remplacé par un fichier de la personne (Ogg Opus, en base64).
@@ -1023,7 +1082,7 @@ pub enum CoreEvent {
     CallIncoming { dm_id: Id, from_user_id: Id },
     /// Quelqu'un (ou moi) joue un son dans mon appel.
     #[serde(rename = "voice.sound", rename_all = "camelCase")]
-    SoundPlayed { channel_id: Id, user_id: Id, sound_id: Id },
+    SoundPlayed { channel_id: Id, user_id: Id, sound_id: Id, #[serde(skip_serializing_if = "Option::is_none")] sound: Option<HeardSound> },
     #[serde(rename = "transfer.progress", rename_all = "camelCase")]
     TransferProgress { attachment_id: Id, progress: f32, state: TransferState },
     /// Conversations cachées montrées ou refermées : tout relire.

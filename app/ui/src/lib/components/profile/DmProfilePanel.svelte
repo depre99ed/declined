@@ -1,6 +1,7 @@
 <!-- Panneau de profil d'un MP (340 px, capture 15). -->
 <script lang="ts">
   import { avatarOf } from "../../util/avatar";
+  import { themeStyle } from "./theme";
   import ProfileEffect from "../../decor/ProfileEffect.svelte";
   import StyledName from "../../decor/StyledName.svelte";
   import HomonymNotice from "../user/HomonymNotice.svelte";
@@ -30,9 +31,9 @@
   }
 </script>
 
-<aside class="panel scroll-thin" aria-label="Profil de {user.displayName}" style:--card-bg="var(--bg-modal)" data-decor-hover>
+<aside class="panel scroll-thin" aria-label="Profil de {user.displayName}" class:themed={!!user.style.theme} style="--card-bg:var(--bg-modal);{themeStyle(user.style.theme)}" data-decor-hover>
   <ProfileEffect decor={user.style} play="intro" />
-  <ProfileHeader seed={user.username} avatar={avatarOf(user)} banner={user.banner?.url} bannerColor={user.bannerColor} decor={user.style} play="hover" status={user.status} customStatus={user.customStatus} bannerH={120}>
+  <ProfileHeader seed={user.username} avatar={avatarOf(user)} banner={user.banner?.url} bannerColor={user.bannerColor ?? user.style.theme?.[0]} decor={user.style} play="hover" status={user.status} customStatus={user.customStatus} bannerH={120}>
     {#snippet actions()}
       <button type="button" aria-label="Plus" use:tooltip={{ text: "Plus", side: "bottom" }} onclick={(e) => ui.openContextMenu(e, userMenuItems(user.userId), "Plus")}><Ellipsis size={18} /></button>
     {/snippet}

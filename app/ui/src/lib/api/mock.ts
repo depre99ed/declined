@@ -58,6 +58,10 @@ export class MockBackend implements Backend {
     inputVolume: 1,
     outputVolume: 1,
     soundboardVolume: 0.7,
+    entranceSound: null,
+    hearEntrySounds: true,
+    hideNameStyles: false,
+    colorTheme: null,
     recentEmojis: [],
     screenPreviews: false,
     micMuted: false,
@@ -371,6 +375,8 @@ export class MockBackend implements Backend {
     if (avatarPath !== undefined) this.me.avatar = avatarPath ? this.imageRef(avatarPath) : undefined;
     if (bannerPath !== undefined) this.me.banner = bannerPath ? this.imageRef(bannerPath) : undefined;
     if (style) {
+      if (style.nameLook) delete this.me.style.nameStyle;
+      else if (style.nameStyle) delete this.me.style.nameLook;
       const next = this.me.style as unknown as Record<string, unknown>;
       for (const [k, v] of Object.entries(style)) {
         if (v === null) delete next[k];
@@ -963,6 +969,38 @@ export class MockBackend implements Backend {
     s.sounds = s.sounds.filter((x) => x.id !== a.soundId);
     this.emitServer(s);
   }
+  private mine: T.MySound[] = [];
+  async listMySounds(): Promise<T.MySound[]> {
+    return clone(this.mine);
+  }
+  async addMySound(a: { name: string; path: string; emoji: string | null; volume: number }): Promise<T.Id> {
+    await latency();
+    const id = newId("mine");
+    this.mine.push({ id, name: a.name, emoji: a.emoji, volume: a.volume, url: this.imageRef(a.path).url });
+    return id;
+  }
+  async updateMySound(a: { id: T.Id; name?: string; emoji?: string | null; volume?: number }): Promise<void> {
+    const s = this.mine.find((x) => x.id === a.id) ?? fail("Ce son n'existe plus.");
+    if (a.name !== undefined) s.name = a.name;
+    if (a.emoji !== undefined) s.emoji = a.emoji;
+    if (a.volume !== undefined) s.volume = a.volume;
+  }
+  async deleteMySound(a: { id: T.Id }): Promise<void> {
+    this.mine = this.mine.filter((x) => x.id !== a.id);
+    if (this.settings.entranceSound === a.id) this.settings.entranceSound = null;
+  }
+  async setServerProfile(a: Parameters<Backend["setServerProfile"]>[0]): Promise<T.Server> {
+    await latency();
+    const s = this.server(a.serverId);
+    const m = s.members.find((x) => x.userId === ME_ID) ?? fail("serveur introuvable");
+    if (a.nickname !== undefined) m.nickname = a.nickname || undefined;
+    if (a.avatarPath !== undefined) m.avatar = a.avatarPath ? this.imageRef(a.avatarPath) : undefined;
+    if (a.bannerPath !== undefined) m.banner = a.bannerPath ? this.imageRef(a.bannerPath) : undefined;
+    if (a.bio !== undefined) m.bio = a.bio || undefined;
+    if (a.theme !== undefined) m.theme = a.theme ?? undefined;
+    this.emitServer(s);
+    return clone(s);
+  }
   private soundAt = 0;
   async playSound(a: { soundId: T.Id }): Promise<void> {
     if (!this.call) fail("Rejoins un appel pour jouer un son.");
@@ -970,7 +1008,8 @@ export class MockBackend implements Backend {
     if (!me || me.selfMute || me.selfDeaf || me.serverMute) fail("Réactive ton micro et ton casque pour jouer un son.");
     if (Date.now() - this.soundAt < 1200) return;
     this.soundAt = Date.now();
-    this.emit({ type: "voice.sound", channelId: this.call.channelId, userId: ME_ID, soundId: a.soundId });
+    const own = this.mine.find((x) => "mine:" + x.id === a.soundId);
+    this.emit({ type: "voice.sound", channelId: this.call.channelId, userId: ME_ID, soundId: a.soundId, sound: own && { url: own.url, emoji: own.emoji, volume: own.volume, entry: false } });
   }
 
   // ---------- Sondages ----------

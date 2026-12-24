@@ -102,6 +102,7 @@ export const GROUPS: { title?: string; pages: PageDef[] }[] = [
         component: VoicePage,
         sections: [
           { id: "voix", label: "Voix", keywords: "micro haut-parleur volume test casque" },
+          { id: "sons", label: "Mes sons", keywords: "table de sons soundboard ajouter entrée klaxon mp3" },
           { id: "traitement", label: "Traitement du son", keywords: "bruit suppression écho annulation" },
           { id: "prive", label: "Confidentialité des appels", keywords: "débit constant relais adresse ip homelab voix modifiée grave aiguë neutre anonyme" },
           { id: "mode", label: "Mode de saisie", keywords: "appuyer pour parler push to talk touche" },
@@ -114,7 +115,8 @@ export const GROUPS: { title?: string; pages: PageDef[] }[] = [
         icon: Palette,
         component: AppearancePage,
         sections: [
-          { id: "theme", label: "Thème", keywords: "noir sombre couleur" },
+          { id: "theme", label: "Thème", keywords: "noir sombre couleur dégradé créer personnaliser" },
+          { id: "pseudos", label: "Styles des pseudos", keywords: "couleur police effet masquer des autres" },
           { id: "texte", label: "Taille du texte", keywords: "police agrandir zoom" },
           { id: "messages", label: "Messages", keywords: "compact confort affichage" },
         ],

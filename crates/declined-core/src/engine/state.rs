@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use declined_crypto::{DeviceKeyPair, Fingerprint, HybridSignature, IdentityKeyPair, IdentityPublic, LeaseGrant, LeaseKey, PrekeyBundle, Session};
+use declined_proto::extra::CardExtra;
 use declined_proto::wire::*;
 use declined_proto::{decode, encode};
 use serde::{Deserialize, Serialize};
@@ -95,6 +96,8 @@ pub struct ContactRec {
 pub struct Contact {
     pub rec: ContactRec,
     pub card: Card,
+    /// Ce que sa carte dit en plus (style du pseudo, thème), depuis la 1.0.5.
+    pub extra: CardExtra,
     pub identity: IdentityPublic,
     pub node: NodeId,
     pub online: bool,
@@ -114,6 +117,7 @@ impl Contact {
         Ok(Contact {
             node: bundle.cert.node_id,
             identity: bundle.identity,
+            extra: declined_proto::extra::after::<Card, CardExtra>(&rec.card.body).unwrap_or_default().checked(),
             card,
             rec,
             online: false,
@@ -319,6 +323,8 @@ pub struct State {
     pub profile: Profile,
     pub card_rev: u64,
     pub my_card: Signed,
+    /// Mon style de pseudo et mon thème de profil.
+    pub my_extra: CardExtra,
     pub status: Status,
     pub custom: Option<CustomStatus>,
     pub settings: Settings,
@@ -340,6 +346,8 @@ pub struct State {
     pub invites: BTreeMap<[u8; 16], InviteRec>,
     pub invite_waiters: HashMap<[u8; 16], InviteWaiter>,
     pub assets: HashSet<AssetHash>,
+    /// Celles qui bougent (GIF, APNG, WebP animé) : l'interface les fige hors survol.
+    pub animated: HashSet<AssetHash>,
     pub outbox: BTreeMap<Uid, VecDeque<OutItem>>,
     pub out_seq: u64,
     /// Personnes dont la file a bougé ; `wake` réveille l'acheminement.
@@ -445,10 +453,14 @@ impl State {
             relays: self.relays.iter().map(|r| r.desc.clone()).filter(|r| r.len() <= 400).take(3).collect(),
             direct: self.direct.iter().filter(|r| r.len() <= 400).take(4).cloned().collect(),
         };
-        let body = encode(&card)?;
+        let mut body = encode(&card)?;
+        if self.my_extra != CardExtra::default() {
+            body.extend(declined_proto::extra::tail(&self.my_extra));
+        }
         let sig = self.identity.sign_with_context(CARD_CONTEXT, &body).as_bytes().to_vec();
         self.my_card = Signed { body, sig };
         self.store.put("profile", &self.profile)?;
+        self.store.put("profile_extra", &self.my_extra)?;
         self.store.put("card", &(self.card_rev, &self.my_card))?;
         for uid in self.everyone() {
             self.greet(&uid);
@@ -980,6 +992,9 @@ impl State {
         if self.assets.insert(h) {
             self.store.put_record("asset", &hex::encode(h), bytes)?;
         }
+        if super::images::is_animated(bytes) {
+            self.animated.insert(h);
+        }
         Ok(h)
     }
 
@@ -1071,7 +1086,8 @@ impl State {
         if s.body.len() > MAX_SERVER_OP {
             return None;
         }
-        let mut op: ServerOp = decode(&s.body).ok()?;
+        let (mut op, rest): (ServerOp, &[u8]) = postcard::take_from_bytes(&s.body).ok()?;
+        op.extra = rest.to_vec();
         op.id = ids::derive('o', "serveur", &[space.as_bytes(), &s.body]);
         if op.kind.is_genesis() && space_id(&op.kind, &s.body) != space {
             return None;

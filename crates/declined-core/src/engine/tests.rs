@@ -12,17 +12,17 @@ use serde_json::{json, Value};
 use crate::app::App;
 use crate::model::CoreEvent;
 
-const PW: &str = "un mot de passe";
+pub(super) const PW: &str = "un mot de passe";
 
-struct Pc {
-    app: Arc<App>,
-    dir: tempfile::TempDir,
-    id: String,
+pub(super) struct Pc {
+    pub(super) app: Arc<App>,
+    pub(super) dir: tempfile::TempDir,
+    pub(super) id: String,
     events: Arc<Mutex<Vec<Value>>>,
 }
 
 impl Pc {
-    async fn bare() -> Pc {
+    pub(super) async fn bare() -> Pc {
         let dir = tempfile::tempdir().unwrap();
         let app = Arc::new(App::open_with(dir.path().into(), "test", BuildProof::default(), KdfParams::MINIMUM).await.unwrap());
         let events = Arc::new(Mutex::new(Vec::new()));
@@ -39,18 +39,29 @@ impl Pc {
         Pc { app, dir, id: String::new(), events }
     }
 
-    async fn new(name: &str) -> Pc {
-        let mut p = Pc::bare().await;
+    pub(super) async fn new(name: &str) -> Pc {
+        Pc::bare().await.named(name).await
+    }
+
+    /// Tout son trafic passe par ce proxy local, comme avec Tor.
+    pub(super) async fn behind(name: &str, proxy: &str) -> Pc {
+        let p = Pc::bare().await;
+        p.app.set_tor_proxy(Some(proxy.into()));
+        p.named(name).await
+    }
+
+    async fn named(mut self, name: &str) -> Pc {
+        let p = &mut self;
         let me = p.call("createIdentity", json!({ "username": name, "displayName": name.to_uppercase(), "password": PW })).await;
         p.id = me["userId"].as_str().unwrap().into();
-        p
+        self
     }
 
     async fn try_call(&self, m: &str, a: Value) -> Result<Value, String> {
         self.app.dispatch(m, a).await.map_err(|e| e.0)
     }
 
-    async fn call(&self, m: &str, a: Value) -> Value {
+    pub(super) async fn call(&self, m: &str, a: Value) -> Value {
         self.try_call(m, a).await.unwrap_or_else(|e| panic!("{m} : {e}"))
     }
 
@@ -59,7 +70,7 @@ impl Pc {
         self.call("listMessages", json!({ "channelId": chan, "limit": 100, "notices": true })).await["messages"].as_array().unwrap().clone()
     }
 
-    async fn messages(&self, chan: &str) -> Vec<Value> {
+    pub(super) async fn messages(&self, chan: &str) -> Vec<Value> {
         match self.try_call("listMessages", json!({ "channelId": chan, "limit": 100 })).await {
             Ok(v) => v["messages"].as_array().unwrap().clone(),
             Err(_) => Vec::new(),
@@ -72,24 +83,24 @@ impl Pc {
         all.as_array().unwrap().iter().flat_map(|s| s["channels"].as_array().unwrap().clone()).find(|c| c["id"] == id).unwrap_or(Value::Null)
     }
 
-    async fn texts(&self, chan: &str) -> Vec<String> {
+    pub(super) async fn texts(&self, chan: &str) -> Vec<String> {
         self.messages(chan).await.iter().map(|m| m["content"].as_str().unwrap().into()).collect()
     }
 
-    async fn say(&self, chan: &str, text: &str) -> String {
+    pub(super) async fn say(&self, chan: &str, text: &str) -> String {
         self.call("sendMessage", json!({ "channelId": chan, "content": text, "filePaths": [] })).await["id"].as_str().unwrap().into()
     }
 
-    async fn user(&self, id: &str) -> Value {
+    pub(super) async fn user(&self, id: &str) -> Value {
         self.try_call("getUser", json!({ "userId": id })).await.unwrap_or(Value::Null)
     }
 
-    fn saw(&self, f: impl Fn(&Value) -> bool) -> bool {
+    pub(super) fn saw(&self, f: impl Fn(&Value) -> bool) -> bool {
         self.events.lock().unwrap().iter().any(f)
     }
 }
 
-async fn until<F: Future<Output = bool>>(what: &str, f: impl Fn() -> F) {
+pub(super) async fn until<F: Future<Output = bool>>(what: &str, f: impl Fn() -> F) {
     let t = Instant::now();
     while !f().await {
         assert!(t.elapsed() < Duration::from_secs(40), "délai dépassé : {what}");
@@ -97,7 +108,7 @@ async fn until<F: Future<Output = bool>>(what: &str, f: impl Fn() -> F) {
     }
 }
 
-async fn befriend(a: &Pc, b: &Pc) -> String {
+pub(super) async fn befriend(a: &Pc, b: &Pc) -> String {
     let inv = a.call("createFriendInvite", json!({ "maxUses": 1, "expiresInSeconds": 600 })).await;
     let code = inv["code"].clone();
     let p = b.call("previewInvite", json!({ "code": code })).await;
@@ -425,14 +436,14 @@ async fn voice_frames_reach_the_other_side_only_while_present() {
 
 // ---------------------------------------------------------------- avec un relais
 
-struct Relay {
-    run: RunningRelay,
+pub(super) struct Relay {
+    pub(super) run: RunningRelay,
     _dir: tempfile::TempDir,
 }
 
 const T0: u64 = 1_900_000_000;
 
-async fn relay() -> Relay {
+pub(super) async fn relay() -> Relay {
     let dir = tempfile::tempdir().unwrap();
     let mut c = Config::local_test(dir.path().to_path_buf());
     c.limits.relay_client_rx_kib_per_second = 0;
@@ -441,7 +452,7 @@ async fn relay() -> Relay {
 }
 
 impl Relay {
-    fn ticket(&self) -> String {
+    pub(super) fn ticket(&self) -> String {
         let code = MailboxService::create_pairing_code(self.run.service.data_dir(), T0, 15).unwrap();
         format!("{}{}#{}#{}", declined_relay::common::TICKET_PREFIX, self.run.public_url, self.run.endpoint.id().to_z32(), code)
     }
@@ -522,6 +533,32 @@ async fn changing_a_setting_keeps_the_relay_listed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn overlay_settings_are_bounded_and_hidden_when_locked_or_ghost() {
+    let a = Pc::new("alice").await;
+    assert!(a.app.allows_overlay());
+    let s = a.call("updateSettings", json!({ "patch": { "overlayCorner": "milieu", "overlaySize": "énorme", "overlayOpacity": 9 } })).await;
+    assert_eq!(s["overlayCorner"], "top-left");
+    assert_eq!(s["overlaySize"], "medium");
+    assert_eq!(s["overlayOpacity"], 1.0);
+    let s = a.call("updateSettings", json!({ "patch": { "overlayCorner": "bottom-right", "overlayOpacity": 0 } })).await;
+    assert_eq!(s["overlayCorner"], "bottom-right");
+    assert!((s["overlayOpacity"].as_f64().unwrap() - 0.2).abs() < 1e-6);
+    a.call("setGhostMode", json!({ "on": true })).await;
+    assert!(!a.app.allows_overlay(), "jamais en mode fantôme");
+    a.call("setGhostMode", json!({ "on": false })).await;
+    a.app.lock().await.unwrap();
+    assert!(!a.app.allows_overlay(), "jamais verrouillée");
+}
+
+/// Des réglages écrits avant l'affichage en jeu se relisent avec les valeurs par défaut.
+#[test]
+fn old_settings_get_the_overlay_defaults() {
+    let s: crate::model::Settings = serde_json::from_value(json!({ "theme": "black", "inconnu": 1 })).unwrap();
+    assert!(s.overlay_enabled && !s.overlay_speaking_only);
+    assert_eq!((s.overlay_corner.as_str(), s.overlay_size.as_str()), ("top-left", "medium"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn mailbox_keeps_messages_for_the_absent() {
     let r = relay().await;
     let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
@@ -592,7 +629,7 @@ async fn panic_reaches_the_absent_through_the_mailbox() {
     until("effacé", || async { b.texts(&dm).await.is_empty() }).await;
 }
 
-fn walk(d: &std::path::Path) -> Vec<std::path::PathBuf> {
+pub(super) fn walk(d: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut v = Vec::new();
     for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
         if e.path().is_dir() { v.extend(walk(&e.path())) } else { v.push(e.path()) }
@@ -1029,4 +1066,161 @@ async fn a_newcomer_is_online_and_replies_ping() {
     let inbox = b.call("listMentions", json!({})).await;
     assert_eq!(inbox.as_array().unwrap().len(), 1);
     assert_eq!(inbox[0]["content"], "en prévenant");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stickers_mine_and_the_servers() {
+    let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
+    let dm = befriend(&a, &b).await;
+    let png = a.dir.path().join("chat.png");
+    image::RgbaImage::from_pixel(900, 600, image::Rgba([30, 160, 90, 255])).save(&png).unwrap();
+    let mine = a.call("addMySticker", json!({ "name": "  Chat  ", "path": png.to_str().unwrap() })).await;
+    assert!(a.try_call("addMySticker", json!({ "name": "Encore", "path": png.to_str().unwrap() })).await.is_err(), "doublon");
+    assert_eq!(a.call("listMyStickers", json!({})).await[0]["name"], "Chat");
+    let app = a.app.clone();
+    let url = format!("/k/{}", mine.as_str().unwrap());
+    let blob = tokio::task::spawn_blocking(move || app.read_blob(&url, None).unwrap()).await.unwrap();
+    assert_eq!(blob.mime, "image/png");
+
+    // Envoyé : un message ordinaire, avec l'image et son nom.
+    let m = a.call("sendSticker", json!({ "channelId": dm, "stickerId": mine })).await;
+    assert_eq!((m["sticker"]["name"].as_str(), m["content"].as_str(), m["attachments"][0]["width"].as_u64()), (Some("Chat"), Some(""), Some(320)));
+    until("reçu", || async { b.messages(&dm).await.last().is_some_and(|m| m["sticker"]["name"] == "Chat" && m["attachments"][0]["state"] == "available") }).await;
+    assert_eq!(b.call("listMedia", json!({ "channelId": dm })).await["items"], json!([]), "pas dans l'album");
+    let att = b.messages(&dm).await[0]["attachments"][0]["id"].clone();
+    b.call("keepSticker", json!({ "attachmentId": att, "name": "Chat d'Alice" })).await;
+    assert_eq!(b.call("listMyStickers", json!({})).await[0]["name"], "Chat d'Alice");
+    let r = b.call("sendMessage", json!({ "channelId": dm, "content": "ha", "replyTo": m["id"], "filePaths": [] })).await;
+    assert_eq!(r["replyTo"]["excerpt"], "Autocollant");
+
+    // Ceux du serveur : même permission que les emojis, et le journal le dit.
+    let s = a.call("createServer", json!({ "name": "Atelier", "template": "default" })).await;
+    let sid = s["id"].as_str().unwrap().to_string();
+    let chan = text_channel(&s, "text");
+    join(&a, &b, &sid).await;
+    assert!(b.try_call("uploadSticker", json!({ "serverId": sid, "name": "Non", "path": "staged:rien" })).await.is_err());
+    let small = b.dir.path().join("b.png");
+    image::RgbaImage::from_pixel(64, 64, image::Rgba([1, 2, 3, 255])).save(&small).unwrap();
+    assert!(b.try_call("uploadSticker", json!({ "serverId": sid, "name": "Non", "path": small.to_str().unwrap() })).await.is_err(), "sans le droit");
+    let st = a.call("uploadSticker", json!({ "serverId": sid, "name": "Bien joué !", "path": png.to_str().unwrap() })).await;
+    assert_eq!(st["name"], "Bien joué !");
+    let server = |v: Value| v.as_array().unwrap().iter().find(|x| x["id"] == sid.as_str()).cloned().unwrap_or(Value::Null);
+    until("chez bob", || async {
+        let s = server(b.call("listServers", json!({})).await);
+        s["stickers"].as_array().is_some_and(|x| x.len() == 1) && s["emojis"].as_array().is_some_and(Vec::is_empty)
+    })
+    .await;
+    until("image arrivée", || async { b.try_call("sendSticker", json!({ "channelId": chan, "stickerId": st["id"], "fromServerId": sid })).await.is_ok() }).await;
+    until("posté", || async { a.messages(&chan).await.last().is_some_and(|m| m["sticker"]["name"] == "Bien joué !") }).await;
+    let log = a.call("listAuditLog", json!({ "serverId": sid, "offset": 0, "limit": 50 })).await;
+    assert!(log["entries"].as_array().unwrap().iter().any(|e| e["action"] == "sticker_create" && e["targetName"] == "Bien joué !"), "{log}");
+    a.call("deleteEmoji", json!({ "serverId": sid, "emojiId": st["id"] })).await;
+    until("retiré", || async { server(b.call("listServers", json!({})).await)["stickers"].as_array().is_some_and(Vec::is_empty) }).await;
+
+    // Le fichier de secours les emporte.
+    let file = b.dir.path().join("secours.declined-backup");
+    let had = a.call("listMyStickers", json!({})).await;
+    a.call("exportBackup", json!({ "path": file.to_str().unwrap(), "backupPassword": "autre mot de passe", "includeMessages": false })).await;
+    a.call("lock", json!({})).await;
+    let n = Pc::bare().await;
+    n.call("importBackup", json!({ "path": file.to_str().unwrap(), "backupPassword": "autre mot de passe", "newPassword": PW })).await;
+    assert_eq!(n.call("listMyStickers", json!({})).await, had);
+    n.call("deleteMySticker", json!({ "id": mine })).await;
+    assert_eq!(n.call("listMyStickers", json!({})).await, json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forum_channels_are_threads_started_by_a_message() {
+    let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
+    let s = a.call("createServer", json!({ "name": "Atelier", "template": "default" })).await;
+    let sid = s["id"].as_str().unwrap().to_string();
+    join(&a, &b, &sid).await;
+    befriend(&a, &b).await;
+    let f = a.call("createChannel", json!({ "serverId": sid, "name": "Entraide", "kind": "text", "private": false, "forum": true, "tags": [{ "name": "Aide" }, { "name": " Idée " }] })).await;
+    let fid = f["id"].as_str().unwrap().to_string();
+    assert_eq!((f["forum"].as_bool(), f["forumTags"][1]["name"].as_str()), (Some(true), Some("Idée")));
+    let (aide, idee) = (f["forumTags"][0]["id"].as_u64().unwrap(), f["forumTags"][1]["id"].as_u64().unwrap());
+    assert!(a.try_call("createChannel", json!({ "serverId": sid, "name": "x", "kind": "text", "private": false, "forum": true, "tags": [{ "name": "a" }, { "name": "A" }] })).await.is_err());
+    until("forum chez bob", || async { b.channel(&fid).await["forum"] == true }).await;
+
+    let post = |title: &str, content: &str, tags: Vec<u64>| json!({ "channelId": fid, "title": title, "content": content, "filePaths": [], "tags": tags });
+    for bad in [post("", "x", vec![]), post("Titre", "  ", vec![]), post("Titre", "x", vec![99]), post(&"t".repeat(101), "x", vec![]), post("a\u{202e}b", "x", vec![])] {
+        assert!(b.try_call("createForumPost", bad).await.is_err());
+    }
+    let thread = b.call("createForumPost", post(" Ma question ", "Comment on fait ?", vec![idee])).await;
+    let thread = thread.as_str().unwrap().to_string();
+    until("sujet chez alice", || async {
+        let l = a.call("listForumPosts", json!({ "channelId": fid })).await;
+        l.as_array().unwrap().len() == 1 && l[0]["title"] == "Ma question" && l[0]["excerpt"] == "Comment on fait ?" && l[0]["unread"] == true
+    })
+    .await;
+    let l = a.call("listForumPosts", json!({ "channelId": fid })).await;
+    assert_eq!((l[0]["threadId"].as_str(), l[0]["authorId"].as_str(), l[0]["replies"].as_u64(), &l[0]["tags"]), (Some(thread.as_str()), Some(b.id.as_str()), Some(0), &json!([idee])));
+
+    // On répond dans le fil, et le premier message s'épingle comme un autre.
+    a.say(&thread, "Comme ça.").await;
+    a.call("pinMessage", json!({ "channelId": fid, "messageId": l[0]["rootMessageId"] })).await;
+    until("réponse", || async {
+        let l = b.call("listForumPosts", json!({ "channelId": fid })).await;
+        l[0]["replies"] == 1 && l[0]["pinned"] == true && l[0]["unread"] == true
+    })
+    .await;
+
+    // Étiquettes : un numéro retiré ne ressert pas, et il faut gérer les salons.
+    assert!(b.try_call("updateChannel", json!({ "channelId": fid, "tags": [] })).await.is_err());
+    let u = a.call("updateChannel", json!({ "channelId": fid, "tags": [{ "id": aide, "name": "Aide !" }, { "id": null, "name": "Autre" }] })).await;
+    assert_eq!((u["forumTags"][0]["id"].as_u64(), u["forumTags"][1]["id"].as_u64()), (Some(aide), Some(idee + 1)));
+    // Un changement sans étiquettes n'y touche pas.
+    let u = a.call("updateChannel", json!({ "channelId": fid, "topic": "Règles" })).await;
+    assert_eq!(u["forumTags"].as_array().unwrap().len(), 2);
+
+    // Sans le droit d'écrire ou de créer des fils, pas de sujet.
+    a.call("updateChannel", json!({ "channelId": fid, "overwrites": [{ "targetId": sid, "targetKind": "role", "allow": [], "deny": ["CREATE_THREADS"] }] })).await;
+    until("droit retiré", || async { !b.channel(&fid).await["myPermissions"].as_array().unwrap().contains(&json!("CREATE_THREADS")) }).await;
+    assert!(b.try_call("createForumPost", post("Encore", "x", vec![])).await.is_err());
+    // Mode lent entre deux sujets, comme entre deux messages.
+    a.call("updateChannel", json!({ "channelId": fid, "overwrites": [], "slowmodeSeconds": 120 })).await;
+    until("mode lent", || async { b.channel(&fid).await["slowmodeSeconds"] == 120 && b.channel(&fid).await["myPermissions"].as_array().unwrap().contains(&json!("CREATE_THREADS")) }).await;
+    assert!(b.try_call("createForumPost", post("Encore", "x", vec![])).await.unwrap_err().contains("Mode lent"));
+
+    // Une version plus ancienne : un salon texte, ses messages et ses fils.
+    assert_eq!(a.channel(&fid).await["kind"], "text");
+    assert!(a.texts(&fid).await.contains(&"Comment on fait ?".to_string()));
+    assert_eq!(a.call("listThreads", json!({ "channelId": fid })).await[0]["name"], "Ma question");
+}
+
+/// Par les commandes de l'interface : fichier choisi puis supprimé, secours sans les messages,
+/// restauration, ouverture.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_capsule_follows_the_backup_and_opens_on_the_new_pc() {
+    let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
+    let dm = befriend(&a, &b).await;
+    let png = a.dir.path().join("souvenir.png");
+    image::RgbaImage::from_pixel(32, 32, image::Rgba([10, 120, 30, 255])).save(&png).unwrap();
+    let opens = crate::engine::state::now_ms() + 3_600_000;
+    let card = a.call("createCapsule", json!({ "channelId": dm, "content": "ouvre-moi", "filePaths": [png.to_str().unwrap()], "opensAt": opens, "dateLabel": "demain" })).await;
+    let card = card["id"].as_str().unwrap().to_string();
+    std::fs::remove_file(&png).unwrap();
+    assert!(a.try_call("editMessage", json!({ "channelId": dm, "messageId": card, "content": "non" })).await.is_err());
+    until("carte reçue", || async { b.messages(&dm).await.len() == 1 }).await;
+    assert_eq!(b.call("listMedia", json!({ "channelId": dm })).await["items"], json!([]));
+
+    let file = b.dir.path().join("secours.declined-backup");
+    a.call("exportBackup", json!({ "path": file.to_str().unwrap(), "backupPassword": "autre mot de passe", "includeMessages": false })).await;
+    a.call("lock", json!({})).await;
+    let mut n = Pc::bare().await;
+    n.id = n.call("importBackup", json!({ "path": file.to_str().unwrap(), "backupPassword": "autre mot de passe", "newPassword": PW })).await["userId"].as_str().unwrap().into();
+    let shown = n.messages(&dm).await;
+    assert_eq!((shown.len(), shown[0]["capsule"]["content"].as_str()), (1, Some("ouvre-moi")));
+    until("alerte", || async { b.user(&a.id).await["keyChanged"] == true }).await;
+    b.call("reverifyUser", json!({ "userId": a.id, "wordsConfirmed": true })).await;
+
+    let engine = n.app.media_engine().unwrap();
+    engine.st.lock().await.open_due_capsules(opens);
+    until("contenu et fichier chez bob", || async {
+        let m = b.messages(&dm).await;
+        m.len() == 2 && m[1]["content"] == "ouvre-moi" && m[1]["attachments"][0]["state"] == "available"
+    })
+    .await;
+    assert_eq!(b.call("listMedia", json!({ "channelId": dm, "limit": 10 })).await["items"][0]["messageId"], b.messages(&dm).await[1]["id"]);
 }

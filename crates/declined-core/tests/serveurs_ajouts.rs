@@ -64,7 +64,7 @@ impl Pc {
     }
     /// Message fabriqué par une appli modifiée : date et état du serveur au choix.
     fn forge(&self, scope: &Scope, at: i64, srv: u64, kind: MsgOpKind) -> Signed {
-        let op = MsgOp { id: String::new(), salt: declined_crypto::random_id(), lamport: 50, author: self.id(), at, srv, kind };
+        let op = MsgOp { id: String::new(), salt: declined_crypto::random_id(), lamport: 50, author: self.id(), at, srv, kind, extra: Default::default() };
         let mut p = Vec::new();
         for s in [&scope.space, &scope.chan] {
             p.extend_from_slice(&(s.len() as u32).to_le_bytes());

@@ -13,6 +13,7 @@ mod capture;
 mod clipboard;
 mod dialogs;
 mod firewall;
+mod overlay;
 mod ptt;
 mod sealer;
 mod tor;
@@ -166,6 +167,7 @@ fn tor_set_bridges(handle: AppHandle, text: String) -> Result<usize, String> {
 /// Windows garde les notifications dans un fichier : on retire les nôtres dès qu'elles ne servent plus.
 /// Verrouillé, effacé ou fermé : ni nom dans les notifications de Windows, ni texte copié depuis l'appli.
 pub(crate) fn leave_no_trace(app: &AppHandle) {
+    overlay::clear();
     clear_notifications(app);
     clipboard::clear_ours();
 }
@@ -337,6 +339,10 @@ fn forward(app: &AppHandle, ev: CoreEvent) {
         }
         return;
     }
+    // Fin d'appel : l'affichage en jeu part, même si l'interface ne répond plus.
+    if matches!(ev, CoreEvent::CallUpdated { call: None }) {
+        overlay::clear();
+    }
     let _ = app.emit("core-event", &ev);
 }
 
@@ -455,6 +461,10 @@ pub fn run() {
             background::tray(&handle)?;
 
             ptt::watch(handle.clone(), core.clone());
+            // Essais automatisés : rien ne doit apparaître à l'écran de la personne.
+            if !discreet() {
+                overlay::start(core.clone());
+            }
 
             *core.sealer.lock().unwrap() = Some(Arc::new(sealer::seal));
             core.can_hide_tor.store(tor::bridges(&handle)["program"] == true, std::sync::atomic::Ordering::Relaxed);
@@ -489,7 +499,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![background::idle_ms, rest::rest, journal::journal, core, stage_file, pick_files, clipboard_files, copy_text, pick_save, update_check, update_install, firewall_status, firewall_allow, tor_status, tor_bridges, tor_set_bridges, media_send, media_subscribe, capture::capture_sources, capture::capture_start, capture::capture_quality, capture::capture_stop])
+        .invoke_handler(tauri::generate_handler![background::idle_ms, rest::rest, journal::journal, core, stage_file, pick_files, clipboard_files, copy_text, pick_save, update_check, update_install, firewall_status, firewall_allow, tor_status, tor_bridges, tor_set_bridges, media_send, media_subscribe, capture::capture_sources, capture::capture_start, capture::capture_quality, capture::capture_stop, overlay::overlay_update, overlay::overlay_avatar])
         .run(context())
         .expect("erreur au lancement de l'appli");
 }

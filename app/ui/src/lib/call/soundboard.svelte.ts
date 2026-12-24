@@ -36,8 +36,8 @@ export const mineSounds = (): BoardSound[] => mySounds.list.map((s) => ({ id: `m
 export const soundsOf = (s: T.Server | undefined): BoardSound[] =>
   [...(s?.sounds ?? [])].sort((a, b) => a.createdAt - b.createdAt).map((x) => ({ id: x.id, name: x.name, emoji: x.emoji ?? NOTE, volume: x.volume / 100, url: x.audio?.url, missing: !x.audio }));
 
-/** Un son par seconde et par personne ; le cœur le vérifie aussi. */
-const GAP = 1200;
+/** Sons superposés par personne : au-delà, le plus ancien s'arrête. Le cœur limite aussi les rafales. */
+const LAYERS = 8;
 const MARK_MS = 2500;
 
 class Soundboard {
@@ -45,9 +45,7 @@ class Soundboard {
   marks = $state<Record<T.Id, { emoji: string; name: string; n: number }>>({});
   /** Écoute en cours, avant l'envoi. */
   preview = $state<T.Id | null>(null);
-  /** Je viens d'en jouer un. */
-  resting = $state(false);
-  private playing = new Map<string, () => void>();
+  private playing = new Map<string, (() => void)[]>();
   private n = 0;
 
   find(id: T.Id, server = call.server): BoardSound | undefined {
@@ -65,10 +63,8 @@ class Soundboard {
   }
 
   async play(id: T.Id) {
-    if (this.resting || this.blocked) return;
+    if (this.blocked) return;
     this.stop("écoute");
-    this.resting = true;
-    setTimeout(() => (this.resting = false), GAP);
     try {
       await core.backend.playSound({ soundId: id });
     } catch (e) {
@@ -97,17 +93,21 @@ class Soundboard {
     this.start("écoute", s, true);
   }
 
-  /** Un seul son à la fois par personne : le suivant coupe le précédent. */
+  /** Les sons d'une même personne se superposent ; une écoute remplace la précédente. */
   private start(who: string, s: BoardSound, preview = false) {
-    this.stop(who);
+    if (preview) this.stop(who);
     const set = core.settings;
     const gain = Math.min(1, set?.soundboardVolume ?? 0) * Math.min(1, s.volume) * Math.min(1, set?.outputVolume ?? 1);
     if (!gain || s.missing) return;
     if (preview) this.preview = s.id;
     let stop = () => {};
     const ended = () => {
-      if (this.playing.get(who) !== stop) return;
-      this.playing.delete(who);
+      const l = this.playing.get(who);
+      if (!l?.includes(stop)) return;
+      this.playing.set(
+        who,
+        l.filter((x) => x !== stop),
+      );
       if (preview) this.preview = null;
     };
     try {
@@ -128,14 +128,16 @@ class Soundboard {
     } catch {
       return; // aucune sortie audio : la marque sur la vignette suffit
     }
-    this.playing.set(who, stop);
+    const l = [...(this.playing.get(who) ?? []), stop];
+    while (l.length > LAYERS) l.shift()?.();
+    this.playing.set(who, l);
   }
 
   private stop(who: string) {
-    const stop = this.playing.get(who);
+    const all = this.playing.get(who) ?? [];
     this.playing.delete(who);
     if (who === "écoute") this.preview = null;
-    stop?.();
+    for (const stop of all) stop();
   }
 
   /** Fin de l'appel, verrouillage. */

@@ -17,6 +17,7 @@
   import NoWriteNotice from "./NoWriteNotice.svelte";
   import TypingIndicator from "./TypingIndicator.svelte";
   import ThreadPanel from "./ThreadPanel.svelte";
+  import ForumView from "../forum/ForumView.svelte";
   import SearchPanel from "./SearchPanel.svelte";
   import MemberList from "../server/MemberList.svelte";
   import GroupMembers from "./GroupMembers.svelte";
@@ -49,6 +50,9 @@
   const blocked = $derived(other?.relationship === "blocked");
   const keyChanged = $derived(!!other?.keyChanged);
   let cooldown = $state(0);
+  const forum = $derived(!thread && !!liveChannel?.forum);
+  /** Sujet ouvert en grand, à la place de la liste (qui garde sa recherche et son tri). */
+  const topic = $derived(forum && nav.openThread && core.threads[nav.openThread]?.parentChannelId === channelId ? nav.openThread : null);
 
   const rightPanel = $derived.by(() => {
     if (nav.searchOpen) return "search";
@@ -90,6 +94,14 @@
 {#if liveDm}<DmCallPanel dm={liveDm} />{/if}
 
 <div class="content">
+  {#if forum && server && liveChannel}
+    <ForumView channel={liveChannel} serverId={server.id} hidden={!!topic} />
+    {#if topic}
+      {#key topic}
+        <ThreadPanel threadId={topic} {server} full />
+      {/key}
+    {/if}
+  {:else}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <section class="chat" aria-label="Conversation {name}" ondragenter={dragenter} ondragover={(e) => dragging && e.preventDefault()} ondragleave={dragleave} ondrop={drop}>
     {#if other?.ghost && !liveDm?.isRequest && !blocked}<GhostBanner user={other} />{/if}
@@ -156,10 +168,11 @@
       </div>
     {/if}
   </section>
+  {/if}
 
   {#if rightPanel === "search"}
     <SearchPanel {server} dm={liveDm} />
-  {:else if rightPanel === "thread" && nav.openThread}
+  {:else if rightPanel === "thread" && nav.openThread && !topic}
     {#key nav.openThread}
       <ThreadPanel threadId={nav.openThread} {server} />
     {/key}

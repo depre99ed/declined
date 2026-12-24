@@ -111,9 +111,8 @@ impl Engine {
     /// Tor vient d'être prêt (ou de revenir) : on oublie les échecs d'avant et on réessaie tout de suite,
     /// au lieu d'attendre la fin des délais.
     pub async fn network_ready(&self) {
-        self.backoff.lock().unwrap().clear();
         self.net().endpoint().network_change().await;
-        self.wake.notify_one();
+        self.look_again();
     }
 
     /// Accès à mes relais pour une identité séparée : un jeton à elle, sinon il la relierait à moi.

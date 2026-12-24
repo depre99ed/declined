@@ -332,6 +332,7 @@ impl State {
             self.enqueue(&u, &AppPayload::Wipe(bytes.clone()), true, None);
         }
         let me = self.me.clone();
+        self.drop_capsules(|r| r.space == space);
         self.wipe_user(&me, now_ms(), Some(space));
         Ok(())
     }
@@ -357,6 +358,7 @@ impl State {
 
     /// Toutes les quelques secondes : éphémères, baux échus, mémoire.
     pub fn housekeeping(&mut self) {
+        self.tell_who_cannot_hear();
         self.settle_timeouts();
         if self.clock_is_wrong() {
             if !std::mem::replace(&mut self.clock_warned, true) {
@@ -372,6 +374,7 @@ impl State {
             let _ = self.store.put("clock", &now);
         }
         self.finish_once(false);
+        self.drop_orphan_capsules();
         self.end_mutes(now);
         self.drop_unsent_votes(now);
         let chans: Vec<(String, String)> = self.logs.keys().filter_map(|c| Some((c.clone(), self.chans.get(c)?.space.clone()))).collect();
@@ -472,6 +475,7 @@ impl State {
     pub fn export(&self, device_secret: [u8; 32], with_messages: bool) -> Res<Backup> {
         let mut messages = Vec::new();
         let mut chans = self.chans.clone();
+        let mut card_digests = Vec::new();
         if with_messages {
             for chan in self.chans.keys() {
                 for row in self.store.load_channel_ops(chan)? {
@@ -486,11 +490,33 @@ impl State {
                     messages.push((chan.clone(), row.op_id.clone(), encode(&op)?, author, row.lease));
                 }
             }
+        } else {
+            // Sans les messages, la carte d'une capsule en attente part quand même : sinon elle
+            // passerait pour supprimée et la capsule serait jetée.
+            for (id, c) in &self.capsules {
+                let Some(row) = self.store.load_channel_op(&c.chan, id)? else { continue };
+                let Some(op) = self.open_op(&row) else { continue };
+                let at = decode::<MsgOp>(&op.body)?.at;
+                messages.push((c.chan.clone(), id.clone(), encode(&op)?, self.me.clone(), None));
+                card_digests.push((c.chan.clone(), id.clone(), at));
+            }
         }
         let mut assets = Vec::new();
         for h in &self.assets {
             if let Some(b) = self.store.get_record::<Vec<u8>>("asset", &hex::encode(h))? {
                 assets.push(b);
+            }
+        }
+        // Sans les messages, les résumés mentiraient : on ne garde que la structure (et les cartes
+        // des capsules qui attendent).
+        if !with_messages {
+            for r in chans.values_mut() {
+                *r = ChanRec { space: std::mem::take(&mut r.space), parent: r.parent.take(), joined: r.joined, ..Default::default() };
+            }
+            for (chan, id, at) in card_digests {
+                if let Some(r) = chans.get_mut(&chan) {
+                    r.toggle(&id, at, true);
+                }
             }
         }
         Ok(Backup {
@@ -508,11 +534,7 @@ impl State {
             spaces: self.spaces.iter().map(|(i, s)| (i.clone(), s.rec.clone(), self.server_ops_signed(i))).collect(),
             assets,
             decorations: self.store.list_records::<(String, String)>("decoration")?.into_iter().map(|(i, (k, n))| (i, k, n)).collect(),
-            // Sans les messages, les résumés mentiraient : on ne garde que la structure.
-            chans: chans
-                .iter()
-                .map(|(c, r)| (c.clone(), if with_messages { r.clone() } else { ChanRec { space: r.space.clone(), parent: r.parent.clone(), joined: r.joined, ..Default::default() } }))
-                .collect(),
+            chans: chans.into_iter().collect(),
             leases: if with_messages { self.leases.iter().map(|(i, l)| (i.clone(), l.clone())).collect() } else { Vec::new() },
             wiped: self.wiped.iter().map(|(k, v)| (k.clone(), *v)).collect(),
             messages,

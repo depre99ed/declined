@@ -32,7 +32,7 @@ export function canThread(m: T.Message, ctx: ChatCtx) {
 }
 
 /** Un message à lecture unique, un sondage ou un vocal ne se modifie pas. */
-export const editable = (m: T.Message) => m.kind === "default" && !m.once && !m.poll && !m.attachments.some((a) => a.voice);
+export const editable = (m: T.Message) => m.kind === "default" && !m.once && !m.poll && !m.capsule && !m.attachments.some((a) => a.voice);
 
 export async function deleteMessage(m: T.Message, skipConfirm = false) {
   if (skipConfirm) {
@@ -87,7 +87,7 @@ export function messageMenu(m: T.Message, ctx: ChatCtx, openPicker: () => void):
   }
   if (m.kind === "default" && !m.once) {
     if (mine && editable(m)) items.push({ label: "Modifier le message", icon: Pencil, onclick: () => (ctx.editing = m.id) });
-    if (ctx.can("SEND_MESSAGES")) items.push({
+    if (!ctx.starter && ctx.can("SEND_MESSAGES")) items.push({
       label: "Répondre",
       icon: Reply,
       onclick: () => {
@@ -98,7 +98,7 @@ export function messageMenu(m: T.Message, ctx: ChatCtx, openPicker: () => void):
     if (canThread(m, ctx)) items.push({ label: "Créer un fil", icon: MessagesSquare, onclick: () => startThread(m, ctx) });
     items.push({ kind: "separator" });
     if (m.poll) items.push({ label: "Voir les votes", icon: ChartBar, onclick: () => ui.openModal(PollVotesModal, { messageId: m.id, channelId: m.channelId, serverId: ctx.serverId }) });
-    if (m.content) items.push({ label: "Copier le texte", icon: Copy, onclick: () => copyText(m.content) });
+    if (m.content && !m.capsule) items.push({ label: "Copier le texte", icon: Copy, onclick: () => copyText(m.content) });
     if (canPin(ctx)) items.push({ label: m.pinned ? "Désépingler le message" : "Épingler le message", icon: m.pinned ? PinOff : Pin, onclick: () => togglePin(m) });
   }
   items.push({ label: "Marquer comme non lu", icon: MailOpen, onclick: () => markUnread(m) });

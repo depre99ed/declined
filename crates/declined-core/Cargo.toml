@@ -28,6 +28,8 @@ bytes = "1"
 data-encoding = "2"
 n0-error = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# Déjà amené par `image`, même version : lui seul écrit les PNG animés (autocollants réduits).
+png = "0.18"
 
 [dev-dependencies]
 rcgen = "0.14"

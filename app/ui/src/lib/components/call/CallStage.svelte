@@ -16,6 +16,7 @@
   import ControlBar from "./ControlBar.svelte";
   import CallNotices from "./CallNotices.svelte";
   import CallAvatars from "./CallAvatars.svelte";
+  import CinemaStage from "./CinemaStage.svelte";
 
   let { server, embedded = false }: { server?: Server; embedded?: boolean } = $props();
   const BAR = 66; // barre (50) + marge basse (16)
@@ -68,7 +69,9 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="stage" class:quiet class:full bind:this={el} bind:clientWidth={w} bind:clientHeight={h} onpointermove={wake} onkeydown={wake}>
-  {#if plain}
+  {#if core.call?.film?.joined}
+    <CinemaStage />
+  {:else if plain}
     <CallAvatars />
   {:else if focused}
     <div class="focus" style:gap="{GAP_Y}px">

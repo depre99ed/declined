@@ -15,7 +15,7 @@ use declined_core::net::proxy::{self, Target};
 use arti_client::config::pt::TransportConfigBuilder;
 use arti_client::config::{BoolOrAuto, BridgeConfigBuilder, TorClientConfigBuilder};
 use arti_client::{BootstrapBehavior, DataStream, ErrorKind, HasKind, IsolationToken, StreamPrefs, TorClient};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::{Child, Command};
 use tokio::runtime::{Handle, Runtime};
@@ -119,7 +119,10 @@ impl Proxy {
 /// mon appareil et mes dépôts, ni entre deux relais. Plusieurs jetons pendant qu'on cherche encore un bon
 /// circuit, un seul ensuite.
 #[derive(Default)]
-struct Circuits(Mutex<HashMap<(String, String), (Vec<IsolationToken>, Instant)>>);
+struct Circuits(Mutex<HashMap<(String, String), (Vec<IsolationToken>, Instant)>>, Mutex<HashMap<String, Instant>>);
+
+/// Une `.onion` qui vient d'échouer : le secours part tout de suite pendant ce temps.
+const ONION_DOUBT: Duration = Duration::from_secs(600);
 
 /// Un premier circuit vers une `.onion` prend 2 à 4 s, mais parfois 30 s ou plus quand un des relais
 /// traversés ne répond pas. Plutôt que d'attendre, on en essaie un autre en parallèle.
@@ -141,12 +144,69 @@ impl Circuits {
         })
     }
 
+    fn onion_failing(&self, onion: &str) -> bool {
+        self.1.lock().unwrap().get(onion).is_some_and(|t| t.elapsed() < ONION_DOUBT)
+    }
+
+    fn note_onion(&self, onion: &str, works: bool) {
+        let mut m = self.1.lock().unwrap();
+        if works { m.remove(onion) } else { m.insert(onion.into(), Instant::now()) };
+    }
+
     fn keep(&self, key: &(String, String), good: IsolationToken) {
         self.0.lock().unwrap().insert(key.clone(), (vec![good], Instant::now()));
     }
 }
 
-async fn dial(mut step: watch::Receiver<Step>, circuits: Arc<Circuits>, t: Target) -> io::Result<DataStream> {
+trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
+
+/// iroh abandonne une liaison vers un relais au bout de 10 s : le secours doit avoir le temps d'aboutir.
+const BACKUP_AFTER: Duration = Duration::from_secs(5);
+
+/// Une demande vers un relais. Si sa `.onion` tarde et que c'est un des miens, son adresse ordinaire est
+/// essayée aussi, toujours à travers Tor, avec un certificat vérifié : mon adresse IP reste cachée.
+async fn dial(step: watch::Receiver<Step>, circuits: Arc<Circuits>, t: Target) -> io::Result<Box<dyn Stream>> {
+    let backup = declined_core::net::backup_of(&t.host).filter(|_| t.port == 80);
+    let main = reach(step.clone(), circuits.clone(), t.clone());
+    let Some((host, port)) = backup else { return Ok(Box::new(main.await?)) };
+    let spare = async {
+        let mut ready = step.clone();
+        // Le temps que Tor démarre ne compte pas contre la `.onion`.
+        ready.wait_for(|s| !matches!(s, Step::Connecting | Step::Failed(_))).await.map_err(io::Error::other)?;
+        if !circuits.onion_failing(&t.host) {
+            tokio::time::sleep(BACKUP_AFTER).await;
+        }
+        let s = reach(step, circuits.clone(), Target { user: t.user.clone(), host: host.clone(), port }).await?;
+        tls(&host, s).await
+    };
+    tokio::pin!(main, spare);
+    let won = |onion: bool| circuits.note_onion(&t.host, onion);
+    tokio::select! {
+        r = &mut main => match r {
+            Ok(s) => { won(true); Ok(Box::new(s)) }
+            Err(_) => { let s = spare.await?; won(false); Ok(Box::new(s)) }
+        },
+        r = &mut spare => match r {
+            Ok(s) => { won(false); tracing::info!("relais joint par son adresse ordinaire, à travers Tor"); Ok(Box::new(s)) }
+            Err(_) => { let s = main.await?; won(true); Ok(Box::new(s)) }
+        },
+    }
+}
+
+async fn tls<S: AsyncRead + AsyncWrite + Unpin>(host: &str, s: S) -> io::Result<tokio_rustls::client::TlsStream<S>> {
+    let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    let mut cfg = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(io::Error::other)?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(io::Error::other)?;
+    tokio_rustls::TlsConnector::from(Arc::new(cfg)).connect(name, s).await
+}
+
+async fn reach(mut step: watch::Receiver<Step>, circuits: Arc<Circuits>, t: Target) -> io::Result<DataStream> {
     let ready = async { step.wait_for(|s| matches!(s, Step::Ready(_) | Step::Off)).await.map(|s| s.clone()) };
     let Ok(Ok(Step::Ready(tor))) = tokio::time::timeout(WAIT_READY, ready).await else {
         return Err(io::Error::other("Tor n'est pas prêt"));
@@ -500,6 +560,39 @@ mod tests {
         assert_eq!(parse_bridges(&format!("# mes ponts\n\nBridge {OBFS4}\n")).unwrap(), [OBFS4]);
         assert!(parse_bridges("192.0.2.55:38114 316E643333645F6D79216558614D3931657A5F5F").is_err());
         assert!(parse_bridges("obfs4 n'importe quoi").is_err());
+    }
+
+    /// Vrai réseau Tor et vrai relais : `.onion` inventée, l'adresse ordinaire prend le relais à travers Tor.
+    /// `DECLINED_SECOURS=nom.exemple.org cargo test … -- --ignored`
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn a_dead_onion_falls_back_through_tor() {
+        let host = std::env::var("DECLINED_SECOURS").unwrap();
+        let onion = "a".repeat(56) + ".onion";
+        let d = dirs("secours");
+        let p = Proxy::open(&Handle::current()).unwrap();
+        p.run(&Handle::current(), d.clone(), false);
+        tokio::time::timeout(Duration::from_secs(90), p.step().wait_for(|s| matches!(s, Step::Ready(_)))).await.unwrap().unwrap();
+        let ask = || async {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let t = Instant::now();
+            let mut c = tokio::net::TcpStream::connect(p.url.trim_start_matches("http://")).await.unwrap();
+            c.write_all(format!("CONNECT {onion}:80 HTTP/1.1\r\n\r\n").as_bytes()).await.unwrap();
+            let mut r = [0; 19];
+            c.read_exact(&mut r).await.unwrap();
+            assert!(r.starts_with(b"HTTP/1.1 200"), "{}", String::from_utf8_lossy(&r));
+            // Comme iroh : HTTP simple, avec la `.onion` comme nom.
+            c.write_all(format!("GET /ping HTTP/1.1\r\nHost: {onion}\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+            let mut r = [0; 12];
+            c.read_exact(&mut r).await.unwrap();
+            (String::from_utf8_lossy(&r).to_string(), t.elapsed().as_secs_f32())
+        };
+        declined_core::net::set_backups([declined_core::net::RelayDesc::parse(&format!("https://{host}/##{onion}")).unwrap()].into_iter());
+        let (first, again) = (ask().await, ask().await);
+        eprintln!("premier : {first:?}, ensuite : {again:?}");
+        assert!(first.0.starts_with("HTTP/1.1 ") && again.1 < first.1);
+        p.stop();
+        let _ = std::fs::remove_dir_all(&d.data);
     }
 
     /// Faux déguisement : répond à certains ponts, laisse les autres muets.

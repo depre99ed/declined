@@ -18,9 +18,9 @@ Ensuite : choisis un nom et un mot de passe, et donne un code d'invitation à un
 
 ## Ce que fait l'appli
 
-- **Discuter** : amis, messages privés, groupes, serveurs avec catégories, salons, fils, rôles et permissions. Réponses, réactions, modifications, messages épinglés, emojis personnalisés, sondages, messages vocaux, recherche.
+- **Discuter** : amis, messages privés, groupes, serveurs avec catégories, salons, fils, rôles et permissions. Réponses, réactions, modifications, messages épinglés, emojis et autocollants personnalisés, sondages, messages vocaux, recherche, salons forum, album des photos et vidéos, capsules temporelles qui s'ouvrent à la date choisie.
 - **Envoyer** : fichiers sans limite de taille, photos et vidéos à regarder dans l'appli.
-- **Parler** : salons vocaux permanents, appels, caméra, partage d'écran, table de sons, suppression de bruit calculée sur ton PC.
+- **Parler** : salons vocaux permanents, appels, caméra, partage d'écran, table de sons, suppression de bruit calculée sur ton PC. Chuchoter à une seule personne du salon, regarder un film ensemble en qualité d'origine, voir qui parle par-dessus ton jeu.
 - **Modérer** : expulsion, bannissement, exclusion temporaire, mode lent, journal des actions.
 - **Décorer** : sept collections sinistres gratuites (cadres, bannières, plaques, effets de profil), et les tiennes, avec un prompt prêt pour les dessiner avec l'IA de ton choix.
 
@@ -34,6 +34,14 @@ Ensuite : choisis un nom et un mot de passe, et donne un code d'invitation à un
 - **Faux messages.** L'appli en envoie au hasard, de la même taille que des vrais : quelqu'un qui surveille ta connexion a bien plus de mal à savoir quand tu discutes.
 - **Peu de traces dans Windows** : la fenêtre n'apparaît pas dans les captures d'écran, et l'appli n'écrit ni dans l'historique du presse-papiers, ni dans les fichiers récents. Les photos perdent leur position GPS avant l'envoi.
 - **Bouton panique** : un raccourci efface tout sur ce PC et demande aux applis de tes amis d'effacer tes messages. Une version modifiée peut refuser.
+
+### Ce qui a été vérifié, et ce qui ne l'a pas été
+
+- **Les calculs sont justes** : 2 301 cas pièges publics (projet [Wycheproof](https://github.com/C2SP/wycheproof)) passés sans erreur sur les briques exactes de l'appli, plus un million d'échanges de clés post-quantiques comparés à une autre bibliothèque.
+- **Rien ne passe en clair** : un test fouille tout ce qui circule entre deux applis et le relais, le disque du relais et ceux des deux PC, à la recherche d'un message, d'un fichier et de son nom, de la voix, des pseudos et du mot de passe.
+- **Ce que ça ne prouve pas** : que l'assemblage n'a aucune faille. Seul un expert indépendant peut le dire, et aucun ne l'a encore fait. Le code est ouvert pour ça.
+
+Ces tests sont dans le dépôt, tu peux les refaire : [comment](docs/CRYPTO.md#15-refaire-les-vérifications).
 
 ### Tout est réglable
 

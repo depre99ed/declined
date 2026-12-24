@@ -57,6 +57,7 @@ impl State {
 
     fn view_notice(&self, chan: &str, n: Notice) -> Message {
         Message {
+            sticker: None,
             id: n.id,
             channel_id: chan.into(),
             thread_id: n.thread,
@@ -77,6 +78,8 @@ impl State {
             read_by: Vec::new(),
             once: None,
             poll: None,
+            capsule: None,
+            opens: None,
         }
     }
 

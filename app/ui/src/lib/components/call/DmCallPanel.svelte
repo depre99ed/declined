@@ -11,7 +11,7 @@
   let { dm }: { dm: DmChannel } = $props();
   const inside = $derived(call.isIn(dm.id));
   const others = $derived((core.voice[dm.id] ?? []).filter((s) => !core.isMe(s.userId)));
-  const tall = $derived(call.hasVideo || !!call.camera);
+  const tall = $derived(call.hasVideo || !!call.camera || !!core.call?.film?.joined);
 </script>
 
 {#if inside}

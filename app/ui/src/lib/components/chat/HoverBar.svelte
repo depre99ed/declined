@@ -49,7 +49,7 @@
   {#if mine && editable(m)}
     <button type="button" class="b" aria-label="Modifier" use:tooltip={"Modifier"} onclick={() => (ctx.editing = m.id)}><Pencil size={20} /></button>
   {/if}
-  {#if !m.once && ctx.can("SEND_MESSAGES")}<button
+  {#if !m.once && !ctx.starter && ctx.can("SEND_MESSAGES")}<button
     type="button"
     class="b"
     aria-label="Répondre"

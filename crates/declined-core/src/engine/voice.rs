@@ -23,7 +23,7 @@ use iroh::endpoint::Connection;
 
 pub use media::Hub;
 
-use super::{state::*, Engine};
+use super::{callplus::CallExtra, state::*, Engine};
 use crate::channel_log::MsgOpKind;
 use crate::model::*;
 use crate::net::{self, Inbound, Net, NetOptions, RelayDesc};
@@ -59,7 +59,13 @@ pub struct Mine {
     pub ever: BTreeSet<Uid>,
     /// Personnes chez qui ça a déjà sonné.
     pub rung: BTreeSet<Uid>,
+    /// Prévenus : leur version ne joue pas mes sons.
+    pub deaf_to_mine: BTreeSet<Uid>,
+    /// Dernier son perso joué, tant qu'on n'a pas vérifié qui l'a reçu.
+    pub played: Option<Instant>,
     pub declined: BTreeSet<Uid>,
+    /// Chuchotement (voir `callplus`).
+    pub extra: CallExtra,
 }
 
 #[derive(Default)]
@@ -74,7 +80,10 @@ pub struct Voice {
     /// À fermer (voir call_tick).
     pub closing: Vec<Net>,
     /// Dernier son joué par chacun.
-    pub sounds_at: BTreeMap<Uid, Instant>,
+    /// Sons encore permis à chacun, et depuis quand ce compte est juste.
+    pub sounds_at: BTreeMap<Uid, (f32, Instant)>,
+    /// Ont déjà demandé un de mes sons : leur version les connaît.
+    pub hears_mine: BTreeSet<Uid>,
     /// Sons perso des autres, en mémoire seulement : (empreinte, octets).
     pub heard: std::collections::VecDeque<(String, Arc<Vec<u8>>)>,
     /// Son perso demandé à chacun, pas encore arrivé (un à la fois).
@@ -202,7 +211,10 @@ impl State {
             caller,
             ever: [self.me.clone()].into(),
             rung: BTreeSet::new(),
+            deaf_to_mine: BTreeSet::new(),
+            played: None,
             declined: BTreeSet::new(),
+            extra: CallExtra::default(),
         });
         self.voice.route = next.take();
         let others = self.voice.rooms.get(chan).map(|r| r.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
@@ -410,6 +422,7 @@ impl State {
                     }
                     let peers = self.call_peers();
                     self.send_key(&peers);
+                    self.film_welcome(from);
                     if !self.recorders.is_empty() {
                         self.send_presence(from);
                     }
@@ -454,6 +467,7 @@ impl State {
             if let Some(c) = self.voice.hub.lock().unwrap().peers.remove(uid).and_then(|p| p.conn) {
                 c.close(0u32.into(), b"");
             }
+            self.extra_peer_left(uid);
             // Départ : clé toute neuve, que la personne partie ne peut pas calculer.
             if let Some(m) = &mut self.voice.mine {
                 m.key = CallKey::generate(m.key.generation().wrapping_add(1));
@@ -504,6 +518,7 @@ impl State {
             speaking: false,
             joined_at: p.joined_at,
             direct_unavailable: hub.peers.get(uid).is_some_and(|m| m.warned),
+            whispering_to_me: self.voice.mine.as_ref().is_some_and(|m| m.chan == chan && m.extra.whispering.contains(uid)),
         }
     }
 
@@ -535,6 +550,9 @@ impl State {
             ringing: self.audience(&m.chan).into_iter().filter(|u| m.caller && !m.ever.contains(u) && !m.declined.contains(u)).collect(),
             declined: m.declined.iter().cloned().collect(),
             answered: m.ever.len() > 1,
+            whisper: m.extra.whisper.iter().cloned().collect(),
+            mic: m.extra.mic_view(),
+            film: m.extra.film_view(),
         })
     }
 

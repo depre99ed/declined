@@ -398,6 +398,8 @@ pub struct State {
     pub expects_relay: bool,
     /// Lectures uniques ouvertes ici, ou écrites par moi et pas encore lues par tous.
     pub once: HashMap<String, OnceRec>,
+    /// Capsules en attente, par identifiant de leur carte.
+    pub capsules: BTreeMap<String, super::capsules::CapsuleRec>,
     /// Octets servis à chacun sur demande dans la minute en cours.
     pub served: HashMap<Uid, (Instant, usize)>,
     /// Heure à laquelle ce qu'on est en train de lire était déjà arrivé, si c'est avant maintenant.

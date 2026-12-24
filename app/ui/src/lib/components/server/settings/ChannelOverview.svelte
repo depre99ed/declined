@@ -11,10 +11,11 @@
   import Slider from "../../ui/Slider.svelte";
   import EphemeralSelect from "../../ui/EphemeralSelect.svelte";
   import PageHead from "./PageHead.svelte";
+  import TagsField from "./TagsField.svelte";
 
   let { channel }: { channel: Channel } = $props();
   const voice = $derived(channel.kind === "voice");
-  const draft = new Draft(() => ({ name: channel.name, topic: channel.topic, slowmodeSeconds: channel.slowmodeSeconds, ephemeralSeconds: channel.ephemeralSeconds, userLimit: channel.userLimit }));
+  const draft = new Draft(() => ({ name: channel.name, topic: channel.topic, slowmodeSeconds: channel.slowmodeSeconds, ephemeralSeconds: channel.ephemeralSeconds, userLimit: channel.userLimit, tags: channel.forumTags.map((t) => ({ id: t.id as number | null, name: t.name })) }));
   const v = $derived(draft.value);
   const nameError = $derived(v.name.trim() ? null : "Le salon doit avoir un nom.");
   const slow = [0, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600];
@@ -22,7 +23,8 @@
   async function save() {
     draft.saving = true;
     try {
-      await core.backend.updateChannel({ channelId: channel.id, ...$state.snapshot(draft.value), name: v.name.trim(), topic: v.topic.trim() });
+      const { tags, ...rest } = $state.snapshot(draft.value);
+      await core.backend.updateChannel({ channelId: channel.id, ...rest, name: v.name.trim(), topic: v.topic.trim(), tags: channel.forum ? tags.filter((t) => t.name.trim()) : undefined });
       draft.reset();
     } catch (e) {
       ui.toast("error", errorText(e));
@@ -45,6 +47,10 @@
     }}
   />
   <div class="sep"></div>
+  {#if channel.forum}
+    <TagsField value={v.tags} onchange={(tags) => (draft.value.tags = tags)} />
+    <div class="sep"></div>
+  {/if}
   {#if !voice}
     <TextArea label="Sujet du salon" hint="Affiché en haut du salon." bind:value={draft.value.topic} maxlength={1024} rows={3} placeholder="Dis à quoi sert ce salon" />
     <div class="sep"></div>

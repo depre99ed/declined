@@ -12,13 +12,15 @@
   import { tooltip } from "../../actions/tooltip";
   import { messageTimestamp, timeOnly, fullDate, callDuration, remaining } from "../../util/format";
   import { userMenuItems } from "../../menus";
-  import { Phone, PhoneMissed, Pin, MessagesSquare, ArrowRight, Timer, CircleAlert, Clock, Check, CheckCheck, ImageIcon } from "../../icons";
+  import { Phone, PhoneMissed, Pin, MessagesSquare, ArrowRight, Timer, CircleAlert, Clock, Check, CheckCheck, ImageIcon, LockKeyhole } from "../../icons";
   import Avatar from "../ui/Avatar.svelte";
   import SecurityBadges from "../user/SecurityBadges.svelte";
   import TimeoutMark from "../user/TimeoutMark.svelte";
   import Markdown from "./Markdown.svelte";
   import Attachments from "./Attachments.svelte";
+  import StickerMessage from "./StickerMessage.svelte";
   import PollCard from "./PollCard.svelte";
+  import CapsuleCard from "./CapsuleCard.svelte";
   import Reactions from "./Reactions.svelte";
   import HoverBar from "./HoverBar.svelte";
   import MessageEditor from "./MessageEditor.svelte";
@@ -104,7 +106,16 @@
     onmouseleave={() => (hovered = false)}
     oncontextmenu={menu}
   >
-    {#if m.replyTo && !grouped}
+    {#if m.opens}
+      <div class="reply capsule-open">
+        <LockKeyhole size={12} />
+        {#if m.replyTo && !m.replyTo.deleted}
+          <button class="rtext" type="button" onclick={jumpReply}>Capsule temporelle ouverte</button>
+        {:else}
+          <span>Capsule temporelle ouverte</span>
+        {/if}
+      </div>
+    {:else if m.replyTo && !grouped}
       <div class="reply">
         <span class="spine" aria-hidden="true"></span>
         {#if m.replyTo.deleted}
@@ -139,7 +150,9 @@
       <MessageEditor message={m} />
     {:else}
       <div class="body selectable" class:sending={m.delivery === "sending"} class:failed={m.delivery === "failed"}>
-        {#if m.once}
+        {#if m.capsule}
+          <CapsuleCard message={m} />
+        {:else if m.once}
           <OnceLine message={m} serverId={ctx.serverId} />
         {:else if m.content}
           <Markdown content={m.content} serverId={ctx.serverId} />
@@ -156,7 +169,9 @@
 
     {#if m.poll}<PollCard message={m} serverId={ctx.serverId} canVote={ctx.can("SEND_MESSAGES")} />{/if}
 
-    {#if m.attachments.length}
+    {#if m.sticker && m.attachments.length === 1}
+      <div class="att"><StickerMessage attachment={m.attachments[0]} name={m.sticker.name} createdAt={m.createdAt} persona={!!(ctx.serverId ? core.server(ctx.serverId)?.separateIdentity : ctx.dm?.asIdentity)} /></div>
+    {:else if m.attachments.length}
       <div class="att"><Attachments attachments={m.attachments} /></div>
     {/if}
 
@@ -174,7 +189,7 @@
       <Reactions message={m} {canReact} onadd={(a) => openPicker(a)} />
     {/if}
 
-    {#if thread && !ctx.thread}
+    {#if thread && !ctx.thread && !ctx.starter}
       <button class="tcard" type="button" onclick={() => openThread(thread.id)}>
         <span class="tname">{thread.name}</span>
         <span class="tcount">{thread.messageCount} message{thread.messageCount > 1 ? "s" : ""} ›</span>

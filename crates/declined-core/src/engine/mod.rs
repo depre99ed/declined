@@ -1,10 +1,14 @@
 //! Moteur : relie l'état (tout ce qui est décidé et rangé) au réseau (tout ce qui voyage).
 
+pub mod album;
+pub mod callplus;
+pub mod capsules;
 pub mod chat;
 pub mod decoy;
 pub mod diagnostics;
 pub mod secret;
 pub mod files;
+pub mod forum;
 pub mod guild;
 pub mod images;
 pub mod mailbox;
@@ -14,12 +18,15 @@ pub mod polls;
 pub mod privacy;
 pub mod social;
 pub mod sounds;
+pub mod stickers;
 pub mod state;
 pub mod view;
 pub mod voice;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod reconnect_tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -66,12 +73,20 @@ pub struct Engine {
     /// Fichiers en cours de dépôt chez un relais.
     pub(crate) depositing: Mutex<HashSet<String>>,
     pub staged: Mutex<HashMap<String, (String, Vec<u8>)>>,
+    /// Vidéo choisie pour le cinéma, lisible par l'interface le temps de l'essayer : (jeton, chemin, type).
+    pub trial: Mutex<Option<(String, std::path::PathBuf, &'static str)>>,
     pub downloading: Mutex<HashSet<String>>,
     /// Téléchargements à arrêter.
     pub(crate) cancel: tokio::sync::broadcast::Sender<String>,
     flushing: Mutex<HashMap<Uid, bool>>,
     backoff: Mutex<HashMap<Uid, (Instant, u32)>>,
     dialing: Mutex<HashSet<Uid>>,
+    /// Personnes qu'on cherche à joindre en ce moment.
+    seeking: Mutex<HashSet<Uid>>,
+    /// Refait tout de suite un tour des absents.
+    look: Notify,
+    /// Mon réseau vient de revenir : les recherches commencées dans le vide repartent de zéro.
+    again: Notify,
     pub(crate) owner: tokio::sync::Mutex<Option<mailbox::Owner>>,
     pub(crate) depositors: mailbox::Depositors,
     pub(crate) seen_blobs: Mutex<HashSet<[u8; 16]>>,
@@ -293,6 +308,7 @@ impl State {
             persona: false,
             expects_relay: false,
             once: store.list_records("once")?.into_iter().collect(),
+            capsules: store.list_records("capsule")?.into_iter().collect(),
             served: HashMap::new(),
             arrived: None,
             early_votes: HashMap::new(),
@@ -317,8 +333,11 @@ impl State {
         if !messages.is_empty() {
             st.import_messages(messages)?;
         }
-        if st.card_rev == 0 || st.my_card.body.is_empty() {
+        // Appli mise à jour : on se représente, sinon les autres voient encore l'ancienne version.
+        let updated = st.store.get::<String>("card_version")?.as_ref() != Some(&st.build.version);
+        if st.card_rev == 0 || st.my_card.body.is_empty() || updated {
             st.refresh_card()?;
+            st.store.put("card_version", &st.build.version)?;
         }
         st.save_hidden()?;
         // Ce qui a expiré pendant l'absence disparaît avant tout affichage.
@@ -382,11 +401,15 @@ impl Engine {
             device_secret,
             depositing: Mutex::default(),
             staged: Mutex::default(),
+            trial: Mutex::default(),
             downloading: Mutex::default(),
             cancel: tokio::sync::broadcast::channel(16).0,
             flushing: Mutex::default(),
             backoff: Mutex::default(),
             dialing: Mutex::default(),
+            seeking: Mutex::default(),
+            look: Notify::new(),
+            again: Notify::new(),
             owner: tokio::sync::Mutex::new(None),
             depositors: mailbox::Depositors::new(tor_proxy.clone()),
             seen_blobs: Mutex::default(),
@@ -403,6 +426,7 @@ impl Engine {
             st: tokio::sync::Mutex::new(st),
         });
         eng.update_direct().await;
+        eng.note_backups().await;
         eng.spawn(eng.clone().inbound_loop(rx));
         eng.spawn(eng.clone().pump_loop());
         eng.spawn(eng.clone().sweep_loop());
@@ -756,38 +780,122 @@ impl Engine {
         let net = self.net();
         let ok = net.connect(node).await.is_ok();
         net.drop_foreign_relays().await;
+        // Par un relais qui n'est pas le mien, chaque essai me montre à son propriétaire : on espace davantage.
+        let longest = if self.shares_a_relay(uid).await { 60 } else { 320 };
         let mut b = self.backoff.lock().unwrap();
         if ok {
             b.remove(uid);
         } else {
             let n = b.get(uid).map(|b| b.1 + 1).unwrap_or(0).min(4);
-            b.insert(uid.into(), (Instant::now() + Duration::from_secs(20 << n), n));
+            b.insert(uid.into(), (Instant::now() + Duration::from_secs((20 << n).min(longest)), n));
         }
         ok
+    }
+
+    /// Cette personne passe-t-elle par un relais que j'utilise déjà (ou n'en a-t-elle aucun à elle) ?
+    async fn shares_a_relay(&self, uid: &str) -> bool {
+        let st = self.st.lock().await;
+        let mine: Vec<_> = st.relays.iter().filter_map(|r| RelayDesc::parse(&r.desc)).collect();
+        st.contacts.get(uid).is_none_or(|c| c.card.relays.iter().filter_map(|r| RelayDesc::parse(r)).all(|d| mine.iter().any(|m| m.same(&d))))
+    }
+
+    /// Les échecs d'avant ne comptent plus : on recherche tout le monde maintenant.
+    fn look_again(&self) {
+        self.backoff.lock().unwrap().clear();
+        self.again.notify_waiters();
+        self.look.notify_one();
+        self.wake.notify_one();
+    }
+
+    /// On veut parler à ces personnes maintenant (appel, conversation ouverte) : sans attendre.
+    pub fn look_for(&self, who: &[Uid]) {
+        {
+            let mut b = self.backoff.lock().unwrap();
+            for u in who {
+                b.remove(u);
+            }
+        }
+        self.look.notify_one();
+    }
+
+    /// Une seule recherche à la fois par personne.
+    fn seek(self: &Arc<Self>, uid: Uid) {
+        if !self.seeking.lock().unwrap().insert(uid.clone()) {
+            return;
+        }
+        let me = self.clone();
+        self.spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = me.reach(&uid) => break,
+                    _ = me.again.notified() => {}
+                }
+            }
+            me.seeking.lock().unwrap().remove(&uid);
+        });
+    }
+
+    /// Ce que je crois de la présence des gens doit suivre les liaisons vraiment ouvertes. Deux nouvelles
+    /// arrivées dans le désordre (l'ancienne liaison meurt pendant que la neuve s'ouvre) laissaient
+    /// quelqu'un « hors ligne » tant que sa liaison tenait : ni présence, ni appel.
+    async fn check_presence(&self, doubt: &mut HashSet<NodeId>) {
+        let net = self.net();
+        let mut st = self.st.lock().await;
+        let wrong: Vec<(NodeId, Uid, bool)> = st
+            .by_node
+            .iter()
+            .filter_map(|(n, u)| {
+                let (live, shown) = (net.is_connected(n), st.contacts.get(u)?.online);
+                (live != shown).then(|| (*n, u.clone(), live))
+            })
+            .collect();
+        // Deux fois de suite, sinon la nouvelle est simplement en route.
+        let before = std::mem::replace(doubt, wrong.iter().map(|w| w.0).collect());
+        for (node, uid, live) in wrong.into_iter().filter(|w| before.contains(&w.0)) {
+            doubt.remove(&node);
+            if live {
+                // L'autre me croit là et ne se représentera pas : une liaison neuve remet les deux d'accord.
+                net.hang_up(&node);
+                self.look_for(std::slice::from_ref(&uid));
+            } else {
+                st.online_nodes.remove(&node);
+                st.on_disconnected(&uid);
+            }
+        }
+    }
+
+    /// Avec Tor : l'adresse ordinaire de MES relais, si leur `.onion` ne répond plus. Jamais en mode fantôme.
+    async fn note_backups(&self) {
+        let st = self.st.lock().await;
+        let on = self.tor_proxy.is_some() && !st.settings.ghost_mode;
+        net::set_backups(st.relays.iter().filter(|_| on).filter_map(|r| RelayDesc::parse(&r.desc)));
     }
 
     /// Cherche régulièrement à joindre les personnes hors ligne, et vide les files.
     async fn sweep_loop(self: Arc<Self>) {
         loop {
-            let (who, pending) = {
+            let (who, pending, called) = {
                 let st = self.st.lock().await;
+                // Pendant qu'un appel sonne, on n'attend pas entre deux essais.
+                let called = st.voice.mine.as_ref().filter(|m| now_ms() - m.me.joined_at < 60_000).map(|m| st.recipients(&m.chan)).unwrap_or_default();
                 (
                     st.everyone().into_iter().filter(|u| st.contacts.get(u).is_some_and(|c| !c.online)).collect::<Vec<_>>(),
                     st.outbox.keys().cloned().collect::<Vec<_>>(),
+                    called,
                 )
             };
-            for uid in who.into_iter().filter(|u| !self.in_backoff(u)) {
-                let me = self.clone();
-                self.spawn(async move {
-                    me.reach(&uid).await;
-                });
+            for uid in who.into_iter().filter(|u| called.contains(u) || !self.in_backoff(u)) {
+                self.seek(uid);
             }
             for uid in pending {
                 self.kick(uid);
             }
             self.deposit_files().await;
             self.wake.notify_one();
-            tokio::time::sleep(Duration::from_secs(10)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(10)) => {}
+                _ = self.look.notified() => {}
+            }
         }
     }
 
@@ -812,15 +920,40 @@ impl Engine {
 
     async fn tick_loop(self: Arc<Self>) {
         let mut n = 0u64;
+        let (mut was_up, mut looked, mut doubt) = (false, None::<Instant>, HashSet::new());
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
             n += 1;
+            // Mon relais revient (PC démarré avant le réseau, coupure, sortie de veille). Un relais qui clignote
+            // ne relance pas tout à chaque fois.
+            let up = self.net().relay_connected();
+            if up && !was_up && looked.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
+                // encore trop tôt : au prochain tour
+            } else {
+                if up && !was_up {
+                    looked = Some(Instant::now());
+                    self.look_again();
+                }
+                was_up = up;
+            }
+            if n % 2 == 0 {
+                self.check_presence(&mut doubt).await;
+            }
+            if n % 5 == 0 {
+                self.note_backups().await;
+            }
             self.call_tick().await;
             if n % 3 == 0 {
                 self.update_conn_state().await;
             }
             if n % 5 == 0 {
-                self.st.lock().await.housekeeping();
+                let mut st = self.st.lock().await;
+                st.housekeeping();
+                // Pas tout de suite au démarrage : la suppression d'une carte décidée par un autre
+                // pendant mon absence doit avoir le temps d'arriver.
+                if n >= 15 {
+                    st.open_due_capsules(now_ms());
+                }
             }
             if n == 30 || n % 3600 == 0 {
                 self.st.lock().await.slow_housekeeping();
@@ -1058,6 +1191,7 @@ impl Engine {
             if st.voice.mine.is_none() {
                 return;
             }
+            st.film_tick();
             st.call_targets()
         };
         for (uid, p) in self.hub.lock().unwrap().peers.iter_mut() {
@@ -1114,6 +1248,7 @@ impl Engine {
             self.hub.lock().unwrap().peers.clear();
             // La base se ferme : ses fichiers peuvent être effacés.
             st.store = Store::memory()?;
+            st.capsules.clear();
             o
         };
         for t in self.tasks.lock().unwrap().drain(..) {

@@ -345,13 +345,21 @@ impl State {
                 on_user("member_timeout", user, d)
             }
             Timeout { user, until: None } => on_user("member_timeout_end", user, d),
-            CreateEmoji { name, .. } => on("emoji_create", &crate::ids::child('e', &op.id), name.clone(), d),
+            CreateEmoji { name, .. } => {
+                let sticker = declined_proto::extra::read::<declined_proto::extra::EmojiExtra>(&op.extra).and_then(|x| x.sticker);
+                let (what, name) = sticker.map_or(("emoji_create", name.clone()), |s| ("sticker_create", s.name));
+                on(what, &crate::ids::child('e', &op.id), name, d)
+            }
             RenameEmoji { id, name } => {
                 let old = st.emojis.get(id)?.name.clone();
                 change(&mut d, "Nom", old.clone(), name.clone());
                 if d.is_empty() { None } else { on("emoji_update", id, old, d) }
             }
-            DeleteEmoji { id } => on("emoji_delete", id, st.emojis.get(id)?.name.clone(), d),
+            DeleteEmoji { id } => {
+                let e = st.emojis.get(id)?;
+                let (what, name) = e.sticker.clone().map_or(("emoji_delete", e.name.clone()), |s| ("sticker_delete", s));
+                on(what, id, name, d)
+            }
             CreateSound { name, .. } => on("sound_create", &crate::ids::child('n', &op.id), name.trim().into(), d),
             DeleteSound { id } => on("sound_delete", id, st.sounds.get(id)?.name.clone(), d),
             CreateServer { .. } | CreateGroup { .. } | DeleteServer | Leave | MoveCategory { .. } => None,

@@ -16,14 +16,16 @@
   import { ephemeralLabel } from "../../util/ephemeral";
   import { stageFiles } from "../../util/stage";
   import { searchEmojis } from "../../util/emoji";
-  import { Plus, Smile, Paperclip, X, AtSign, Trash2, FileIcon, Timer, Upload, MessagesSquare, Hash, NumberOne, Mic, ChartBar, FileText } from "../../icons";
+  import { Plus, Smile, Paperclip, X, AtSign, Trash2, FileIcon, Timer, Upload, MessagesSquare, Hash, NumberOne, Mic, ChartBar, FileText, Sticker, LockKeyhole } from "../../icons";
   import Avatar from "../ui/Avatar.svelte";
   import Button from "../ui/Button.svelte";
   import Popout from "../ui/Popout.svelte";
   import EmojiPicker from "./EmojiPicker.svelte";
+  import StickerPicker from "./StickerPicker.svelte";
   import EmojiGlyph from "./EmojiGlyph.svelte";
   import CreateThreadModal from "./CreateThreadModal.svelte";
   import PollModal from "./PollModal.svelte";
+  import CapsuleModal from "./CapsuleModal.svelte";
   import VoiceRecorder from "./VoiceRecorder.svelte";
   import { editable } from "./messageActions";
   import { call } from "../../call/call.svelte";
@@ -52,6 +54,10 @@
   let emojiBtn = $state<HTMLButtonElement>();
   let plusBtn = $state<HTMLButtonElement>();
   let pickerOpen = $state(false);
+  let stickerBtn = $state<HTMLButtonElement>();
+  let stickersOpen = $state(false);
+  /** Identité séparée : mes autocollants n'y sont pas proposés. */
+  const persona = $derived(!!(ctx.serverId ? core.server(ctx.serverId)?.separateIdentity : ctx.dm?.asIdentity));
   /** Lecture unique : ne vaut que pour le prochain message. */
   let once = $state(saved?.once ?? false);
   let lastTyping = 0;
@@ -234,6 +240,20 @@
     } else if (isTauri) going.files.forEach((f) => releaseFile(f.path)); // (la démonstration les affiche encore)
   }
 
+  async function sendSticker(stickerId: string, fromServerId?: string) {
+    stickersOpen = false;
+    if (cooldown > 0 && !exempt) return;
+    const replyTo = ctx.replyTo;
+    ctx.replyTo = null;
+    try {
+      await core.backend.sendSticker({ channelId: ctx.channelId, stickerId, fromServerId, replyTo: replyTo?.id });
+    } catch (e) {
+      ctx.replyTo = replyTo;
+      ui.toast("error", errorText(e));
+    }
+    ta?.focus();
+  }
+
   // ---------- Texte trop long ----------
   /** Le texte devient une pièce jointe : rien n'est coupé. */
   async function attachText(content: string): Promise<boolean> {
@@ -362,6 +382,7 @@
     const r = plusBtn.getBoundingClientRect();
     const items: import("../../state/ui.svelte").MenuItem[] = [{ label: "Envoyer un fichier", icon: Upload, onclick: pickFiles }];
     items.push({ label: "Créer un sondage", icon: ChartBar, onclick: () => ui.openModal(PollModal, { channelId: ctx.channelId }) });
+    items.push({ label: "Capsule temporelle", icon: LockKeyhole, onclick: () => ui.openModal(CapsuleModal, { channelId: ctx.channelId }) });
     if (ctx.serverId && !ctx.thread && ctx.can("CREATE_THREADS")) {
       items.push({ label: "Créer un fil", icon: MessagesSquare, onclick: () => ui.openModal(CreateThreadModal, { message: null, channelId: ctx.channelId }) });
     }
@@ -473,6 +494,9 @@
         <button type="button" class="tool" aria-label="Joindre un fichier" use:tooltip={"Joindre un fichier"} {disabled} onclick={pickFiles}><Paperclip size={22} /></button>
         <button type="button" class="tool" class:on={once} aria-label="Lecture unique" aria-pressed={once} use:tooltip={"Lecture unique"} {disabled} onclick={() => ((once = !once), ta?.focus())}><NumberOne size={22} /></button>
         <button type="button" class="tool" class:on={pickerOpen} bind:this={emojiBtn} aria-label="Sélectionner un emoji" use:tooltip={"Sélectionner un emoji"} {disabled} onclick={() => (pickerOpen = !pickerOpen)}><Smile size={22} /></button>
+        {#if canAttach}
+          <button type="button" class="tool" class:on={stickersOpen} bind:this={stickerBtn} aria-label="Autocollants" use:tooltip={"Autocollants"} {disabled} onclick={() => (stickersOpen = !stickersOpen)}><Sticker size={22} /></button>
+        {/if}
         {#if canAttach && !text.trim() && !files.length}
           <button type="button" class="tool" aria-label="Enregistrer un message vocal" use:tooltip={"Message vocal"} {disabled} onclick={record}><Mic size={22} /></button>
         {/if}
@@ -481,6 +505,12 @@
     {/if}
   </div>
 </div>
+
+{#if stickersOpen}
+  <Popout anchor={stickerBtn} side="top" align="end" gap={16} label="Autocollants" onclose={() => (stickersOpen = false)}>
+    <StickerPicker serverId={ctx.serverId} {persona} onpick={sendSticker} onadd={() => (stickersOpen = false)} />
+  </Popout>
+{/if}
 
 {#if pickerOpen}
   <Popout anchor={emojiBtn} side="top" align="end" gap={16} label="Sélecteur d'emojis" onclose={() => (pickerOpen = false)}>

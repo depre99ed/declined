@@ -18,9 +18,12 @@ pub const MAX_SOUND: usize = 512 << 10;
 const MAX_SOUND_MS: u64 = 5_000;
 /// Livrés avec l'appli : tout le monde les a.
 pub const BUILTIN: [&str; 6] = ["builtin:goutte", "builtin:ressort", "builtin:victoire", "builtin:rate", "builtin:suspense", "builtin:grillons"];
-/// Un son par seconde et par personne ; un peu moins à l'envoi, pour que le réseau ait le droit de varier.
-const GAP: Duration = Duration::from_secs(1);
-const MY_GAP: Duration = Duration::from_millis(1_200);
+/// Rafales permises : (d'un coup, puis par seconde), par personne. Un peu moins à l'envoi, pour que le réseau
+/// ait le droit de varier. Au-delà, un appareil trafiqué ne peut pas noyer l'appel.
+const TURNS: (f32, f32) = (20.0, 10.0);
+const MY_TURNS: (f32, f32) = (15.0, 8.0);
+/// Liaison lente : au-delà, les sons suivants arriveraient bien après coup. On les saute pour cette personne.
+const MAX_QUEUED: usize = 6;
 
 const RATE_MS: u64 = 48;
 const MAX_PACKET: usize = 8 << 10;
@@ -188,7 +191,7 @@ pub const MAX_MY_SOUNDS: usize = 48;
 /// Sons des autres gardés en mémoire (jamais sur le disque).
 const HEARD: usize = 24;
 /// Un son demandé qui arrive plus tard n'est plus joué : le moment est passé.
-const LATE: Duration = Duration::from_secs(8);
+const LATE: Duration = Duration::from_secs(12);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MySound {
@@ -242,6 +245,12 @@ impl Announce {
     fn heard(&self) -> HeardSound {
         HeardSound { url: format!("{}/s/{}", super::view::BLOB_BASE, self.hash), emoji: self.emoji.clone(), volume: self.volume, entry: self.entry }
     }
+}
+
+/// Version annoncée plus ancienne que celle-ci ? Illisible ou inconnue : on ne dit rien.
+fn older(v: &str, than: [u32; 3]) -> bool {
+    let n: Vec<u32> = v.split('.').map_while(|p| p.parse().ok()).collect();
+    <[u32; 3]>::try_from(n).is_ok_and(|n| n < than)
 }
 
 fn sound_name(name: &str) -> Res<String> {
@@ -320,8 +329,10 @@ impl State {
     }
 
     /// Un son perso demandé par quelqu'un de mon appel, et par personne d'autre.
-    pub fn serve_my_sound(&self, to: &str, h: &AssetHash) -> Option<Vec<u8>> {
-        self.call_peers().iter().any(|u| u == to).then(|| self.my_sound(&hex::encode(h)).map(|s| s.bytes)).flatten()
+    pub fn serve_my_sound(&mut self, to: &str, h: &AssetHash) -> Option<Vec<u8>> {
+        let b = self.call_peers().iter().any(|u| u == to).then(|| self.my_sound(&hex::encode(h)).map(|s| s.bytes)).flatten()?;
+        self.voice.hears_mine.insert(to.into());
+        Some(b)
     }
 
     /// Octets reçus : est-ce un son que j'attendais de cette personne ?
@@ -360,15 +371,35 @@ impl State {
         if !self.may_play(&me, &chan, &peer) {
             return Err("Réactive ton micro et ton casque pour jouer un son.".into());
         }
-        if !self.sound_turn(&me, MY_GAP) {
+        if !self.sound_turn(&me, MY_TURNS) {
             return Ok(());
         }
         let a = Announce { entry, hash: id.into(), volume: s.volume, emoji: s.emoji };
-        for u in self.call_peers() {
+        for u in self.sound_peers() {
             self.voice_send(&u, &chan, &space, VoiceMsg::Sound { id: a.write() });
         }
         self.emit_sound(&chan, &me, &a);
+        if let Some(m) = &mut self.voice.mine {
+            m.played.get_or_insert_with(Instant::now);
+        }
         Ok(())
+    }
+
+    /// Avant la 1.0.5, l'appli ignore les sons perso : le dire, une fois par personne et par appel. Une 1.0.5
+    /// fraîchement installée se fait encore passer pour la version d'avant : on la croit si elle a demandé un son.
+    pub fn tell_who_cannot_hear(&mut self) {
+        if self.voice.mine.as_ref().is_none_or(|m| m.played.is_none_or(|t| t.elapsed() < LATE)) {
+            return;
+        }
+        let old: Vec<Uid> = self.call_peers().into_iter().filter(|u| !self.voice.hears_mine.contains(u) && self.contacts.get(u).is_some_and(|c| older(&c.rec.version, [1, 0, 5]))).collect();
+        let Some(m) = &mut self.voice.mine else { return };
+        m.played = None;
+        let new: Vec<Uid> = old.into_iter().filter(|u| m.deaf_to_mine.insert(u.clone())).collect();
+        if new.is_empty() {
+            return;
+        }
+        let names = new.iter().map(|u| self.name_of(u)).collect::<Vec<_>>().join(", ");
+        self.toast("warning", format!("Pas entendu par {names} : il faut mettre Declined à jour pour recevoir les sons perso."));
     }
 
     /// J'entre dans un salon vocal de serveur : mon son d'entrée, si j'en ai choisi un.
@@ -388,12 +419,16 @@ impl State {
             return;
         }
         let Some(p) = self.voice.rooms.get(chan).and_then(|r| r.get(from)).cloned() else { return };
-        if !self.may_play(from, chan, &p) || !self.sound_turn(from, GAP) {
+        if !self.may_play(from, chan, &p) || !self.sound_turn(from, TURNS) {
             return;
         }
         if self.sound_bytes(&a.hash).is_some() {
             self.voice.wanted.remove(from);
             return self.emit_sound(chan, from, &a);
+        }
+        // En rafale : déjà demandé, il arrive.
+        if self.voice.wanted.get(from).is_some_and(|w| w.what.hash == a.hash && w.at.elapsed() < LATE / 2) {
+            return;
         }
         let Some(h) = hex::decode(&a.hash).ok().and_then(|h| h.try_into().ok()) else { return };
         self.voice.wanted.insert(from.into(), Wanted { what: a, chan: chan.into(), at: Instant::now() });
@@ -421,14 +456,23 @@ impl State {
         BUILTIN.contains(&id) || (ids::valid(id, "n") && self.spaces.get(space).is_some_and(|s| s.log.state().sounds.contains_key(id)))
     }
 
-    /// Vrai si cette personne n'a rien joué depuis `gap`.
-    fn sound_turn(&mut self, uid: &str, gap: Duration) -> bool {
-        if self.voice.sounds_at.get(uid).is_some_and(|t| t.elapsed() < gap) {
-            return false;
+    /// Vrai si cette personne a encore droit à un son : une réserve qui se remplit avec le temps.
+    fn sound_turn(&mut self, uid: &str, (burst, per_second): (f32, f32)) -> bool {
+        let (left, at) = self.voice.sounds_at.entry(uid.into()).or_insert((burst, Instant::now()));
+        *left = (*left + at.elapsed().as_secs_f32() * per_second).min(burst);
+        *at = Instant::now();
+        let ok = *left >= 1.0;
+        if ok {
+            *left -= 1.0;
         }
-        self.voice.sounds_at.retain(|_, t| t.elapsed() < MY_GAP);
-        self.voice.sounds_at.insert(uid.into(), Instant::now());
-        true
+        ok
+    }
+
+    /// Les gens de mon appel dont la liaison suit le rythme.
+    fn sound_peers(&self) -> Vec<Uid> {
+        let mut v = self.call_peers();
+        v.retain(|u| self.outbox.get(u).is_none_or(|q| q.iter().filter(|i| !i.durable).count() < MAX_QUEUED));
+        v
     }
 
     pub fn play_sound(&mut self, id: &str) -> Res<()> {
@@ -444,10 +488,10 @@ impl State {
         if !self.may_play(&me, &chan, &peer) {
             return Err("Réactive ton micro et ton casque pour jouer un son.".into());
         }
-        if !self.sound_turn(&me, MY_GAP) {
+        if !self.sound_turn(&me, MY_TURNS) {
             return Ok(());
         }
-        for u in self.call_peers() {
+        for u in self.sound_peers() {
             self.voice_send(&u, &chan, &space, VoiceMsg::Sound { id: id.into() });
         }
         self.emit(CoreEvent::SoundPlayed { channel_id: chan, user_id: me, sound_id: id.into(), sound: None });
@@ -458,11 +502,15 @@ impl State {
     pub fn on_sound(&mut self, from: &str, chan: &str, id: &str) {
         let Some(m) = self.voice.mine.as_ref().filter(|m| m.chan == chan) else { return };
         let space = m.space.clone();
+        // Chuchotement : pas des sons, avec leur propre limite de rythme.
+        if self.on_call_extra(from, id) {
+            return;
+        }
         if let Some(a) = Announce::parse(id) {
             return self.on_personal(from, chan, a);
         }
         let Some(p) = self.voice.rooms.get(chan).and_then(|r| r.get(from)).cloned() else { return };
-        if self.may_play(from, chan, &p) && self.knows_sound(&space, id) && self.sound_turn(from, GAP) {
+        if self.may_play(from, chan, &p) && self.knows_sound(&space, id) && self.sound_turn(from, TURNS) {
             self.emit(CoreEvent::SoundPlayed { channel_id: chan.into(), user_id: from.into(), sound_id: id.into(), sound: None });
         }
     }
@@ -521,6 +569,13 @@ mod tests {
         assert!(ms == 5_000 && read(&c).unwrap().packets.len() == 251 && is_sound(&c));
         assert!(!is_sound(&[good.clone(), vec![0; 30]].concat()) && !is_sound(&[good.clone(), good].concat()));
         assert!(!is_sound(b"") && !is_sound(&vec![0xff; 100_000]));
+    }
+
+    #[test]
+    fn only_known_older_versions_count() {
+        for (v, old) in [("1.0.4", true), ("0.9.12", true), ("1.0.5", false), ("1.0.10", false), ("2.0.0", false), ("test", false), ("", false)] {
+            assert_eq!(older(v, [1, 0, 5]), old, "{v}");
+        }
     }
 
     #[test]

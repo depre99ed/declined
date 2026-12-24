@@ -172,6 +172,32 @@ pub struct User {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ServerSticker {
+    pub id: Id,
+    pub server_id: Id,
+    pub name: String,
+    pub image: BlobRef,
+    pub animated: bool,
+    pub created_by: Id,
+}
+
+/// Le message est un autocollant : sa pièce jointe s'affiche seule, sans cadre.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StickerTag {
+    pub name: String,
+}
+
+/// Un de mes autocollants.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MyStickerView {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub animated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CustomEmoji {
     pub id: Id,
     pub server_id: Id,
@@ -404,6 +430,33 @@ pub enum ChannelKind {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ForumTagView {
+    pub id: u8,
+    pub name: String,
+}
+
+/// Un sujet, tel que la vue d'un forum le montre.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForumPost {
+    pub thread_id: Id,
+    /// Vide : le premier message a été supprimé, ou le fil n'en avait pas.
+    pub root_message_id: Id,
+    pub title: String,
+    pub author_id: Id,
+    pub excerpt: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub thumbnail: Option<Attachment>,
+    pub replies: u32,
+    pub created_at: Millis,
+    pub last_activity_at: Millis,
+    pub unread: bool,
+    pub pinned: bool,
+    pub archived: bool,
+    pub tags: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Channel {
     pub id: Id,
@@ -427,6 +480,9 @@ pub struct Channel {
     pub last_read_message_id: Option<Id>,
     /// Mes droits dans ce salon, exceptions comprises.
     pub my_permissions: Vec<Permission>,
+    /// Salon texte dont chaque sujet est un fil.
+    pub forum: bool,
+    pub forum_tags: Vec<ForumTagView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -501,6 +557,7 @@ pub struct Server {
     pub channels: Vec<Channel>,
     pub members: Vec<Member>,
     pub emojis: Vec<CustomEmoji>,
+    pub stickers: Vec<ServerSticker>,
     pub sounds: Vec<ServerSound>,
     pub allow_unofficial_clients: bool,
     pub hidden: bool,
@@ -733,6 +790,53 @@ pub struct Message {
     pub once: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub poll: Option<Poll>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub sticker: Option<StickerTag>,
+    /// Carte d'une capsule temporelle.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub capsule: Option<CapsuleView>,
+    /// Contenu d'une capsule : identifiant de sa carte.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub opens: Option<Id>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CapsuleView {
+    pub opens_at: Millis,
+    pub opened: bool,
+    /// Pour son auteur seulement, tant qu'elle attend : ce qu'elle contient.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub content: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub files: Vec<CapsuleFile>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CapsuleFile {
+    pub name: String,
+    pub size: u64,
+}
+
+/// Une photo ou une vidéo de l'album d'une conversation.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaItem {
+    pub message_id: Id,
+    pub author_id: Id,
+    pub created_at: Millis,
+    pub attachment: Attachment,
+    /// Miniature (jamais le fichier entier), s'il y en a une.
+    pub thumb: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaPage {
+    pub items: Vec<MediaItem>,
+    /// Repère à redonner pour la suite ; `None` : c'est tout.
+    pub next_before: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -767,6 +871,9 @@ pub struct VoiceState {
     pub speaking: bool,
     pub joined_at: Millis,
     pub direct_unavailable: bool,
+    /// Cette personne me chuchote (mon appel seulement).
+    #[serde(default)]
+    pub whispering_to_me: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -785,6 +892,61 @@ pub struct CallSession {
     pub declined: Vec<Id>,
     /// Quelqu'un d'autre est venu, même s'il est reparti.
     pub answered: bool,
+    /// À qui je chuchote (vide : tout le monde m'entend).
+    #[serde(default)]
+    pub whisper: Vec<Id>,
+    #[serde(default)]
+    pub mic: MicShare,
+    /// Le film en cours dans l'appel.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub film: Option<FilmView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilmView {
+    pub message_id: Id,
+    pub attachment_id: Id,
+    /// Qui a donné le dernier ordre.
+    pub by: Id,
+    pub playing: bool,
+    /// Position au moment où cet état est envoyé à l'interface.
+    pub position_ms: u64,
+    pub order: u32,
+    /// Je le regarde (faux : je l'ai quitté).
+    pub joined: bool,
+    pub viewers: Vec<FilmViewer>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilmViewer {
+    pub user_id: Id,
+    pub percent: u8,
+}
+
+/// « Ma voix dans son micro », pour l'appel en cours.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MicShare {
+    /// Demandent ma voix et attendent ma réponse.
+    pub asks: Vec<Id>,
+    /// Ont mon accord.
+    pub lent: Vec<Id>,
+    /// Font passer ma voix en ce moment.
+    pub used: Vec<Id>,
+    /// Les voix que j'ai demandées.
+    pub borrow: Vec<MicRequest>,
+    /// Les voix que je fais passer : l'interface ne mélange que celles-là.
+    pub passing: Vec<Id>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MicRequest {
+    pub user_id: Id,
+    /// « waiting », « yes » ou « no ».
+    pub state: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -919,10 +1081,21 @@ pub struct Settings {
     pub entrance_sound: Option<String>,
     /// Entendre les sons d'entrée des autres.
     pub hear_entry_sounds: bool,
+    /// « Micro partagé » : la sortie (câble audio virtuel) vers laquelle mon micro part en appel.
+    pub mic_share_device_id: Option<String>,
     /// Voir les pseudos des autres sans leur style.
     pub hide_name_styles: bool,
     /// Couleurs de l'appli choisies ici (`null` : le noir d'origine). Lu par l'interface seulement.
     pub color_theme: serde_json::Value,
+    /// Affichage en jeu : un petit cadre par-dessus les autres fenêtres pendant un appel.
+    pub overlay_enabled: bool,
+    /// top-left, top-right, bottom-left ou bottom-right.
+    pub overlay_corner: String,
+    /// small, medium ou large.
+    pub overlay_size: String,
+    pub overlay_speaking_only: bool,
+    /// De 0.2 à 1.
+    pub overlay_opacity: f32,
 }
 
 impl Default for Settings {
@@ -997,8 +1170,14 @@ impl Default for Settings {
             animations: true,
             entrance_sound: None,
             hear_entry_sounds: true,
+            mic_share_device_id: None,
             hide_name_styles: false,
             color_theme: serde_json::Value::Null,
+            overlay_enabled: true,
+            overlay_corner: "top-left".into(),
+            overlay_size: "medium".into(),
+            overlay_speaking_only: false,
+            overlay_opacity: 0.9,
         }
     }
 }
@@ -1080,6 +1259,9 @@ pub enum CoreEvent {
     CallUpdated { call: Option<CallSession> },
     #[serde(rename = "call.incoming", rename_all = "camelCase")]
     CallIncoming { dm_id: Id, from_user_id: Id },
+    /// La personne à qui je chuchotais est partie : mon micro est coupé.
+    #[serde(rename = "voice.whisperStopped", rename_all = "camelCase")]
+    WhisperStopped { user_id: Id },
     /// Quelqu'un (ou moi) joue un son dans mon appel.
     #[serde(rename = "voice.sound", rename_all = "camelCase")]
     SoundPlayed { channel_id: Id, user_id: Id, sound_id: Id, #[serde(skip_serializing_if = "Option::is_none")] sound: Option<HeardSound> },

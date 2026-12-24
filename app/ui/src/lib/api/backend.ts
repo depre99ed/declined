@@ -104,8 +104,8 @@ export interface Backend {
   setNickname(a: { serverId: T.Id; userId: T.Id; nickname: string | null }): Promise<void>;
 
   // Salons et catégories
-  createChannel(a: { serverId: T.Id; name: string; kind: T.ChannelKind; categoryId: T.Id | null; private: boolean }): Promise<T.Channel>;
-  updateChannel(a: { channelId: T.Id; name?: string; topic?: string; ephemeralSeconds?: number | null; slowmodeSeconds?: number; userLimit?: number; overwrites?: T.PermissionOverwrite[]; private?: boolean }): Promise<T.Channel>;
+  createChannel(a: { serverId: T.Id; name: string; kind: T.ChannelKind; categoryId: T.Id | null; private: boolean; forum?: boolean }): Promise<T.Channel>;
+  updateChannel(a: { channelId: T.Id; name?: string; topic?: string; ephemeralSeconds?: number | null; slowmodeSeconds?: number; userLimit?: number; overwrites?: T.PermissionOverwrite[]; private?: boolean; tags?: { id: number | null; name: string }[] }): Promise<T.Channel>;
   deleteChannel(a: { channelId: T.Id }): Promise<void>;
   createCategory(a: { serverId: T.Id; name: string }): Promise<T.Category>;
   updateCategory(a: { categoryId: T.Id; name?: string }): Promise<void>;
@@ -135,12 +135,43 @@ export interface Backend {
   renameEmoji(a: { serverId: T.Id; emojiId: T.Id; name: string }): Promise<void>;
   deleteEmoji(a: { serverId: T.Id; emojiId: T.Id }): Promise<void>;
 
+  // Autocollants
+  listMyStickers(): Promise<T.MySticker[]>;
+  /** `path` : PNG, WebP, GIF ou APNG. Le cœur le réduit à 320 px et 512 Kio, sans métadonnées. */
+  addMySticker(a: { path: string; name: string }): Promise<T.Id>;
+  /** Un autocollant reçu rejoint les miens. */
+  keepSticker(a: { attachmentId: T.Id; name: string }): Promise<T.Id>;
+  renameMySticker(a: { id: T.Id; name: string }): Promise<void>;
+  deleteMySticker(a: { id: T.Id }): Promise<void>;
+  uploadSticker(a: { serverId: T.Id; path: string; name: string }): Promise<T.ServerSticker>;
+  /** `fromServerId` absent : un des miens. */
+  sendSticker(a: { channelId: T.Id; stickerId: T.Id; fromServerId?: T.Id; replyTo?: T.Id }): Promise<T.Message>;
+
+  // Forums
+  listForumPosts(a: { channelId: T.Id }): Promise<T.ForumPost[]>;
+  /** Le premier message et son fil, d'un seul geste. Renvoie l'identifiant du fil. */
+  createForumPost(a: { channelId: T.Id; title: string; content: string; filePaths: string[]; tags: number[] }): Promise<T.Id>;
+
   // Table de sons
   /** `path` : Opus dans Ogg, 5 s et 512 Kio au plus (voir lib/audio/importSound). Le cœur le réécrit sans métadonnées. */
   uploadSound(a: { serverId: T.Id; name: string; path: string; emoji: string | null; volume: number }): Promise<T.ServerSound>;
   deleteSound(a: { serverId: T.Id; soundId: T.Id }): Promise<void>;
   /** Dans mon appel en cours : un son livré (« builtin:… ») ou du serveur de l'appel. Revient par « voice.sound ». */
   playSound(a: { soundId: T.Id }): Promise<void>;
+  /** Dans mon appel : ma voix ne part plus qu'à ces personnes (liste vide : à tout le monde). */
+  setWhisper(a: { userIds: T.Id[] }): Promise<void>;
+  /** Micro partagé : demander la voix de quelqu'un, répondre, puis la faire passer ou non. */
+  micAsk(a: { userId: T.Id }): Promise<void>;
+  micAnswer(a: { userId: T.Id; accept: boolean }): Promise<void>;
+  micPass(a: { userId: T.Id; on: boolean }): Promise<void>;
+  /** Cinéma : lancer une vidéo de la conversation, la commander pour tous, dire où en est mon
+   *  téléchargement, la quitter ou y revenir. */
+  filmOpen(a: { messageId: T.Id; attachmentId: T.Id }): Promise<void>;
+  filmState(a: { attachmentId: T.Id; playing: boolean; positionMs: number }): Promise<void>;
+  filmReady(a: { attachmentId: T.Id; percent: number }): Promise<void>;
+  filmJoin(a: { attachmentId: T.Id; join: boolean }): Promise<void>;
+  /** Adresse où essayer de lire une vidéo choisie, avant de l'envoyer. */
+  previewVideo(a: { path: string }): Promise<string>;
   // Mes sons : locaux ; joués dans un appel avec l'identifiant « mine:<id> ».
   listMySounds(): Promise<T.MySound[]>;
   /** Même format que `uploadSound`. Renvoie l'identifiant. */
@@ -157,6 +188,12 @@ export interface Backend {
   getMessagesAround(a: { channelId: T.Id; messageId: T.Id; limit: number }): Promise<T.MessagePage>;
   sendMessage(a: { channelId: T.Id; content: string; replyTo?: T.Id; filePaths: string[]; replyMention?: boolean; silent?: boolean; once: boolean; voice?: T.VoiceInfo }): Promise<T.Message>;
   sendPoll(a: { channelId: T.Id; question: string; options: string[]; multi: boolean; durationHours: number | null }): Promise<T.Message>;
+  /** Publie une carte scellée ; le contenu part à la date (`dateLabel` : la date écrite dans la carte). */
+  createCapsule(a: { channelId: T.Id; content: string; filePaths: string[]; opensAt: T.Millis; dateLabel: string }): Promise<T.Message>;
+  /** Annule une capsule en attente : sa carte est supprimée partout. */
+  cancelCapsule(a: { channelId: T.Id; messageId: T.Id }): Promise<void>;
+  /** Photos et vidéos de la conversation, du plus récent au plus ancien. */
+  listMedia(a: { channelId: T.Id; before?: string; limit: number }): Promise<T.MediaPage>;
   /** Remplace mon vote ; liste vide : le retire. */
   votePoll(a: { channelId: T.Id; messageId: T.Id; choices: number[] }): Promise<void>;
   /** Contenu d'un message à lecture unique : ne marche qu'une fois. */
@@ -249,6 +286,9 @@ export interface Backend {
   getDefaultSettings(): Promise<T.Settings>;
   /** Journal en mémoire ; sans `on`, lecture seule. */
   journal(a: { on?: boolean }): Promise<[boolean, T.JournalLine[]]>;
+  /** Affichage en jeu (coque) : qui est dans l'appel, ou `null`. Rend les photos qui lui manquent. */
+  overlayUpdate(a: { content: T.OverlayContent | null }): Promise<{ missing: string[] }>;
+  overlayAvatar(a: { url: string }): Promise<void>;
   /** Rendre la mémoire que le moteur d'affichage garde en réserve (l'appli n'est pas devant). */
   rest(a: { on: boolean }): Promise<void>;
   copyText(a: { text: string; guard: boolean }): Promise<void>;

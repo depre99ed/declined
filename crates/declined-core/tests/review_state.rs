@@ -118,11 +118,12 @@ fn post(author: &str, lamport: u64, srv: u64, at: i64, text: &str, ttl: Option<u
         at,
         srv,
         kind: MsgOpKind::Post { content: text.into(), reply_to: None, attachments, mention_everyone: false, mentions: vec![], call: None, ttl, once: false, poll: None },
+        extra: Default::default(),
     }
 }
 
 fn other_op(author: &str, lamport: u64, at: i64, kind: MsgOpKind) -> MsgOp {
-    MsgOp { id: String::new(), salt: declined_crypto::random_id(), lamport, author: author.into(), at, srv: 0, kind }
+    MsgOp { id: String::new(), salt: declined_crypto::random_id(), lamport, author: author.into(), at, srv: 0, kind, extra: Default::default() }
 }
 
 fn file_meta(author: &str, size: u64) -> AttachmentMeta {

@@ -13,7 +13,7 @@
 //!   si l'un des deux cache son adresse ([`PeerMedia::relay`]), seul le relais est accepté.
 
 use std::any::Any;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -44,6 +44,11 @@ const HEAD: usize = 10;
 /// Drapeau d'une trame de son : remplissage, rien à jouer (voir lib/call/frame.ts).
 const FILLER: u8 = 16;
 
+/// Chuchotement : après un changement, le temps laissé à ce qui sort encore de la capture (personne de
+/// plus ne l'entend), puis celui pendant lequel les trames partent sans leurs copies des précédentes.
+const HOLD: Duration = Duration::from_millis(300);
+const SCRUB: Duration = Duration::from_millis(600);
+
 /// « Je regarde » est répété toutes les 3 s ; au-delà de ce délai, la personne ne regarde plus.
 const WATCH_LIFE: Duration = Duration::from_secs(10);
 /// Si la personne qui partage l'a choisi : une image clé par minute à ceux qui ne regardent pas, pour l'aperçu.
@@ -73,6 +78,28 @@ fn blank(frame: &[u8]) -> Vec<u8> {
         *flags = FILLER;
     }
     f
+}
+
+/// La même trame de voix, sans les copies des précédentes qu'elle embarque (voir lib/call/frame.ts). Même
+/// taille. Illisible : muette, jamais telle quelle.
+fn without_copies(frame: &[u8]) -> Vec<u8> {
+    let strip = || {
+        // [seq 2][drapeaux][niveau][k][k+1 longueurs][trames n-k … n-1][trame n][zéros]
+        let p = frame.get(HEAD..)?;
+        let k = *p.get(4)? as usize;
+        let len = |i: usize| p.get(5 + 2 * i..7 + 2 * i).map(|b| u16::from_be_bytes([b[0], b[1]]) as usize);
+        let mut at = 5 + 2 * (k + 1);
+        for i in 0..k {
+            at += len(i)?;
+        }
+        let data = p.get(at..at.checked_add(len(k)?)?)?;
+        let mut out = vec![0; frame.len()];
+        out[..HEAD + 4].copy_from_slice(&frame[..HEAD + 4]);
+        out[HEAD + 5..HEAD + 7].copy_from_slice(&(data.len() as u16).to_be_bytes());
+        out[HEAD + 7..HEAD + 7 + data.len()].copy_from_slice(data);
+        Some(out)
+    };
+    strip().unwrap_or_else(|| blank(frame))
 }
 
 fn is_filler(frame: &[u8]) -> bool {
@@ -603,6 +630,12 @@ pub struct Hub {
     /// Clé derrière `out` : la même clé ne doit jamais repartir d'un compteur à zéro.
     out_key: Option<CallKey>,
     pub muted: bool,
+    /// Chuchotement : les seules personnes à qui ma voix part.
+    whisper: Option<HashSet<String>>,
+    /// Ceux d'avant le dernier changement, tant que ce qui était en cours de capture peut encore sortir.
+    held: Option<(HashSet<String>, Instant)>,
+    /// Jusque-là, pas de copies des trames précédentes.
+    scrub: Option<Instant>,
     pub peers: HashMap<String, PeerMedia>,
     pub sink: Option<Sink>,
     /// Débit constant demandé : micro coupé, des trames vides partent à la place de la voix.
@@ -617,7 +650,7 @@ pub struct Hub {
 
 impl Default for Hub {
     fn default() -> Self {
-        Hub { out: None, out_key: None, muted: false, peers: HashMap::new(), sink: None, constant: false, previews: false, is_direct: direct, order: 0, asked: [None; 2] }
+        Hub { out: None, out_key: None, muted: false, whisper: None, held: None, scrub: None, peers: HashMap::new(), sink: None, constant: false, previews: false, is_direct: direct, order: 0, asked: [None; 2] }
     }
 }
 
@@ -660,14 +693,8 @@ impl Hub {
         match kind {
             LOCAL => self.report(frame),
             MIC | SCREEN_AUDIO | CONTROL => {
-                let Some(ct) = self.seal(frame) else { return };
-                // Une trame de contrôle adressée à quelqu'un ne va qu'à cette personne.
-                let to = (kind == CONTROL).then(|| frame.get(HEAD + 1..HEAD + 33)).flatten().map(hex::encode);
-                for (uid, p) in &self.peers {
-                    if to.as_ref().is_some_and(|t| t != uid) || (kind == SCREEN_AUDIO && !p.wants(SCREEN)) {
-                        continue;
-                    }
-                    let Some(c) = p.live(self.is_direct) else { continue };
+                for (uid, ct) in self.outgoing(frame) {
+                    let Some(c) = self.peers.get(&uid).and_then(|p| p.live(self.is_direct)) else { continue };
                     if c.send_datagram(ct.clone()).is_err() {
                         // Trop grosse pour un datagramme sur ce chemin : un flux à elle seule.
                         let (c, ct) = (c.clone(), ct.clone());
@@ -682,6 +709,62 @@ impl Hub {
             CAMERA | SCREEN => self.send_image(kind, frame, rt),
             _ => {}
         }
+    }
+
+    /// Ce qui part, et à qui : le tri du chuchotement se fait ici, avant tout envoi. Les autres reçoivent au
+    /// même rythme une trame muette de la même taille, jamais la voix, même chiffrée.
+    fn outgoing(&mut self, frame: &[u8]) -> Vec<(String, Bytes)> {
+        let Some(kind) = frame.first().copied() else { return Vec::new() };
+        let now = Instant::now();
+        let voice = kind == MIC;
+        let only = if voice { self.audience(now) } else { None };
+        let clean;
+        let frame = if voice && self.scrub.is_some_and(|t| now < t) && !is_filler(frame) {
+            clean = without_copies(frame);
+            &clean[..]
+        } else {
+            frame
+        };
+        let Some(ct) = self.seal(frame) else { return Vec::new() };
+        let mut mute: Option<Bytes> = None;
+        // Une trame de contrôle adressée à quelqu'un ne va qu'à cette personne.
+        let to = (kind == CONTROL).then(|| frame.get(HEAD + 1..HEAD + 33)).flatten().map(hex::encode);
+        let uids: Vec<String> = self.peers.iter().filter(|(uid, p)| to.as_ref().is_none_or(|t| t == *uid) && (kind != SCREEN_AUDIO || p.wants(SCREEN))).map(|(uid, _)| uid.clone()).collect();
+        let mut out = Vec::with_capacity(uids.len());
+        for uid in uids {
+            if only.as_ref().is_none_or(|o| o.contains(&uid)) {
+                out.push((uid, ct.clone()));
+                continue;
+            }
+            if mute.is_none() {
+                mute = self.seal(&blank(frame));
+            }
+            if let Some(m) = &mute {
+                out.push((uid, m.clone()));
+            }
+        }
+        out
+    }
+
+    /// Qui a le droit d'entendre ma voix maintenant ; rien : tout le monde.
+    fn audience(&mut self, now: Instant) -> Option<HashSet<String>> {
+        if self.held.as_ref().is_some_and(|(_, until)| now >= *until) {
+            self.held = None;
+        }
+        match (&self.whisper, &self.held) {
+            (Some(w), Some((h, _))) => Some(w.intersection(h).cloned().collect()),
+            (Some(w), None) => Some(w.clone()),
+            (None, Some((h, _))) => Some(h.clone()),
+            (None, None) => None,
+        }
+    }
+
+    pub fn set_whisper(&mut self, to: Option<HashSet<String>>) {
+        let now = Instant::now();
+        let before = self.audience(now);
+        self.whisper = to;
+        self.held = before.map(|b| (b, now + HOLD));
+        self.scrub = Some(now + SCRUB);
     }
 
     /// Fin de mon partage : « je regarde » ne vaut que pour lui, jamais pour le suivant.
@@ -917,6 +1000,9 @@ impl Hub {
         self.out = None;
         self.out_key = None;
         self.muted = false;
+        self.whisper = None;
+        self.held = None;
+        self.scrub = None;
     }
 }
 
@@ -1291,5 +1377,130 @@ mod tests {
         cb.close(0u32.into(), b"");
         pause().await;
         assert!(!look(), "liaison coupée");
+    }
+}
+
+#[cfg(test)]
+mod whisper_tests {
+    use super::*;
+
+    /// Une trame de micro comme lib/call/frame.ts les écrit : `copies` trames précédentes, puis la neuve.
+    fn voice(seq: u16, copies: &[&[u8]], data: &[u8]) -> Vec<u8> {
+        let mut f = vec![0u8; HEAD];
+        f[0] = MIC;
+        f.extend_from_slice(&seq.to_be_bytes());
+        f.extend_from_slice(&[0, 90, copies.len() as u8]);
+        for d in copies.iter().chain([&data]) {
+            f.extend_from_slice(&(d.len() as u16).to_be_bytes());
+        }
+        for d in copies.iter().chain([&data]) {
+            f.extend_from_slice(d);
+        }
+        f.resize(f.len() + 7, 0);
+        f
+    }
+
+    fn has(frame: &[u8], what: &[u8]) -> bool {
+        frame.windows(what.len()).any(|w| w == what)
+    }
+
+    struct Room {
+        hub: Hub,
+        ears: HashMap<String, FrameCrypter>,
+    }
+
+    impl Room {
+        fn new(names: &[&str]) -> Room {
+            let key = CallKey::generate(0);
+            let mut hub = Hub::default();
+            hub.set_key(&key);
+            for n in names {
+                hub.peers.entry(n.to_string()).or_default();
+            }
+            Room { hub, ears: names.iter().map(|n| (n.to_string(), FrameCrypter::new(&key, 1))).collect() }
+        }
+        /// Ce que chacun recevrait, déchiffré.
+        fn send(&mut self, frame: &[u8]) -> HashMap<String, Vec<u8>> {
+            let out = self.hub.outgoing(frame);
+            out.into_iter().map(|(u, ct)| { let p = self.ears.get_mut(&u).unwrap().decrypt_frame(&ct).unwrap().1; (u, p) }).collect()
+        }
+    }
+
+    fn only(names: &[&str]) -> Option<HashSet<String>> {
+        Some(names.iter().map(|n| n.to_string()).collect())
+    }
+
+    #[test]
+    fn a_whisper_leaves_only_for_the_chosen() {
+        let mut r = Room::new(&["bob", "carole", "david"]);
+        let open = voice(1, &[], b"BONJOUR-TOUS");
+        assert!(r.send(&open).values().all(|f| f == &open));
+        r.hub.set_whisper(only(&["bob"]));
+        std::thread::sleep(HOLD + Duration::from_millis(50));
+        let secret = voice(2, &[b"BONJOUR-TOUS"], b"SECRET-POUR-BOB");
+        let got = r.send(&secret);
+        assert_eq!(got.len(), 3, "tout le monde reçoit une trame, au même rythme");
+        assert!(has(&got["bob"], b"SECRET-POUR-BOB"));
+        for other in ["carole", "david"] {
+            let f = &got[other];
+            assert_eq!(f.len(), got["bob"].len(), "même taille");
+            assert!(is_filler(f) && !has(f, b"SECRET") && !has(f, b"BONJOUR"), "muette");
+            assert_eq!(f[HEAD..HEAD + 2], secret[HEAD..HEAD + 2], "même numéro, pour les mesures");
+            assert!(f[HEAD + 3..].iter().all(|b| *b == 0));
+        }
+        // On peut en ajouter : la personne ajoutée n'entend pas ce qui précède, même par les copies.
+        r.hub.set_whisper(only(&["bob", "carole"]));
+        let next = voice(3, &[b"SECRET-POUR-BOB"], b"POUR-LES-DEUX");
+        let got = r.send(&next);
+        assert!(got.values().all(|f| !has(f, b"SECRET-POUR-BOB")));
+        assert!(has(&got["bob"], b"POUR-LES-DEUX") && is_filler(&got["carole"]) && is_filler(&got["david"]), "encore un instant");
+        std::thread::sleep(HOLD + Duration::from_millis(50));
+        let got = r.send(&voice(4, &[b"POUR-LES-DEUX"], b"SUITE"));
+        assert!(has(&got["carole"], b"SUITE") && !has(&got["carole"], b"POUR-LES-DEUX") && is_filler(&got["david"]));
+    }
+
+    #[test]
+    fn stopping_never_replays_the_whisper_to_the_others() {
+        let mut r = Room::new(&["bob", "carole"]);
+        r.hub.set_whisper(only(&["bob"]));
+        std::thread::sleep(HOLD + Duration::from_millis(50));
+        r.send(&voice(1, &[], b"SECRET"));
+        r.hub.set_whisper(None);
+        // Ce qui était encore dans la capture au moment du clic reste privé.
+        let tail = r.send(&voice(2, &[b"SECRET"], b"FIN-DE-PHRASE"));
+        assert!(has(&tail["bob"], b"FIN-DE-PHRASE") && is_filler(&tail["carole"]));
+        std::thread::sleep(HOLD + Duration::from_millis(50));
+        let got = r.send(&voice(3, &[b"SECRET", b"FIN-DE-PHRASE"], b"A-TOUS"));
+        assert!(got.values().all(|f| has(f, b"A-TOUS") && !has(f, b"SECRET") && !has(f, b"FIN-DE-PHRASE")));
+        std::thread::sleep(SCRUB - HOLD);
+        let usual = voice(4, &[b"A-TOUS"], b"NORMAL");
+        assert!(r.send(&usual).values().all(|f| f == &usual), "les copies reviennent");
+    }
+
+    #[test]
+    fn a_whisper_to_someone_gone_reaches_nobody() {
+        let mut r = Room::new(&["bob", "carole"]);
+        r.hub.set_whisper(only(&["bob"]));
+        r.hub.peers.remove("bob");
+        let got = r.send(&voice(1, &[], b"SECRET"));
+        assert!(got.len() == 1 && is_filler(&got["carole"]) && !has(&got["carole"], b"SECRET"));
+        // Une personne qui arrive pendant un chuchotement n'est pas dans la liste.
+        r.hub.peers.entry("david".into()).or_default();
+        r.ears.insert("david".into(), FrameCrypter::new(r.hub.out_key.as_ref().unwrap(), 1));
+        assert!(is_filler(&r.send(&voice(2, &[], b"SECRET"))["david"]));
+    }
+
+    #[test]
+    fn broken_frames_are_silenced_rather_than_sent_whole() {
+        let good = voice(9, &[b"AVANT", b"ENCORE"], b"NEUF");
+        let stripped = without_copies(&good);
+        assert!(stripped.len() == good.len() && has(&stripped, b"NEUF") && !has(&stripped, b"AVANT") && !has(&stripped, b"ENCORE"));
+        for i in 0..good.len() {
+            let cut = without_copies(&good[..i]);
+            assert!(cut.len() == i && !has(&cut, b"AVANT"), "coupé à {i}");
+        }
+        let mut lie = good.clone();
+        lie[HEAD + 4] = 255;
+        assert!(is_filler(&without_copies(&lie)) && !has(&without_copies(&lie), b"AVANT"));
     }
 }

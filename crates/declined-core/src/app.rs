@@ -14,6 +14,8 @@ use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
 use crate::channel_log::{MsgOpKind, PollSpec, VoiceMeta};
+use crate::engine::capsules::CapsuleBackup;
+use crate::engine::forum::ForumTagInput;
 use crate::engine::privacy::Backup;
 use crate::engine::state::*;
 use crate::engine::view::asset_ref;
@@ -186,6 +188,11 @@ impl App {
     /// Proxy HTTP local menant à Tor, fourni par la coque quand il est prêt.
     pub fn set_tor_proxy(&self, url: Option<String>) {
         *self.tor.lock().unwrap() = url;
+    }
+
+    /// L'affichage en jeu peut-il se montrer ? Déverrouillée, et hors du mode fantôme.
+    pub fn allows_overlay(&self) -> bool {
+        self.phase() == AppPhase::Unlocked && !self.prefs.lock().unwrap()["ghost"].as_bool().unwrap_or(false)
     }
 
     pub fn wants_tor(&self) -> bool {
@@ -621,7 +628,7 @@ impl App {
     }
 
     fn remember_prefs(&self, s: &Settings) {
-        let v = json!({ "theme": s.theme, "fontScale": s.font_scale, "panicHotkey": s.panic_hotkey, "torEnabled": s.tor_enabled, "hideTor": s.hide_tor, "relayCalls": s.relay_calls, "autoUpdate": s.auto_update, "lockWithWindows": s.lock_with_windows, "wipeAfterErrors": s.wipe_after_errors, "background": s.close_to_tray && !s.ghost_mode, "autostart": s.autostart });
+        let v = json!({ "theme": s.theme, "fontScale": s.font_scale, "panicHotkey": s.panic_hotkey, "torEnabled": s.tor_enabled, "hideTor": s.hide_tor, "relayCalls": s.relay_calls, "autoUpdate": s.auto_update, "lockWithWindows": s.lock_with_windows, "wipeAfterErrors": s.wipe_after_errors, "background": s.close_to_tray && !s.ghost_mode, "autostart": s.autostart, "ghost": s.ghost_mode });
         *self.prefs.lock().unwrap() = v.clone();
         let _ = std::fs::write(self.dir.join("prefs.json"), v.to_string());
     }
@@ -672,7 +679,11 @@ impl App {
                 // À la suite depuis la 1.0.4 : absents d'un fichier plus ancien.
                 let (cues, rest): (Vec<(String, String, Vec<u8>)>, &[u8]) = postcard::take_from_bytes(rest).unwrap_or((Vec::new(), &[]));
                 // Puis, depuis la 1.0.5, mes sons et le style de mon profil.
-                let mine: Personal = postcard::from_bytes(rest).unwrap_or_default();
+                let (mine, rest): (Personal, &[u8]) = postcard::take_from_bytes(rest).unwrap_or((Personal::default(), &[]));
+                // Puis, depuis la 1.0.6, les capsules : le compte principal, puis chaque identité.
+                let (capsules, rest): (Vec<Vec<CapsuleBackup>>, &[u8]) = postcard::take_from_bytes(rest).unwrap_or((Vec::new(), &[]));
+                // Puis mes autocollants.
+                let stickers: Vec<(String, crate::engine::stickers::MySticker)> = postcard::from_bytes(rest).unwrap_or_default();
                 let personas = std::mem::take(&mut b.personas);
                 self.create(new, Origin::Backup(Box::new(b))).await?;
                 self.restore_personas(personas).await?;
@@ -688,6 +699,10 @@ impl App {
                         }
                     }
                 }
+                for (e, list) in self.engines().into_iter().zip(capsules) {
+                    e.st.lock().await.import_capsules(list)?;
+                }
+                self.engine()?.st.lock().await.restore_stickers(stickers);
                 {
                     let e = self.engine()?;
                     let mut st = e.st.lock().await;
@@ -848,16 +863,34 @@ impl App {
                 Self::check_password(&pw)?;
                 self.paths.check(Path::new(&path))?;
                 let with = get(&a, "includeMessages").unwrap_or(false);
-                let mut b = e.st.lock().await.export(e.device_secret, with)?;
+                let mut budget = crate::engine::capsules::backup_budget();
+                let mut capsules = Vec::new();
+                let mut left_out = false;
+                let mut b = {
+                    let st = e.st.lock().await;
+                    let (c, l) = st.export_capsules(&mut budget);
+                    capsules.push(c);
+                    left_out |= l;
+                    st.export(e.device_secret, with)?
+                };
                 let personas = self.personas.read().unwrap().clone();
                 for p in personas {
-                    b.personas.push(p.engine.st.lock().await.export(p.engine.device_secret, with)?);
+                    let st = p.engine.st.lock().await;
+                    let (c, l) = st.export_capsules(&mut budget);
+                    capsules.push(c);
+                    left_out |= l;
+                    b.personas.push(st.export(p.engine.device_secret, with)?);
                 }
                 let mut plain = postcard::to_allocvec(&b)?;
                 {
                     let st = e.st.lock().await;
                     plain.extend(postcard::to_allocvec(&st.cues()?)?);
                     plain.extend(postcard::to_allocvec(&Personal { sounds: st.my_sounds()?, extra: st.my_extra.clone() })?);
+                    plain.extend(postcard::to_allocvec(&capsules)?);
+                    plain.extend(postcard::to_allocvec(&st.my_stickers()?)?);
+                    if left_out {
+                        st.toast("warning", "Des fichiers de capsules trop gros ne sont pas dans le fichier de secours.");
+                    }
                 }
                 let kdf = self.kdf;
                 let sealed = tokio::task::spawn_blocking(move || backup::export_with_params(&plain, &pw, kdf)).await.map_err(|e| Fail(e.to_string()))??;
@@ -921,6 +954,67 @@ impl App {
                         metas.push(meta);
                     }
                     e.st.lock().await.send_message_as(&chan, &content, reply, metas, once.unwrap_or(false), get(&a, "replyMention").unwrap_or(false))
+                }
+                .await;
+                if r.is_err() {
+                    let mut st = e.st.lock().await;
+                    ids.iter().for_each(|i| st.forget_file(i));
+                    e.staged.lock().unwrap().extend(kept);
+                }
+                return ok(r?);
+            }
+            "addMySticker" => {
+                let (_, src) = e.take_source(&get::<String>(&a, "path")?)?;
+                let bytes = tokio::task::spawn_blocking(move || crate::engine::stickers::load(src)).await.map_err(|e| Fail(e.to_string()))??;
+                let name: String = get(&a, "name")?;
+                let id = e.st.lock().await.add_my_sticker(&name, bytes)?;
+                return Ok(json!(id));
+            }
+            // Un autocollant reçu rejoint les miens.
+            "keepSticker" => {
+                let id: String = get(&a, "attachmentId")?;
+                let bytes = e.sticker_attachment(&id).await?;
+                let name: String = get(&a, "name")?;
+                let id = e.st.lock().await.add_my_sticker(&name, bytes)?;
+                return Ok(json!(id));
+            }
+            "uploadSticker" => {
+                let (_, src) = e.take_source(&get::<String>(&a, "path")?)?;
+                let bytes = tokio::task::spawn_blocking(move || crate::engine::stickers::load(src)).await.map_err(|e| Fail(e.to_string()))??;
+                let sid: String = get(&a, "serverId")?;
+                let name: String = get(&a, "name")?;
+                return ok(e.st.lock().await.add_server_sticker(&sid, &name, &bytes)?);
+            }
+            "sendSticker" => {
+                let chan: String = get(&a, "channelId")?;
+                return ok(e.send_sticker(&chan, get(&a, "stickerId")?, get(&a, "fromServerId")?, get(&a, "replyTo")?).await?);
+            }
+            // Un sujet de forum : le premier message et son fil, d'un seul geste.
+            "createForumPost" => {
+                let chan: String = get(&a, "channelId")?;
+                let paths: Vec<String> = get(&a, "filePaths").unwrap_or_default();
+                let (title, content, tags): (String, String, Vec<u8>) = (get(&a, "title")?, get(&a, "content")?, get(&a, "tags")?);
+                return ok(e.create_forum_post(&chan, &title, &content, paths, tags).await?);
+            }
+            "previewVideo" => return ok(e.preview_video(&get::<String>(&a, "path")?)?),
+            "createCapsule" => {
+                let chan: String = get(&a, "channelId")?;
+                let paths: Vec<String> = get(&a, "filePaths").unwrap_or_default();
+                let (content, opens_at, date): (String, i64, String) = (get(&a, "content")?, get(&a, "opensAt")?, get(&a, "dateLabel")?);
+                e.st.lock().await.check_capsule(&chan, opens_at, paths.len())?; // avant de chiffrer pour rien
+                let kept: Vec<_> = e.staged.lock().unwrap().iter().filter(|(k, _)| paths.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
+                let mut ids = Vec::new();
+                let r = async {
+                    let mut metas = Vec::new();
+                    for p in &paths {
+                        let (id, mut rec, meta) = e.prepare_copy(p).await?;
+                        ids.push(id.clone());
+                        let st = e.st.lock().await;
+                        (rec.author, rec.chan) = (st.me.clone(), chan.clone());
+                        st.store.put_record("file", &id, &rec)?;
+                        metas.push(meta);
+                    }
+                    e.st.lock().await.create_capsule(&chan, &content, metas, opens_at, &date)
                 }
                 .await;
                 if r.is_err() {
@@ -1093,7 +1187,17 @@ impl App {
         let tor = e.tor_proxy.is_some();
         let node = e.net().node_id();
         let mut st = e.st.lock().await;
-        self.local(&mut st, method, &a, node, tor)
+        let r = self.local(&mut st, method, &a, node, tor);
+        // Je veux parler à ces personnes maintenant : on les cherche sans attendre le prochain tour.
+        let who = match method {
+            "joinVoice" | "startDmCall" | "acceptCall" if r.is_ok() => st.voice.mine.as_ref().map(|m| st.recipients(&m.chan)).unwrap_or_default(),
+            "openDm" if r.is_ok() => get::<String>(&a, "userId").into_iter().collect(),
+            _ => Vec::new(),
+        };
+        if !who.is_empty() {
+            e.look_for(&who);
+        }
+        r
     }
 
     async fn icon(&self, e: &Engine, a: &Value, key: &str, w: u32, h: u32) -> Res<Option<Option<AssetHash>>> {
@@ -1208,6 +1312,7 @@ impl App {
             s.output_volume = s.output_volume.clamp(0.0, 2.0);
             s.soundboard_volume = s.soundboard_volume.clamp(0.0, 1.0);
             s.entrance_sound = s.entrance_sound.filter(|h| crate::ids::valid_hex(h, 64));
+            s.mic_share_device_id = s.mic_share_device_id.filter(|d| !d.is_empty() && d.len() <= 512);
             if s.color_theme.to_string().len() > 2_000 {
                 s.color_theme = Value::Null;
             }
@@ -1229,6 +1334,13 @@ impl App {
             }
             s.parallel_downloads = s.parallel_downloads.clamp(1, 10);
             s.offline_file_max_mb = s.offline_file_max_mb.min(1024);
+            if !matches!(s.overlay_corner.as_str(), "top-left" | "top-right" | "bottom-left" | "bottom-right") {
+                s.overlay_corner = "top-left".into();
+            }
+            if !matches!(s.overlay_size.as_str(), "small" | "medium" | "large") {
+                s.overlay_size = "medium".into();
+            }
+            s.overlay_opacity = s.overlay_opacity.clamp(0.2, 1.0);
             s.recent_emojis.truncate(27);
             s.recent_emojis.retain(|e| e.len() <= 80);
             st.settings = s.clone();
@@ -1296,6 +1408,16 @@ impl App {
                 DONE
             }
             "getSecurityStatus" => ok(self.security(st)),
+            // ---- mes autocollants
+            "listMyStickers" => ok(st.view_my_stickers()?),
+            "renameMySticker" => {
+                st.rename_my_sticker(&s("id")?, &s("name")?)?;
+                DONE
+            }
+            "deleteMySticker" => {
+                st.delete_my_sticker(&s("id")?)?;
+                DONE
+            }
             // ---- mes sons (locaux : les autres ne les reçoivent que lorsque je les joue)
             "listMySounds" => ok(st
                 .my_sounds()?
@@ -1391,6 +1513,8 @@ impl App {
                 let u = s("userId")?;
                 st.set_rel(&u, Relationship::Blocked);
                 st.purge_outbox(&u);
+                let dm = crate::engine::state::dm_id(&st.me, &u);
+                st.drop_capsules(|r| r.space == dm);
                 forget_token(st, &u);
                 DONE
             }
@@ -1561,7 +1685,9 @@ impl App {
             // ---- salons
             "createChannel" => {
                 let sid = s("serverId")?;
-                let op = st.server_op(&sid, Op::CreateChannel { name: s("name")?, kind: get(a, "kind")?, category_id: get(a, "categoryId")?, private: get(a, "private")? })?;
+                let forum = get::<Option<bool>>(a, "forum")?.unwrap_or(false);
+                let tail = if forum { declined_proto::extra::tail(&st.forum_extra(None, get::<Option<Vec<ForumTagInput>>>(a, "tags")?.unwrap_or_default())?) } else { Vec::new() };
+                let op = st.server_op_with(&sid, Op::CreateChannel { name: s("name")?, kind: get(a, "kind")?, category_id: get(a, "categoryId")?, private: get(a, "private")? }, tail)?;
                 ok(channel(st, &sid, &child('c', &op)))
             }
             "updateChannel" => {
@@ -1576,7 +1702,11 @@ impl App {
                     set_private(&mut v, &sid, &st.me, private);
                     ow = Some(v);
                 }
-                st.server_op(&sid, Op::UpdateChannel {
+                let tail = match get::<Option<Vec<ForumTagInput>>>(a, "tags")? {
+                    Some(tags) => declined_proto::extra::tail(&st.forum_extra(Some(&id), tags)?),
+                    None => Vec::new(),
+                };
+                st.server_op_with(&sid, Op::UpdateChannel {
                     id: id.clone(),
                     name: get(a, "name")?,
                     topic: get(a, "topic")?,
@@ -1584,7 +1714,7 @@ impl App {
                     slowmode_seconds: get(a, "slowmodeSeconds")?,
                     user_limit: get(a, "userLimit")?,
                     overwrites: ow,
-                })?;
+                }, tail)?;
                 ok(channel(st, &sid, &id))
             }
             "deleteChannel" => {
@@ -1794,6 +1924,14 @@ impl App {
                 }
                 ok(page)
             }
+            "cancelCapsule" => {
+                st.cancel_capsule(&s("channelId")?, &s("messageId")?)?;
+                DONE
+            }
+            "listMedia" => {
+                let limit = get::<Option<usize>>(a, "limit")?.unwrap_or(30);
+                ok(st.list_media(&s("channelId")?, get::<Option<String>>(a, "before")?.as_deref(), limit)?)
+            }
             "editMessage" => {
                 let (chan, msg, content) = (s("channelId")?, s("messageId")?, s("content")?);
                 let m = st.log(&chan).get(&msg).cloned().ok_or(Fail::from("message introuvable"))?;
@@ -1802,6 +1940,9 @@ impl App {
                 }
                 if m.once {
                     return Err("Un message à lecture unique ne se modifie pas.".into());
+                }
+                if m.capsule.is_some() {
+                    return Err("Une capsule ne se modifie pas. Tu peux l'annuler.".into());
                 }
                 if m.poll.is_some() || m.attachments.iter().any(|a| a.voice.is_some()) {
                     return Err("Un sondage ou un message vocal ne se modifie pas.".into());
@@ -1904,6 +2045,8 @@ impl App {
                 DONE
             }
 
+            // ---- forums
+            "listForumPosts" => ok(st.forum_posts(&s("channelId")?)?),
             // ---- fils
             "createThread" => {
                 let op = st.publish(&s("channelId")?, MsgOpKind::CreateThread { root: get(a, "messageId")?, name: s("name")? })?;
@@ -1972,6 +2115,17 @@ impl App {
                 st.voice_set(|p| p.streaming = v).map(|_| Value::Null)
             }
             "playSound" => st.play_sound(&s("soundId")?).map(|_| Value::Null),
+            "micAsk" => st.mic_ask(&s("userId")?).map(|_| Value::Null),
+            "micAnswer" => st.mic_answer(&s("userId")?, get(a, "accept")?).map(|_| Value::Null),
+            "micPass" => st.mic_pass(&s("userId")?, get(a, "on")?).map(|_| Value::Null),
+            "filmOpen" => st.film_open(&s("messageId")?, &s("attachmentId")?).map(|_| Value::Null),
+            "filmState" => st.film_state(&s("attachmentId")?, get(a, "playing")?, get(a, "positionMs")?).map(|_| Value::Null),
+            "filmReady" => st.film_ready(&s("attachmentId")?, get(a, "percent")?).map(|_| Value::Null),
+            "filmJoin" => st.film_join(&s("attachmentId")?, get(a, "join")?).map(|_| Value::Null),
+            "setWhisper" => {
+                let to: Vec<String> = get(a, "userIds")?;
+                st.set_whisper(to).map(|_| Value::Null)
+            }
             "getVoiceStates" => ok(st.voice.rooms.keys().map(|c| (c.clone(), st.view_voice(c))).collect::<std::collections::BTreeMap<_, _>>()),
             "serverMuteMember" => {
                 let m = VoiceMsg::ServerMute { user: s("userId")?, muted: get(a, "muted")? };

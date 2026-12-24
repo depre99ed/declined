@@ -9,6 +9,7 @@ import { onboarding } from "./onboarding.svelte";
 import { onDoor, onFriendRequest, onMessageForChime } from "./chime";
 import { cues } from "./cues.svelte";
 import { mySounds } from "./mySounds.svelte";
+import { myStickers } from "./myStickers.svelte";
 import { drafts } from "./drafts";
 
 export interface ChannelMessages {
@@ -191,6 +192,7 @@ class CoreStore {
     this.ready = false;
     cues.clear();
     mySounds.clear();
+    myStickers.clear();
     void this.backend.journal({ on: false }).catch(() => {}); // le journal ne survit pas au verrouillage
     this.me = null;
     this.users = {};
@@ -338,6 +340,8 @@ class CoreStore {
         this.voice[e.channelId] = e.states;
         break;
       case "call.updated":
+        // La position d'un film date de maintenant.
+        if (e.call?.film) e.call.film.receivedAt = performance.now();
         this.call = e.call;
         break;
       case "call.incoming":

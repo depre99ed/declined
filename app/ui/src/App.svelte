@@ -29,6 +29,7 @@
   import FloatingStream from "./lib/components/call/FloatingStream.svelte";
   import CallHost from "./lib/components/call/CallHost.svelte";
   import { call } from "./lib/call/call.svelte";
+  import { startOverlay } from "./lib/call/overlay.svelte";
   import QuickSwitcher from "./lib/components/home/QuickSwitcher.svelte";
   import ContextMenuHost from "./lib/components/ui/ContextMenuHost.svelte";
   import Toasts from "./lib/components/ui/Toasts.svelte";
@@ -41,6 +42,7 @@
   core.init();
   $effect(() => startAutoLock());
   $effect(() => startRest());
+  $effect(() => startOverlay());
   $effect(() => guardClipboard());
 
   // Au lancement (avant le mot de passe), à l'ouverture du coffre (Tor est alors prêt), puis régulièrement.

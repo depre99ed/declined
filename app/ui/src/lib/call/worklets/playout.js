@@ -12,6 +12,7 @@ class Source {
     this.gain = 1;
     this.g = 1;
     this.env = 0;
+    this.tap = false; // recopiée aussi vers le micro partagé
   }
   write(l, r) {
     if (r && !this.r) this.r = Float32Array.from(this.l);
@@ -26,7 +27,8 @@ class Source {
   silence(n) {
     this.write(new Float32Array(n), null);
   }
-  mix(outL, outR) {
+  /** `tap` : seconde sortie (micro partagé), sans le volume choisi ici. */
+  mix(outL, outR, tapL, tapR) {
     for (let i = 0; i < outL.length; i++) {
       const left = this.w - this.p;
       if (left < 1) {
@@ -40,6 +42,8 @@ class Source {
       const a = this.env * this.g;
       outL[i] += this.l[k] * a;
       if (outR) outR[i] += (this.r ?? this.l)[k] * a;
+      if (tapL) tapL[i] += this.l[k] * this.env;
+      if (tapR) tapR[i] += (this.r ?? this.l)[k] * this.env;
     }
   }
 }
@@ -64,13 +68,15 @@ class DeclinedPlayout extends AudioWorkletProcessor {
       if (m.t === "pcm") s.write(m.l, m.r);
       else if (m.t === "silence") s.silence(m.n);
       else if (m.t === "gain") s.gain = m.v;
+      else if (m.t === "tap") s.tap = m.v;
     };
   }
   process(_in, outputs) {
     const [l, r] = outputs[0];
-    for (const s of this.src.values()) s.mix(l, r);
+    const [tapL, tapR] = outputs[1] ?? [];
+    for (const s of this.src.values()) s.mix(l, r, s.tap ? tapL : null, s.tap ? tapR : null);
     // Limiteur doux : plusieurs voix fortes ne saturent pas.
-    for (const ch of outputs[0]) for (let i = 0; i < ch.length; i++) if (ch[i] > 0.8 || ch[i] < -0.8) ch[i] = Math.sign(ch[i]) * (0.8 + 0.2 * Math.tanh((Math.abs(ch[i]) - 0.8) / 0.2));
+    for (const ch of outputs.flat()) for (let i = 0; i < ch.length; i++) if (ch[i] > 0.8 || ch[i] < -0.8) ch[i] = Math.sign(ch[i]) * (0.8 + 0.2 * Math.tanh((Math.abs(ch[i]) - 0.8) / 0.2));
     if (++this.quanta % 4 === 0) {
       const b = {};
       for (const [id, s] of this.src) b[id] = [s.w, Math.max(0, s.w - s.p)];

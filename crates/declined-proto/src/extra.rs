@@ -52,6 +52,76 @@ pub struct RoleExtra {
     pub color2: Option<Rgb>,
 }
 
+/// Capsule temporelle : la carte scellée qui annonce un message à venir.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Capsule {
+    /// Date d'ouverture (ms).
+    pub opens_at: i64,
+}
+
+/// Autocollant : son nom dans le serveur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sticker {
+    pub name: String,
+}
+
+/// Étiquettes d'un sujet de forum, au plus.
+pub const MAX_TAGS: usize = 5;
+
+/// À la suite d'un message (`MsgOp`). L'ordre des champs est figé.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PostExtra {
+    /// Ce message est une carte scellée.
+    pub capsule: Option<Capsule>,
+    /// Ce message est le contenu d'une capsule : identifiant de sa carte.
+    pub opens: Option<String>,
+    pub sticker: Option<Sticker>,
+    pub tags: Vec<u8>,
+}
+
+impl PostExtra {
+    /// Ce qu'on garde : un champ hors bornes n'existe pas.
+    pub fn valid(mut self) -> Self {
+        self.capsule = self.capsule.filter(|c| c.opens_at > 0);
+        self.opens = self.opens.filter(|m| message_id(m));
+        self.sticker = self.sticker.filter(|s| (1..=32).contains(&s.name.chars().count()) && !s.name.trim().is_empty() && clean(&s.name));
+        self.tags.truncate(MAX_TAGS);
+        self
+    }
+}
+
+/// Identifiant d'un message : `m` puis 32 chiffres hexadécimaux.
+fn message_id(id: &str) -> bool {
+    id.len() == 33 && id.starts_with('m') && id.bytes().skip(1).all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Ni caractère de contrôle, ni invisible, ni inversion du sens de lecture.
+fn clean(s: &str) -> bool {
+    !s.chars().any(|c| c.is_control() || (c != '\u{200d}' && matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{00ad}' | '\u{061c}' | '\u{180e}' | '\u{3164}' | '\u{e0000}'..='\u{e007f}')))
+}
+
+/// À la suite d'un `CreateEmoji` : cette image est un autocollant du serveur. Une version plus
+/// ancienne y voit un emoji.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct EmojiExtra {
+    pub sticker: Option<Sticker>,
+}
+
+/// À la suite d'un `CreateChannel` (salon texte : c'est un forum) ou d'un `UpdateChannel` (ses
+/// étiquettes). Une version plus ancienne y voit un salon texte avec des fils.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ChannelExtra {
+    pub forum: bool,
+    pub tags: Vec<ForumTag>,
+}
+
+/// Les sujets désignent une étiquette par son numéro : renommer ou retirer les autres ne change rien.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForumTag {
+    pub id: u8,
+    pub name: String,
+}
+
 /// Octets à coller après le contenu.
 pub fn tail<T: Serialize>(extra: &T) -> Vec<u8> {
     crate::encode(extra).unwrap_or_default()
@@ -130,6 +200,20 @@ mod tests {
         assert_eq!(parse_colour("#12zz00"), None);
         assert_eq!(parse_colour("url(x)"), None);
         assert_eq!(parse_colour(&hex_colour(&[1, 200, 255])), Some([1, 200, 255]));
+    }
+
+    #[test]
+    fn a_post_tail_is_bounded_and_keeps_its_field_order() {
+        let card = format!("m{}", "a1".repeat(16));
+        let e = PostExtra { capsule: Some(Capsule { opens_at: 5 }), opens: Some(card), sticker: Some(Sticker { name: "chat".into() }), tags: vec![1, 2] };
+        assert_eq!(e.clone().valid(), e);
+        // capsule, opens, sticker, tags : dans cet ordre sur le fil.
+        assert_eq!(tail(&PostExtra { capsule: Some(Capsule { opens_at: 1 }), tags: vec![7], ..Default::default() }), [1, 2, 0, 0, 1, 7]);
+        let bad = PostExtra { capsule: Some(Capsule { opens_at: -1 }), opens: Some("m../x".into()), sticker: Some(Sticker { name: "a\u{202e}b".into() }), tags: vec![0; 40] }.valid();
+        assert_eq!((bad.capsule, bad.opens, bad.sticker, bad.tags.len()), (None, None, None, MAX_TAGS));
+        for name in [String::new(), "   ".into(), "x".repeat(33)] {
+            assert_eq!(PostExtra { sticker: Some(Sticker { name }), ..Default::default() }.valid().sticker, None);
+        }
     }
 
     fn hex(s: &str) -> Vec<u8> {

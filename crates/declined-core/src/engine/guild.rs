@@ -436,6 +436,11 @@ impl State {
         for (f, author, msg) in files {
             self.forget_file_of(&f, &author, &msg);
         }
+        self.drop_capsules(|r| r.chan == chan);
+        let cards: Vec<String> = self.log(chan).messages().filter(|m| m.capsule.is_some()).map(|m| m.id.clone()).collect();
+        for c in cards {
+            self.forget_opened(&c);
+        }
         self.refused.remove(chan);
         self.logs.remove(chan);
         self.chans.remove(chan);

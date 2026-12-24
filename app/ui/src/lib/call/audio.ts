@@ -392,6 +392,12 @@ export class AudioEngine {
   private silentChecks = 0;
   private guard: ReturnType<typeof setInterval> | null = null;
   private screen: { src: MediaStreamAudioSourceNode; node: AudioWorkletNode } | null = null;
+  /** Micro partagé : mon micro et les voix choisies, joués vers une autre sortie (le câble virtuel). */
+  private share: { id: string; dest: MediaStreamAudioDestinationNode; mic: GainNode; voice: GainNode; out: HTMLAudioElement } | null = null;
+  private shareTurn = 0;
+  private shareMic = true;
+  /** Personnes dont la voix passe dans le micro partagé. */
+  private tapped = new Set<string>();
   private micSender: OpusSender;
   private screenSender: OpusSender;
   private gate = new VoiceGate();
@@ -421,7 +427,7 @@ export class AudioEngine {
     this.ctx = ctx;
     await Promise.all([ctx.audioWorklet.addModule(captureUrl), ctx.audioWorklet.addModule(playoutUrl), ctx.audioWorklet.addModule(voiceUrl)]);
     if (ctx.state === "closed") return;
-    this.output = new AudioWorkletNode(ctx, "declined-playout", { numberOfInputs: 0, outputChannelCount: [2] });
+    this.output = new AudioWorkletNode(ctx, "declined-playout", { numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [2, 2] });
     this.master = new GainNode(ctx, { gain: volume });
     this.output.connect(this.master).connect(ctx.destination);
     this.output.port.onmessage = (e: MessageEvent<Record<string, [number, number]>>) => this.beat(e.data);
@@ -524,6 +530,7 @@ export class AudioEngine {
     this.voice?.disconnect();
     let last: AudioNode = m.src;
     for (const n of [this.denoiser?.node, this.voice, m.gain]) if (n) last = last.connect(n);
+    if (this.share) m.gain.connect(this.share.mic);
   }
 
   /** Modifie la voix pendant l'appel. Si le module s'arrête, le micro se tait : c'est le but de ce réglage. */
@@ -686,6 +693,76 @@ export class AudioEngine {
     this.cb.onSelfSpeaking(on);
   }
 
+  // ---------- Micro partagé ----------
+  /**
+   * Envoie mon micro (traité comme pour l'appel) et les voix choisies vers la sortie `id` ; null : arrêt.
+   * Un élément <audio> et non un second AudioContext : dans Chromium, changer la sortie d'un AudioContext
+   * déplace aussi la référence de l'annulation d'écho (audio_context / SetOutputDeviceForAec), qui partirait
+   * alors sur le câble. false : sortie inutilisable ; rien ne joue ailleurs à la place.
+   */
+  async setMicShare(id: string | null): Promise<boolean> {
+    if ((this.share?.id ?? null) === id) return true;
+    this.closeShare();
+    const turn = this.shareTurn;
+    const ctx = this.ctx;
+    if (!id || !ctx || !this.output) return true;
+    const dest = ctx.createMediaStreamDestination();
+    const out = new Audio() as HTMLAudioElement & { setSinkId?(id: string): Promise<void> };
+    try {
+      if (!out.setSinkId) return false;
+      await out.setSinkId(id); // avant tout son : jamais sur la sortie par défaut
+      out.srcObject = dest.stream;
+      await out.play();
+    } catch {
+      out.srcObject = null;
+      return false;
+    }
+    if (turn !== this.shareTurn || this.ctx !== ctx || !this.output) {
+      out.pause();
+      out.srcObject = null;
+      return true;
+    }
+    const mic = new GainNode(ctx, { gain: this.shareMic ? 1 : 0 });
+    const voice = new GainNode(ctx);
+    mic.connect(dest);
+    voice.connect(dest);
+    this.output.connect(voice, 1);
+    this.share = { id, dest, mic, voice, out };
+    this.wire();
+    return true;
+  }
+
+  closeShare() {
+    this.shareTurn++;
+    const s = this.share;
+    if (!s) return;
+    this.share = null;
+    s.out.pause();
+    s.out.srcObject = null;
+    this.mic?.gain.disconnect(s.mic);
+    this.output?.disconnect(s.voice);
+    s.voice.disconnect();
+    s.mic.disconnect();
+    s.dest.stream.getTracks().forEach((t) => t.stop());
+  }
+
+  /** Pendant un chuchotement, mon micro ne sort pas de Declined. */
+  setShareMic(on: boolean) {
+    this.shareMic = on;
+    if (this.share) this.share.mic.gain.value = on ? 1 : 0;
+  }
+
+  /** Les voix qui passent dans le micro partagé, prises avant mon volume. */
+  setTapped(userIds: string[]) {
+    const next = new Set(userIds);
+    for (const id of new Set([...this.tapped, ...next])) {
+      const r = this.receivers.get(`mic:${id}`);
+      if (r) this.output?.port.postMessage({ t: "tap", id: r.id, v: next.has(id) });
+      if (this.deafened && !next.has(id)) this.drop(`mic:${id}`);
+    }
+    this.tapped = next;
+  }
+
   // ---------- Son de l'écran partagé ----------
   openScreenAudio(stream: MediaStream) {
     this.closeScreenAudio();
@@ -723,7 +800,7 @@ export class AudioEngine {
     if (!this.output) return;
     const key = `${kind}:${userId}`;
     let r = this.receivers.get(key);
-    if (this.deafened) {
+    if (this.deafened && !(kind === "mic" && this.tapped.has(userId))) {
       // Casque coupé : ni décodage ni lecture, mais on lit encore le niveau pour l'anneau vert.
       const p = parseAudio(payload);
       if (p && !p.filler && kind === "mic") this.noteLevel(userId, p.level, p.end);
@@ -734,6 +811,7 @@ export class AudioEngine {
       r.jitter.delay.floor(this.own.floor);
       this.receivers.set(key, r);
       this.output.port.postMessage({ t: "gain", id: r.id, v: this.volumes.get(key) ?? 1 });
+      if (kind === "mic" && this.tapped.has(userId)) this.output.port.postMessage({ t: "tap", id: r.id, v: true });
     }
     const p = r.receive(payload, tsUs);
     if (p && kind === "mic") this.noteLevel(userId, p.level, p.end);
@@ -774,7 +852,7 @@ export class AudioEngine {
 
   setDeafened(on: boolean, volume: number) {
     this.deafened = on;
-    if (on) for (const key of [...this.receivers.keys()]) this.drop(key);
+    if (on) for (const key of [...this.receivers.keys()]) if (!(key.startsWith("mic:") && this.tapped.has(key.slice(4)))) this.drop(key);
     this.setMasterVolume(volume);
   }
 
@@ -803,6 +881,7 @@ export class AudioEngine {
   async close() {
     this.micTurn++;
     if (this.guard) clearInterval(this.guard);
+    this.closeShare();
     this.closeMic();
     this.denoiser?.dispose();
     this.denoiser = null;

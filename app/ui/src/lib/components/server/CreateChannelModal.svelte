@@ -1,17 +1,19 @@
-<!-- Créer un salon (capture 31) : texte ou vocal, nom, privé. -->
+<!-- Créer un salon (capture 31) : texte, vocal ou forum, nom, privé. -->
 <script lang="ts">
   import type { ChannelKind } from "../../api/types";
   import { core, errorText } from "../../state/core.svelte";
   import { nav } from "../../state/nav.svelte";
   import { channelName } from "../../util/channel";
-  import { Hash, Lock, Volume2 } from "../../icons";
+  import { Hash, Lock, MessagesSquare, Volume2 } from "../../icons";
   import Modal from "../ui/Modal.svelte";
   import Button from "../ui/Button.svelte";
   import Toggle from "../ui/Toggle.svelte";
 
   let { serverId, categoryId = null, kind: initial = "text", onclose }: { serverId: string; categoryId?: string | null; kind?: ChannelKind; onclose: () => void } = $props();
   // svelte-ignore state_referenced_locally
-  let kind = $state<ChannelKind>(initial);
+  let choice = $state<ChannelKind | "forum">(initial);
+  /** Un forum est un salon texte pour le cœur et pour les versions plus anciennes. */
+  const kind = $derived<ChannelKind>(choice === "voice" ? "voice" : "text");
   let name = $state("");
   let priv = $state(false);
   let busy = $state(false);
@@ -20,6 +22,7 @@
   const types = [
     { id: "text" as const, label: "Texte", icon: Hash, text: "Messages, images, fichiers, émojis et fils" },
     { id: "voice" as const, label: "Vocal", icon: Volume2, text: "Parle en vocal, en vidéo et avec le partage d'écran" },
+    { id: "forum" as const, label: "Forum", icon: MessagesSquare, text: "Un espace pour des discussions organisées en sujets" },
   ];
   async function create(e: SubmitEvent) {
     e.preventDefault();
@@ -27,7 +30,7 @@
     busy = true;
     error = null;
     try {
-      const c = await core.backend.createChannel({ serverId, name: name.trim(), kind, categoryId, private: priv });
+      const c = await core.backend.createChannel({ serverId, name: name.trim(), kind, categoryId, private: priv, forum: choice === "forum" });
       onclose();
       if (kind === "text") nav.openChannel(serverId, c.id);
     } catch (err) {
@@ -45,7 +48,7 @@
       <div role="radiogroup" aria-label="Type de salon">
         {#each types as t (t.id)}
           <label class="type">
-            <input type="radio" name="ctype" checked={kind === t.id} onchange={() => (kind = t.id)} />
+            <input type="radio" name="ctype" checked={choice === t.id} onchange={() => (choice = t.id)} />
             <span class="dot" aria-hidden="true"></span>
             <span><span class="tl"><t.icon size={18} />{t.label}</span><span class="d">{t.text}</span></span>
           </label>
@@ -55,7 +58,7 @@
     <div>
       <label class="l" for="cc-name">Nom du salon</label>
       <div class="box">
-        {#if kind === "text"}<Hash size={16} />{:else}<Volume2 size={16} />{/if}
+        {#if choice === "forum"}<MessagesSquare size={16} />{:else if kind === "text"}<Hash size={16} />{:else}<Volume2 size={16} />{/if}
         <input
           id="cc-name"
           bind:value={name}

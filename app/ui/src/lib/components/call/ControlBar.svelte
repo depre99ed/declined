@@ -6,8 +6,11 @@
   import { cameraMenu, menuAbove, micMenu, screenMenu } from "../../call/callMenus";
   import { openVoiceSettings } from "../../call/openSettings";
   import { tooltip } from "../../actions/tooltip";
-  import { Mic, MicOff, Video, VideoOff, ChevronDown, MonitorUp, Ellipsis, Phone, HeadphoneOff, Headphones, Drum } from "../../icons";
+  import { Mic, MicOff, Video, VideoOff, ChevronDown, MonitorUp, Ellipsis, Phone, HeadphoneOff, Headphones, Drum, Clapperboard } from "../../icons";
   import SoundboardButton from "./SoundboardButton.svelte";
+  import MicShareButton from "./MicShareButton.svelte";
+  import CinemaModal from "./CinemaModal.svelte";
+  import { cinema } from "../../call/cinema.svelte";
   import ScreenShareModal from "./ScreenShareModal.svelte";
 
   let { serverId = null }: { serverId?: string | null } = $props();
@@ -19,6 +22,22 @@
 
   const above = (e: MouseEvent, items: MenuItem[], label: string) => menuAbove(e.currentTarget as HTMLElement, items, label);
   const share = () => ui.openModal(ScreenShareModal);
+  const film = $derived(core.call?.film);
+  const filmLabel = $derived(film && !film.joined ? "Rejoindre le film" : "Cinéma");
+  const pickFilm = () => ui.openModal(CinemaModal);
+  function cinemaMenu(e: MouseEvent) {
+    if (!film) return pickFilm();
+    if (!film.joined) return cinema.join(true);
+    above(
+      e,
+      [
+        { label: "Choisir une autre vidéo", onclick: pickFilm },
+        { kind: "separator" },
+        { label: "Quitter le cinéma", danger: true, onclick: () => cinema.join(false) },
+      ],
+      "Cinéma",
+    );
+  }
   const more = (e: MouseEvent) =>
     above(
       e,
@@ -45,8 +64,10 @@
   <div class="group">
     <button class="btn" class:active={!!call.screen} type="button" disabled={!canVideo} aria-pressed={!!call.screen} aria-label={shareLabel} use:tooltip={shareLabel} data-menu-trigger onclick={(e) => (call.screen ? above(e, screenMenu(share), "Partage d'écran") : share())}><MonitorUp size={20} /></button>
     <SoundboardButton side="top" class="btn"><Drum size={20} /></SoundboardButton>
+    <button class="btn" class:active={!!film} type="button" aria-label={filmLabel} use:tooltip={filmLabel} data-menu-trigger onclick={cinemaMenu}><Clapperboard size={20} /></button>
     <button class="btn" type="button" aria-label="Autres options" use:tooltip={"Autres options"} data-menu-trigger onclick={more}><Ellipsis size={20} /></button>
   </div>
+  <MicShareButton />
   <button class="hang" type="button" aria-label="Se déconnecter" use:tooltip={"Se déconnecter"} onclick={() => call.hangUp()}><Phone size={20} fill="currentColor" /></button>
 </div>
 

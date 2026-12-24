@@ -62,6 +62,9 @@ class CallStore {
     return c.declined.length ? "declined" : "left";
   });
 
+  /** À qui je chuchote. */
+  readonly whisper = $derived<T.Id[]>(core.call?.whisper ?? []);
+
   speaking = new SvelteSet<T.Id>();
   watching = new SvelteSet<T.Id>();
   camera = $state.raw<MediaStream | null>(null);
@@ -206,6 +209,8 @@ class CallStore {
     this.pings = [];
     this.link = null;
     this.viewers = [];
+    this.picked = null;
+    this.shareError = "";
     sounds.stopRing();
     void old?.stop();
     const s = core.settings;
@@ -256,6 +261,7 @@ class CallStore {
     this.engine = engine;
     engine.audio.setConstant(s.constantCallRate);
     this.applyMute();
+    this.syncShare();
     this.syncPeers();
     try {
       await engine.start({ mic: this.micOptions(s), outputId: s.outputDeviceId, outputVolume: s.outputVolume });
@@ -268,6 +274,7 @@ class CallStore {
     this.applyMute();
     this.pushVolumes();
     this.ready = true;
+    void this.useShare();
     void devices.refresh(); // les noms des appareils ne sont lisibles qu'après l'autorisation
     sounds.play("join");
     const stream = this.wantStream;
@@ -359,6 +366,70 @@ class CallStore {
     core.backend.setSelfMute({ muted: ui.micMuted }).catch(fail);
     if (deafToo) core.backend.setSelfDeaf({ deafened: ui.deafened }).catch(fail);
   }
+
+  // ---------- Chuchoter ----------
+  /** Ajoute cette personne à ceux à qui je chuchote, ou l'en retire. */
+  toggleWhisper(userId: T.Id) {
+    const now = this.whisper;
+    this.whisperTo(now.includes(userId) ? now.filter((id) => id !== userId) : [...now, userId]);
+  }
+  whisperTo(userIds: T.Id[]) {
+    core.backend.setWhisper({ userIds }).catch((e) => ui.toast("error", errorText(e)));
+  }
+  /** La personne visée est partie : le cœur a déjà coupé le micro, l'écran suit. */
+  whisperLost(userId: T.Id) {
+    this.hushed?.stop();
+    if (!ui.micMuted) {
+      ui.micMuted = true;
+      this.commitMute("mute", false);
+    }
+    ui.toast("warning", `${core.displayName(userId, this.server?.id)} n'est plus dans l'appel : tu ne chuchotes plus, et ton micro est coupé.`, 8000);
+  }
+
+  // ---------- Micro partagé ----------
+  /** La personne choisie dans la barre d'appel (null : la seule autre, ou aucune). */
+  private picked = $state<T.Id | null>(null);
+  readonly shareTarget = $derived.by<T.Id | null>(() => {
+    const others = this.participants.filter((s) => !core.isMe(s.userId)).map((s) => s.userId);
+    return this.picked && others.includes(this.picked) ? this.picked : others.length === 1 ? others[0] : null;
+  });
+  pickShare(userId: T.Id) {
+    this.picked = userId;
+  }
+  answerState(userId: T.Id) {
+    return core.call?.mic.borrow.find((r) => r.userId === userId)?.state ?? null;
+  }
+  askVoice(userId: T.Id) {
+    core.backend.micAsk({ userId }).catch((e) => ui.toast("error", errorText(e)));
+  }
+  answerVoice(userId: T.Id, accept: boolean) {
+    core.backend.micAnswer({ userId, accept }).catch((e) => ui.toast("error", errorText(e)));
+  }
+  passVoice(userId: T.Id, on: boolean) {
+    core.backend.micPass({ userId, on }).catch((e) => ui.toast("error", errorText(e)));
+  }
+  /** Ce que le mélange doit contenir, d'après le cœur (à chaque changement). */
+  syncShare() {
+    this.engine?.audio.setTapped([...(core.call?.mic.passing ?? [])]);
+    this.engine?.audio.setShareMic(!this.whisper.length);
+  }
+  private async useShare() {
+    const audio = this.engine?.audio;
+    const s = core.settings;
+    if (!audio || !s) return;
+    let id = s.micShareDeviceId;
+    let why = "";
+    if (id && id === s.outputDeviceId) why = "Le micro partagé ne peut pas sortir sur ta sortie audio habituelle. Choisis un câble virtuel.";
+    else if (id && !(await navigator.mediaDevices?.enumerateDevices().catch(() => []))?.some((d) => d.kind === "audiooutput" && d.deviceId === id)) why = "Le câble du micro partagé n'est plus là.";
+    if (why) id = null;
+    const ok = await audio.setMicShare(id);
+    if (!ok) why = "La sortie du micro partagé ne s'ouvre pas.";
+    if (why && this.shareError !== why) ui.toast("warning", why, 8000);
+    this.shareError = why;
+    // Rien ne peut passer : la personne ne doit pas croire que sa voix passe.
+    if (why || !s.micShareDeviceId) for (const u of core.call?.mic.passing ?? []) this.passVoice(u, false);
+  }
+  shareError = $state("");
 
   // ---------- Vidéo et écran ----------
   private busyCamera = false;
@@ -542,6 +613,7 @@ class CallStore {
     e.audio.setMicVolume(s.inputVolume);
     e.audio.setMasterVolume(s.outputVolume);
     void this.useSink(s.outputDeviceId);
+    void this.useShare();
     if (micChanged) void this.reopenMic();
     else if (s.noiseSuppression !== this.noise) void e.audio.setNoise(s.noiseSuppression);
     this.noise = s.noiseSuppression;
@@ -566,6 +638,7 @@ class CallStore {
       if (!s || !this.ready) return;
       void this.useSink(s.outputDeviceId && devices.of("audiooutput").some((d) => d.id === s.outputDeviceId) ? s.outputDeviceId : null);
       void this.reopenMic();
+      void this.useShare();
     }, 600);
   }
 

@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use declined_proto::extra::{self, RoleExtra, ServerProfile};
+use declined_proto::extra::{self, ChannelExtra, EmojiExtra, ForumTag, RoleExtra, ServerProfile};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::child;
@@ -184,6 +184,22 @@ pub struct ChannelState {
     pub slowmode_seconds: u32,
     pub user_limit: u32,
     pub overwrites: Vec<WireOverwrite>,
+    pub forum: bool,
+    pub tags: Vec<ForumTag>,
+    /// Plus petit numéro jamais donné à une étiquette : un numéro retiré ne ressert pas.
+    pub next_tag: u8,
+}
+
+impl ChannelState {
+    fn set_tags(&mut self, tags: Vec<ForumTag>) {
+        let mut seen = BTreeSet::new();
+        self.tags = tags
+            .into_iter()
+            .filter(|t| !t.name.trim().is_empty() && t.name.chars().count() <= MAX_TAG_NAME && crate::ids::clean_text(&t.name) && seen.insert(t.id))
+            .take(MAX_TAGS)
+            .collect();
+        self.next_tag = self.tags.iter().map(|t| t.id.saturating_add(1)).fold(self.next_tag, u8::max);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -219,6 +235,8 @@ pub struct EmojiState {
     pub blob: String,
     pub animated: bool,
     pub created_by: UserId,
+    /// Nom d'autocollant : cette image n'est alors pas proposée comme emoji.
+    pub sticker: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -298,6 +316,11 @@ pub const ALL_BITS: u64 = (1 << Permission::ALL.len()) - 1;
 pub const MAX_ROLES: usize = 250;
 pub const MAX_CHANNELS: usize = 500;
 pub const MAX_EMOJIS: usize = 100;
+/// Parmi les emojis (une version plus ancienne les compte comme tels).
+pub const MAX_SERVER_STICKERS: usize = 50;
+/// Étiquettes d'un forum.
+pub const MAX_TAGS: usize = 20;
+pub const MAX_TAG_NAME: usize = 20;
 pub const MAX_SOUNDS: usize = 24;
 /// Durée maximale d'une exclusion temporaire (celle de Discord).
 pub const MAX_TIMEOUT_MS: i64 = 28 * DAY_MS;
@@ -1087,7 +1110,7 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
         let id = st.id.clone();
         st.channels.insert(id.clone(), ChannelState {
             id, name: String::new(), topic: String::new(), kind: ChannelKind::Text, category_id: None, position: 0,
-            private: false, ephemeral_seconds: None, slowmode_seconds: 0, user_limit: 0, overwrites: Vec::new(),
+            private: false, ephemeral_seconds: None, slowmode_seconds: 0, user_limit: 0, overwrites: Vec::new(), forum: false, tags: Vec::new(), next_tag: 0,
         });
         return Ok(());
     }
@@ -1327,9 +1350,8 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
                 overwrites.push(WireOverwrite { target: st.id.clone(), is_role: true, allow: 0, deny: Permission::ViewChannel.bit() });
                 overwrites.push(WireOverwrite { target: a.into(), is_role: false, allow: Permission::ViewChannel.bit(), deny: 0 });
             }
-            st.channels.insert(
-                id.clone(),
-                ChannelState {
+            let forum = extra::read::<ChannelExtra>(&op.extra).filter(|x| x.forum && *kind == ChannelKind::Text);
+            let mut channel = ChannelState {
                     id: id.clone(),
                     name,
                     topic: String::new(),
@@ -1341,8 +1363,14 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
                     slowmode_seconds: 0,
                     user_limit: 0,
                     overwrites,
-                },
-            );
+                    forum: forum.is_some(),
+                    tags: Vec::new(),
+                    next_tag: 0,
+                };
+            if let Some(x) = forum {
+                channel.set_tags(x.tags);
+            }
+            st.channels.insert(id.clone(), channel);
         }
         UpdateChannel { id, name, topic, ephemeral_seconds, slowmode_seconds, user_limit, overwrites } => {
             if !st.channels.contains_key(id) {
@@ -1394,6 +1422,9 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
                 }
             }
             let ch = st.channels.get_mut(id).ok_or(OpError::NotFound)?;
+            if let Some(x) = extra::read::<ChannelExtra>(&op.extra).filter(|_| ch.forum) {
+                ch.set_tags(x.tags);
+            }
             if let Some(n) = name {
                 ch.name = if ch.kind == ChannelKind::Text { normalize_text_channel(n) } else { n.trim().into() };
             }
@@ -1549,7 +1580,11 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
             if st.emojis.len() >= MAX_EMOJIS || st.emojis.contains_key(id) || !valid_emoji_name(name) {
                 return Err(OpError::Invalid("emoji"));
             }
-            st.emojis.insert(id.clone(), EmojiState { id: id.clone(), name: name.clone(), blob: blob.clone(), animated: *animated, created_by: a.into() });
+            // Au-delà de la limite, ou nom refusé : un emoji ordinaire. Refuser l'opération la ferait juger
+            // autrement que par une version plus ancienne.
+            let full = st.emojis.values().filter(|e| e.sticker.is_some()).count() >= MAX_SERVER_STICKERS;
+            let sticker = extra::read::<EmojiExtra>(&op.extra).and_then(|x| x.sticker).map(|s| s.name).filter(|n| !full && crate::channel_log::sticker_name_ok(n));
+            st.emojis.insert(id.clone(), EmojiState { id: id.clone(), name: name.clone(), blob: blob.clone(), animated: *animated, created_by: a.into(), sticker });
         }
         RenameEmoji { id, name } => {
             need(st, a, Permission::ManageExpressions)?;

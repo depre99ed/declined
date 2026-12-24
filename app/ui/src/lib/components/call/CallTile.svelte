@@ -17,7 +17,7 @@
   import { showFull, tileMenu } from "../../call/callMenus";
   import { openVoiceSettings } from "../../call/openSettings";
   import { tooltip } from "../../actions/tooltip";
-  import { MicOff, HeadphoneOff, Monitor, CloudOff, CircleDot, VolumeX, Volume2 } from "../../icons";
+  import { MicOff, HeadphoneOff, Monitor, CloudOff, CircleDot, VolumeX, Volume2, Ear } from "../../icons";
   import { board } from "../../call/soundboard.svelte";
   import Avatar from "../ui/Avatar.svelte";
   import CallVideo from "./CallVideo.svelte";
@@ -115,6 +115,7 @@
       {#if !me && !isScreen && call.isLocallyMuted(userId)}<span use:tooltip={"Muet pour toi seulement"}><VolumeX size={16} /></span>{/if}
       <span class="ellipsis">{name}</span>
     </span>
+    {#if !isScreen && s.whisperingToMe}<span class="pill whisper"><Ear size={16} />{#if !small}te chuchote{/if}</span>{/if}
     {#if !isScreen && s.directUnavailable && !me}
       <span class="pill warn" use:tooltip={"Pas de liaison avec cette personne, vous ne vous entendez pas"}><CloudOff size={16} /></span>
     {/if}
@@ -265,6 +266,12 @@
   }
   .pill > .mod {
     color: var(--danger-text);
+  }
+  .whisper {
+    flex: none;
+    gap: 6px;
+    color: var(--warning);
+    font-size: var(--fs-14);
   }
   .warn {
     flex: none;

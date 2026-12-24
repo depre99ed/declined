@@ -5,7 +5,7 @@
   import { ui } from "../../state/ui.svelte";
   import { call } from "../../call/call.svelte";
   import { participantMenu } from "../../call/callMenus";
-  import { MicOff, HeadphoneOff, CloudOff } from "../../icons";
+  import { MicOff, HeadphoneOff, CloudOff, Ear } from "../../icons";
   import { tooltip } from "../../actions/tooltip";
   import { board } from "../../call/soundboard.svelte";
   import Avatar from "../ui/Avatar.svelte";
@@ -34,6 +34,7 @@
       {#if cut}<span class="b warn"><CloudOff size={16} /></span>
       {:else if s.selfDeaf || s.serverDeaf}<span class="b"><HeadphoneOff size={16} /></span>
       {:else if s.selfMute || s.serverMute}<span class="b"><MicOff size={16} /></span>{/if}
+      {#if s.whisperingToMe}<span class="whisper" role="img" aria-label="Te chuchote" title="Te chuchote"><Ear size={16} /></span>{/if}
       {#if board.marks[s.userId]}{#key board.marks[s.userId].n}<span class="sound emoji" role="img" aria-label="Joue « {board.marks[s.userId].name} »">{board.marks[s.userId].emoji}</span>{/key}{/if}
     </button>
   {/each}
@@ -91,6 +92,17 @@
       opacity: 0;
       transform: translateY(8px);
     }
+  }
+  .whisper {
+    position: absolute;
+    right: -4px;
+    top: -4px;
+    display: flex;
+    padding: 5px;
+    border-radius: 50%;
+    border: 3px solid var(--bg-app);
+    background: var(--bg-tab-selected);
+    color: var(--warning);
   }
   .warn {
     color: var(--warning);

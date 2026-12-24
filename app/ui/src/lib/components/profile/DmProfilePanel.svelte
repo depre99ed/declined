@@ -10,7 +10,9 @@
   import { core } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
   import { tooltip } from "../../actions/tooltip";
-  import { Ellipsis, ShieldCheck } from "../../icons";
+  import { Ellipsis, ShieldCheck, Images } from "../../icons";
+  import AlbumModal from "../chat/AlbumModal.svelte";
+  import { nav } from "../../state/nav.svelte";
   import ProfileHeader from "./ProfileHeader.svelte";
   import SecurityBadges from "../user/SecurityBadges.svelte";
   import Markdown from "../chat/Markdown.svelte";
@@ -56,6 +58,12 @@
       {/if}
       <Button size="sm" variant="secondary" onclick={() => ui.openModal(VerifyModal, { mode: "reverify", userId: user.userId })}>Comparer les mots</Button>
     </section>
+
+    {#if nav.channelId && core.dm(nav.channelId)}
+      <section>
+        <Button full size="sm" variant="secondary" onclick={() => ui.openModal(AlbumModal, { channelId: nav.channelId, serverId: null })}><Images size={16} /> Album de la conversation</Button>
+      </section>
+    {/if}
 
     <section>
       <h3><label for="dmnote-{user.userId}">Note</label></h3>

@@ -60,6 +60,7 @@ export class MockBackend implements Backend {
     soundboardVolume: 0.7,
     entranceSound: null,
     hearEntrySounds: true,
+    micShareDeviceId: null,
     hideNameStyles: false,
     colorTheme: null,
     recentEmojis: [],
@@ -88,6 +89,11 @@ export class MockBackend implements Backend {
     pushToTalkKey: "",
     desktopNotifications: true,
     notificationSounds: true,
+    overlayEnabled: true,
+    overlayCorner: "top-left",
+    overlaySize: "medium",
+    overlaySpeakingOnly: false,
+    overlayOpacity: 0.9,
   };
 
   constructor() {
@@ -117,6 +123,12 @@ export class MockBackend implements Backend {
       /** Chemin des appels : 0 direct, 16 relais, 48 relais et Tor. */
       path: (bits: number) => (this.peers.path = bits),
       toast: (text: string) => this.emit({ type: "toast", level: "info", text }),
+      /** Quelqu'un de mon appel me chuchote (ou arrête), ou s'en va. */
+      whisperMe: (userId: T.Id, on = true) => this.patch(userId, { whisperingToMe: on }),
+      /** Quelqu'un demande ma voix, puis la fait passer (ou arrête). */
+      micAsk: (userId: T.Id) => this.mic((m) => m.asks.push(userId)),
+      micUse: (userId: T.Id, on = true) => this.mic((m) => (m.used = on ? [userId] : [])),
+      drop: (userId: T.Id) => this.call && void this.disconnectMember({ channelId: this.call.channelId, userId }),
       /** Clé USB branchée ou retirée ; logiciels de contrôle à distance actifs. */
       usb: (present: boolean) => this.setUsb(present),
       remote: (list: string[]) => {
@@ -629,7 +641,7 @@ export class MockBackend implements Backend {
     const id = newId("s");
     const extra: Record<string, string[]> = { own: [], gaming: ["parties", "astuces"], friends: ["photos", "sorties"], study: ["cours", "révisions"], club: ["annonces", "projets"] };
     const texts = ["général", ...(extra[a.template ?? "own"] ?? [])];
-    const mk = (cid: string, kind: T.ChannelKind, name: string, cat: string, position: number): T.Channel => ({ id: cid, serverId: id, categoryId: cat, kind, name, topic: "", position, private: false, overwrites: [], ephemeralSeconds: null, slowmodeSeconds: 0, userLimit: 0, unread: false, mentionCount: 0, muted: false, mutedUntil: null, myPermissions: [] });
+    const mk = (cid: string, kind: T.ChannelKind, name: string, cat: string, position: number): T.Channel => ({ id: cid, serverId: id, categoryId: cat, kind, name, topic: "", position, private: false, overwrites: [], ephemeralSeconds: null, slowmodeSeconds: 0, userLimit: 0, unread: false, mentionCount: 0, muted: false, mutedUntil: null, myPermissions: [], forum: false, forumTags: [] });
     const s: T.Server = {
       id,
       name: a.name,
@@ -653,6 +665,7 @@ export class MockBackend implements Backend {
       channels: [...texts.map((n, i) => mk(`${id}_c${i}`, "text", n, id + "_k", i)), mk(id + "_v", "voice", "Général", id + "_kv", 0)],
       members: [{ serverId: id, userId: ME_ID, roleIds: [], joinedAt: Date.now(), nickname: a.separateIdentity?.displayName, timeoutUntil: null }],
       emojis: [],
+      stickers: [],
       sounds: [],
     };
     this.servers.push(s);
@@ -778,9 +791,9 @@ export class MockBackend implements Backend {
   }
 
   // ---------- Salons ----------
-  async createChannel(a: { serverId: T.Id; name: string; kind: T.ChannelKind; categoryId: T.Id | null; private: boolean }): Promise<T.Channel> {
+  async createChannel(a: Parameters<Backend["createChannel"]>[0]): Promise<T.Channel> {
     const s = this.server(a.serverId);
-    const c: T.Channel = { id: newId("c"), serverId: s.id, categoryId: a.categoryId, kind: a.kind, name: a.name, topic: "", position: s.channels.length, private: a.private, overwrites: [], ephemeralSeconds: null, slowmodeSeconds: 0, userLimit: 0, unread: false, mentionCount: 0, muted: false, mutedUntil: null, myPermissions: [] };
+    const c: T.Channel = { id: newId("c"), serverId: s.id, categoryId: a.categoryId, kind: a.kind, name: a.name, topic: "", position: s.channels.length, private: a.private, overwrites: [], ephemeralSeconds: null, slowmodeSeconds: 0, userLimit: 0, unread: false, mentionCount: 0, muted: false, mutedUntil: null, myPermissions: [], forum: !!a.forum, forumTags: [] };
     s.channels.push(c);
     this.messages[c.id] = [];
     this.emitServer(s);
@@ -788,8 +801,12 @@ export class MockBackend implements Backend {
   }
   async updateChannel(a: Parameters<Backend["updateChannel"]>[0]): Promise<T.Channel> {
     const { server, channel } = this.channelById(a.channelId);
-    const { channelId: _id, ...patch } = a;
+    const { channelId: _id, tags, ...patch } = a;
     Object.assign(channel, patch);
+    if (tags) {
+      let next = Math.max(-1, ...channel.forumTags.map((t) => t.id));
+      channel.forumTags = tags.map((t) => ({ id: t.id ?? ++next, name: t.name.trim() }));
+    }
     this.emitServer(server);
     return clone(channel);
   }
@@ -954,6 +971,55 @@ export class MockBackend implements Backend {
     this.emitServer(s);
   }
 
+  // ---------- Autocollants ----------
+  private stickers: T.MySticker[] = [];
+  async listMyStickers(): Promise<T.MySticker[]> {
+    return clone(this.stickers);
+  }
+  async addMySticker(a: { path: string; name: string }): Promise<T.Id> {
+    await latency();
+    if (this.stickers.length >= 60) fail("60 autocollants au plus : supprimes-en un d'abord.");
+    const id = newId("st");
+    this.stickers.push({ id, name: a.name.trim(), url: this.imageRef(a.path).url, animated: describePath(a.path).mime === "image/gif" });
+    return id;
+  }
+  async keepSticker(a: { attachmentId: T.Id; name: string }): Promise<T.Id> {
+    const att = Object.values(this.messages).flat().flatMap((m) => m.attachments).find((x) => x.id === a.attachmentId);
+    const url = att?.preview?.url ?? fail("Ce fichier n'est pas encore arrivé.");
+    if (this.stickers.some((s) => s.url === url)) fail("Cet autocollant est déjà dans les tiens.");
+    const id = newId("st");
+    this.stickers.push({ id, name: a.name, url, animated: false });
+    return id;
+  }
+  async renameMySticker(a: { id: T.Id; name: string }): Promise<void> {
+    const s = this.stickers.find((x) => x.id === a.id) ?? fail("Cet autocollant n'existe plus.");
+    s.name = a.name.trim();
+  }
+  async deleteMySticker(a: { id: T.Id }): Promise<void> {
+    this.stickers = this.stickers.filter((x) => x.id !== a.id);
+  }
+  async uploadSticker(a: { serverId: T.Id; path: string; name: string }): Promise<T.ServerSticker> {
+    await latency();
+    const s = this.server(a.serverId);
+    if (s.stickers.length >= 50) fail("50 autocollants au plus sur un serveur.");
+    const st: T.ServerSticker = { id: newId("e"), serverId: s.id, name: a.name.trim(), image: this.imageRef(a.path), animated: describePath(a.path).mime === "image/gif", createdBy: ME_ID };
+    s.stickers.push(st);
+    this.emitServer(s);
+    return clone(st);
+  }
+  async sendSticker(a: { channelId: T.Id; stickerId: T.Id; fromServerId?: T.Id; replyTo?: T.Id }): Promise<T.Message> {
+    const mine = a.fromServerId ? undefined : this.stickers.find((x) => x.id === a.stickerId);
+    const theirs = a.fromServerId ? this.server(a.fromServerId).stickers.find((x) => x.id === a.stickerId) : undefined;
+    const name = mine?.name ?? theirs?.name ?? fail("Cet autocollant n'existe plus.");
+    const url = mine?.url ?? theirs!.image.url;
+    const sent = await this.sendMessage({ channelId: a.channelId, content: "", replyTo: a.replyTo, filePaths: [], once: false });
+    const msg = this.findMessage(a.channelId, sent.id);
+    msg.sticker = { name };
+    msg.attachments = [{ id: newId("at"), name: "autocollant.png", size: 40_000, mime: "image/png", width: 320, height: 320, state: "available", progress: 1, preview: { id: newId("b"), url, mime: "image/png" } }];
+    this.emit({ type: "message.created", message: clone(msg) });
+    return clone(msg);
+  }
+
   // ---------- Table de sons ----------
   async uploadSound(a: { serverId: T.Id; name: string; path: string; emoji: string | null; volume: number }): Promise<T.ServerSound> {
     await wait(400);
@@ -1001,15 +1067,54 @@ export class MockBackend implements Backend {
     this.emitServer(s);
     return clone(s);
   }
-  private soundAt = 0;
   async playSound(a: { soundId: T.Id }): Promise<void> {
     if (!this.call) fail("Rejoins un appel pour jouer un son.");
     const me = this.voice[this.call.channelId]?.find((x) => x.userId === ME_ID);
     if (!me || me.selfMute || me.selfDeaf || me.serverMute) fail("Réactive ton micro et ton casque pour jouer un son.");
-    if (Date.now() - this.soundAt < 1200) return;
-    this.soundAt = Date.now();
     const own = this.mine.find((x) => "mine:" + x.id === a.soundId);
     this.emit({ type: "voice.sound", channelId: this.call.channelId, userId: ME_ID, soundId: a.soundId, sound: own && { url: own.url, emoji: own.emoji, volume: own.volume, entry: false } });
+  }
+
+  // ---------- Capsule temporelle ----------
+  async createCapsule(a: { channelId: T.Id; content: string; filePaths: string[]; opensAt: T.Millis; dateLabel: string }): Promise<T.Message> {
+    if (a.opensAt < Date.now() + 4 * MIN) fail("Choisis une date au moins 5 minutes plus tard.");
+    const m = await this.sendMessage({ channelId: a.channelId, content: `⏳ Capsule temporelle, à ouvrir le ${a.dateLabel}`, filePaths: [], once: false });
+    const card = this.findMessage(a.channelId, m.id);
+    const files = a.filePaths.map((p) => ({ name: describePath(p).name, size: describePath(p).size }));
+    card.capsule = { opensAt: a.opensAt, opened: false, content: a.content, files };
+    // En démonstration, elle s'ouvre si l'on attend (limite des minuteurs : 24 jours).
+    setTimeout(async () => {
+      const live = (this.messages[a.channelId] ?? []).find((x) => x.id === m.id);
+      if (!live?.capsule) return;
+      const opened = await this.sendMessage({ channelId: a.channelId, content: a.content, replyTo: m.id, filePaths: a.filePaths, once: false });
+      this.findMessage(a.channelId, opened.id).opens = m.id;
+      live.capsule = { opensAt: a.opensAt, opened: true };
+      this.emitMessage(live);
+    }, Math.min(a.opensAt - Date.now(), 2 ** 31 - 1));
+    this.emitMessage(card);
+    return clone(card);
+  }
+  async cancelCapsule(a: { channelId: T.Id; messageId: T.Id }): Promise<void> {
+    await this.deleteMessage(a);
+  }
+
+  // ---------- Album ----------
+  async listMedia(a: { channelId: T.Id; before?: string; limit: number }): Promise<T.MediaPage> {
+    await latency();
+    const items: T.MediaItem[] = [];
+    let nextBefore: string | null = null;
+    for (const m of [...this.readable(a.channelId)].reverse()) {
+      if (m.once || (a.before && `${m.createdAt}:${m.id}` >= a.before)) continue;
+      const media = m.attachments.filter((x) => /^(image|video)\//.test(x.mime));
+      if (!media.length) continue;
+      if (items.length >= a.limit) {
+        const last = items[items.length - 1];
+        nextBefore = `${last.createdAt}:${last.messageId}`;
+        break;
+      }
+      for (const x of media) items.push({ messageId: m.id, authorId: m.authorId, createdAt: m.createdAt, attachment: x, thumb: x.mime.startsWith("image/") ? (x.preview?.url ?? null) : null });
+    }
+    return clone({ items, nextBefore });
   }
 
   // ---------- Sondages ----------
@@ -1304,6 +1409,40 @@ export class MockBackend implements Backend {
     }, 700);
   }
 
+  // ---------- Forums ----------
+  /** Étiquettes des sujets publiés pendant la démonstration. */
+  private postTags = new Map<T.Id, number[]>();
+  async listForumPosts(a: { channelId: T.Id }): Promise<T.ForumPost[]> {
+    await latency();
+    return this.threads
+      .filter((t) => t.parentChannelId === a.channelId)
+      .map((t) => {
+        const root = this.messages[a.channelId]?.find((m) => m.id === t.rootMessageId);
+        const replies = this.messages[t.id] ?? [];
+        return {
+          threadId: t.id,
+          rootMessageId: root?.id ?? "",
+          title: t.name,
+          authorId: root?.authorId ?? t.ownerId,
+          excerpt: root?.content.slice(0, 200) ?? "",
+          thumbnail: root?.attachments.find((x) => x.mime.startsWith("image/")),
+          replies: replies.length,
+          createdAt: t.createdAt,
+          lastActivityAt: replies.at(-1)?.createdAt ?? t.createdAt,
+          unread: false,
+          pinned: !!root?.pinned,
+          archived: t.archived,
+          tags: this.postTags.get(t.id) ?? [],
+        };
+      });
+  }
+  async createForumPost(a: { channelId: T.Id; title: string; content: string; filePaths: string[]; tags: number[] }): Promise<T.Id> {
+    const root = await this.sendMessage({ channelId: a.channelId, content: a.content, filePaths: a.filePaths, once: false });
+    const th = await this.createThread({ channelId: a.channelId, messageId: root.id, name: a.title.trim() });
+    this.postTags.set(th.id, a.tags);
+    return th.id;
+  }
+
   // ---------- Fils ----------
   async createThread(a: { channelId: T.Id; messageId: T.Id | null; name: string }): Promise<T.Thread> {
     await latency();
@@ -1405,7 +1544,7 @@ export class MockBackend implements Backend {
   private callTimers: ReturnType<typeof setTimeout>[] = [];
 
   private vs(userId: T.Id, channelId: T.Id, p: Partial<T.VoiceState> = {}): T.VoiceState {
-    return { userId, channelId, selfMute: false, selfDeaf: false, serverMute: false, serverDeaf: false, video: false, streaming: false, speaking: false, joinedAt: Date.now(), directUnavailable: false, ...p };
+    return { userId, channelId, selfMute: false, selfDeaf: false, serverMute: false, serverDeaf: false, video: false, streaming: false, speaking: false, joinedAt: Date.now(), directUnavailable: false, whisperingToMe: false, ...p };
   }
   private emitVoice(channelId: T.Id) {
     const states = this.voice[channelId] ?? [];
@@ -1413,7 +1552,98 @@ export class MockBackend implements Backend {
     if (this.call?.channelId === channelId) {
       this.call.participants = clone(states);
       this.peers.update(states.filter((s) => s.userId !== ME_ID));
+      this.whisperGone();
+      this.micGone();
     }
+  }
+  async setWhisper(a: { userIds: T.Id[] }): Promise<void> {
+    if (!this.call) fail("Rejoins un appel pour chuchoter.");
+    const others = (this.voice[this.call.channelId] ?? []).filter((s) => s.userId !== ME_ID);
+    if (!a.userIds.every((id) => others.some((s) => s.userId === id))) fail("Cette personne n'est plus dans l'appel.");
+    if (!this.call.whisper.length && a.userIds.length && others.length < 2) fail("On chuchote à partir de trois dans l'appel.");
+    this.call.whisper = [...new Set(a.userIds)];
+    this.emit({ type: "call.updated", call: clone(this.call) });
+  }
+  private mic(change: (m: T.MicShare) => void) {
+    if (!this.call) return;
+    change(this.call.mic);
+    this.emit({ type: "call.updated", call: clone(this.call) });
+  }
+  async micAsk(a: { userId: T.Id }): Promise<void> {
+    if (!this.call) fail("Cette personne n'est plus dans l'appel.");
+    const r = this.call.mic.borrow.find((x) => x.userId === a.userId);
+    if (r?.state === "no") fail("Cette personne a refusé pour cet appel.");
+    if (r) return;
+    this.mic((m) => m.borrow.push({ userId: a.userId, state: "waiting" }));
+    const refuse = this.query.has("refus");
+    this.later(1500, () => this.mic((m) => m.borrow.forEach((x) => x.userId === a.userId && (x.state = refuse ? "no" : "yes"))));
+  }
+  async micAnswer(a: { userId: T.Id; accept: boolean }): Promise<void> {
+    this.mic((m) => {
+      m.asks = m.asks.filter((x) => x !== a.userId);
+      m.lent = m.lent.filter((x) => x !== a.userId);
+      if (a.accept) m.lent.push(a.userId);
+      else m.used = m.used.filter((x) => x !== a.userId);
+    });
+  }
+  async micPass(a: { userId: T.Id; on: boolean }): Promise<void> {
+    if (a.on && this.call?.mic.borrow.find((x) => x.userId === a.userId)?.state !== "yes") fail("Il faut d'abord son accord.");
+    this.mic((m) => {
+      m.passing = m.passing.filter((x) => x !== a.userId);
+      if (a.on) m.passing.push(a.userId);
+    });
+  }
+  private film(f: T.FilmView | undefined) {
+    if (!this.call) return;
+    this.call.film = f;
+    this.emit({ type: "call.updated", call: clone(this.call) });
+  }
+  async previewVideo(a: { path: string }): Promise<string> {
+    return a.path;
+  }
+  async filmOpen(a: { messageId: T.Id; attachmentId: T.Id }): Promise<void> {
+    if (!this.call) fail("Rejoins un appel pour lancer le cinéma.");
+    const order = (this.call.film?.order ?? -1) + 2;
+    this.film({ ...a, by: ME_ID, playing: false, positionMs: 0, order, joined: true, viewers: (this.voice[this.call.channelId] ?? []).map((s) => ({ userId: s.userId, percent: s.userId === ME_ID ? 0 : 100 })) });
+  }
+  async filmState(a: { attachmentId: T.Id; playing: boolean; positionMs: number }): Promise<void> {
+    const f = this.call?.film;
+    if (f?.attachmentId !== a.attachmentId) fail("Ce film n'est plus là.");
+    this.film({ ...f, playing: a.playing, positionMs: a.positionMs, order: f.order + 1, by: ME_ID });
+  }
+  async filmReady(a: { attachmentId: T.Id; percent: number }): Promise<void> {
+    const f = this.call?.film;
+    if (f?.attachmentId !== a.attachmentId) return;
+    this.film({ ...f, viewers: f.viewers.map((v) => (v.userId === ME_ID ? { ...v, percent: a.percent } : v)) });
+  }
+  async filmJoin(a: { attachmentId: T.Id; join: boolean }): Promise<void> {
+    const f = this.call?.film;
+    if (f?.attachmentId !== a.attachmentId) return;
+    const others = f.viewers.filter((v) => v.userId !== ME_ID);
+    this.film({ ...f, joined: a.join, viewers: a.join ? [...others, { userId: ME_ID, percent: 0 }] : others });
+  }
+  /** Comme le cœur : la personne visée part, le chuchotement s'arrête et le micro se coupe. */
+  private whisperGone() {
+    if (!this.call?.whisper.length) return;
+    const here = new Set((this.voice[this.call.channelId] ?? []).map((s) => s.userId));
+    const gone = this.call.whisper.find((id) => !here.has(id));
+    if (!gone) return;
+    this.call.whisper = this.call.whisper.filter((id) => here.has(id));
+    if (!this.call.whisper.length) this.emit({ type: "voice.whisperStopped", userId: gone });
+    this.emit({ type: "call.updated", call: clone(this.call) });
+  }
+  private micGone() {
+    const m = this.call?.mic;
+    if (!m) return;
+    const here = new Set((this.voice[this.call!.channelId] ?? []).map((s) => s.userId));
+    const keep = (l: T.Id[]) => l.filter((id) => here.has(id));
+    this.call!.mic = { asks: keep(m.asks), lent: keep(m.lent), used: keep(m.used), passing: keep(m.passing), borrow: m.borrow.filter((r) => here.has(r.userId)) };
+  }
+  private patch(userId: T.Id, p: Partial<T.VoiceState>) {
+    const s = this.call && this.voice[this.call.channelId]?.find((x) => x.userId === userId);
+    if (!s) return;
+    Object.assign(s, p);
+    this.emitVoice(s.channelId);
   }
   private patchMe(p: Partial<T.VoiceState>) {
     if (!this.call) return;
@@ -1430,7 +1660,7 @@ export class MockBackend implements Backend {
     await wait(250);
     const states = (this.voice[a.channelId] ??= []);
     if (!states.some((s) => s.userId === ME_ID)) states.push(this.vs(ME_ID, a.channelId));
-    this.call = { channelId: a.channelId, serverId: this.servers.find((s) => s.channels.some((c) => c.id === a.channelId))?.id, participants: clone(states), startedAt: Date.now(), ping: 32, quality: "good", ringing: [], declined: [], answered: states.length > 1 };
+    this.call = { channelId: a.channelId, serverId: this.servers.find((s) => s.channels.some((c) => c.id === a.channelId))?.id, participants: clone(states), startedAt: Date.now(), ping: 32, quality: "good", ringing: [], declined: [], answered: states.length > 1, whisper: [], mic: { asks: [], lent: [], used: [], borrow: [], passing: [] } };
     this.emit({ type: "call.updated", call: clone(this.call) });
     this.emitVoice(a.channelId);
     // Le ping bouge un peu, comme en vrai.
@@ -1670,6 +1900,13 @@ export class MockBackend implements Backend {
     this.setTor("off");
   }
   async rest(_: { on: boolean }): Promise<void> {}
+  /** Pas de fenêtre dans le navigateur : le dernier contenu reste lisible pour les essais. */
+  overlay: T.OverlayContent | null = null;
+  async overlayUpdate(a: { content: T.OverlayContent | null }): Promise<{ missing: string[] }> {
+    this.overlay = a.content;
+    return { missing: [] };
+  }
+  async overlayAvatar(_: { url: string }): Promise<void> {}
   async idleMs(): Promise<number> {
     return 0;
   }

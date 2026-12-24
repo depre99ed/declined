@@ -327,3 +327,22 @@ Vecteurs connus vérifiés dans nos tests : Ed25519 (RFC 8032 §7.1), X25519 (RF
 | **Clés publiques piégées** | Points X25519 d'ordre faible refusés, clés ML-KEM validées, clés Ed25519 faibles refusées par `verify_strict`. |
 | **Déni de service par messages faux** | Coût borné : ≤ 2000 dérivations par message faux en session (rien n'est gardé) ; en groupe l'étiquette est vérifiée avant tout travail ; en appel aucun état n'est créé avant une trame valide ; paramètres Argon2 bornés. |
 | **Élargir un ordre signé** | Portée, destinataire, date et identifiants sont sous la signature (bail, révocation, effacement). Testé. |
+
+## 15. Refaire les vérifications
+
+Résultats du 2026-12-24, sur les versions exactes de `Cargo.lock`.
+
+| Vérification | Commande | Résultat |
+|---|---|---|
+| Tests du chiffrement (sessions, groupes, appels, fichiers, coffre) | `cargo test -p declined-crypto` | 67 justes |
+| Cas pièges Wycheproof : HKDF-SHA-512, ChaCha20-Poly1305, XChaCha20-Poly1305, X25519, Ed25519, signature ML-DSA-87 | voir l'en-tête de `crates/declined-crypto/tests/officiels.rs` | 1 480 justes, 0 faux |
+| Cas pièges Wycheproof : ML-KEM-1024 et vérification ML-DSA-87 | tests `wycheproof` des bibliothèques `ml-kem` 0.3.8 et `ml-dsa` 0.1.3 | 821 justes, 0 faux |
+| Un million d'échanges ML-KEM-1024 comparés à `libcrux-ml-kem` | test `accumulated_1024_1m` de `ml-kem` | identique |
+| Espion sur le câble, le relais et les disques (sans HTTPS, exprès) | `cargo test -p declined-core --lib a_spy_on` | rien de lisible |
+
+Non comptés : 67 cas sans objet (tailles que l'appli n'utilise pas, ou réponse laissée libre par le standard, dont 21 clés Ed25519 fabriquées par leur propriétaire).
+
+**Failles publiques connues** (base OSV, 919 bibliothèques) : aucune dans les briques du §12. Trois méritent d'être dites :
+- `libsqlite3-sys` 0.35 (RUSTSEC-2026-0459) : il faut déjà pouvoir écrire dans les fichiers de l'appli sur ce PC. Le contenu y est chiffré. La version corrigée attend une mise à jour du client Tor, qui impose la même version.
+- `rsa` 0.9 (RUSTSEC-2023-0071) : présente à travers le client Tor, pas dans notre chiffrement.
+- `heapless` 0.7 : dépendance de `postcard` ; les structures concernées ne sont pas utilisées par notre code.

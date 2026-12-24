@@ -26,7 +26,9 @@ tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "process"] }
-windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_RemoteDesktop", "Win32_System_Diagnostics_Debug", "Win32_System_StationsAndDesktops", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_RemoteDesktop", "Win32_System_Diagnostics_Debug", "Win32_System_StationsAndDesktops", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging", "Win32_Foundation",
+    # Affichage en jeu : sa fenêtre, son dessin et la mise à l'échelle de l'écran.
+    "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_HiDpi"] }
 # Retirer nos notifications du centre de notifications (déjà utilisé par Tauri).
 windows = { version = "0.62", default-features = false, features = [
     "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common",
@@ -39,11 +41,16 @@ windows = { version = "0.62", default-features = false, features = [
 webview2-com = "0.39"
 windows-core = "0.62" # demandé par `#[implement]`
 png = "0.18"
+# Affichage en jeu : les avatars (mêmes formats que le cœur).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 base64 = "0.22"
 # Mises à jour : même client web que le réseau (déjà dans l'appli), chiffrement ring.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 semver = "1"
+# Entrée de secours du relais à travers Tor (mêmes versions que le réseau).
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
 tracing = "0.1"
 serde = { version = "1", features = ["derive"] }
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }

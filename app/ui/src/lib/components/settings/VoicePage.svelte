@@ -14,6 +14,7 @@
   import MicTest from "./MicTest.svelte";
   import NoiseTest from "./NoiseTest.svelte";
   import MySounds from "./MySounds.svelte";
+  import MicShare from "./MicShare.svelte";
 
   const s = $derived(core.settings!);
   const calls = GROUPS.find((g) => g.id === "appels")!;
@@ -112,6 +113,10 @@
   <Row label="Annulation de l'écho" text="Évite que ton micro renvoie le son de tes haut-parleurs. Inutile avec un casque.">
     {#snippet control()}<Toggle label="Annulation de l'écho" checked={s.echoCancellation} onchange={(v) => core.setSettings({ echoCancellation: v })} />{/snippet}
   </Row>
+</Section>
+
+<Section id="partage" title="Micro partagé" text="Fais entendre la voix d'une personne de ton appel dans un autre appel (Discord, un jeu), avec son accord. Ton micro y part aussi, à travers un câble audio virtuel.">
+  <MicShare {outputs} />
 </Section>
 
 <Section id="prive" title="Confidentialité des appels" text={calls.text}>

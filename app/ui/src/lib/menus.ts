@@ -7,7 +7,7 @@ import { ui, type MenuItem } from "./state/ui.svelte";
 import { call } from "./call/call.svelte";
 import { copyText } from "./util/clipboard";
 import { untilLabel } from "./util/format";
-import { ArrowDownUp, User, MessageCircle, Phone, UserX, Ban, IdCard, ShieldCheck, AtSign, Check, UserPlus, Settings, Trash2, BellOff, Bell, Pencil, Hash, Folder, LogOut, Crown, X, Eraser, ChevronUp, ChevronDown } from "./icons";
+import { ArrowDownUp, User, MessageCircle, Phone, UserX, Ban, IdCard, ShieldCheck, AtSign, Check, UserPlus, Settings, Trash2, BellOff, Bell, Pencil, Hash, Folder, LogOut, Crown, X, Eraser, ChevronUp, ChevronDown, Ear } from "./icons";
 import ConfirmModal from "./components/ui/ConfirmModal.svelte";
 import ProfileModal from "./components/profile/ProfileModal.svelte";
 import VerifyModal from "./components/verify/VerifyModal.svelte";
@@ -71,6 +71,10 @@ export function userMenuItems(userId: T.Id, ctx: { serverId?: T.Id | null; onMen
   const u = core.user(userId);
   const name = core.displayName(userId, ctx.serverId);
   const items: MenuItem[] = [{ label: "Profil", icon: User, onclick: () => ui.openModal(ProfileModal, { userId, serverId: ctx.serverId }) }];
+  // Dans un appel à trois ou plus, avec cette personne.
+  if (!me && core.call && call.participants.length > 2 && call.participants.some((p) => p.userId === userId)) {
+    items.push({ label: call.whisper.includes(userId) ? `Ne plus chuchoter à ${name}` : `Chuchoter à ${name}`, icon: Ear, onclick: () => call.toggleWhisper(userId) });
+  } else if (!me && call.whisper.includes(userId)) items.push({ label: `Ne plus chuchoter à ${name}`, icon: Ear, onclick: () => call.toggleWhisper(userId) });
   if (ctx.onMention) items.push({ label: "Mentionner", icon: AtSign, onclick: ctx.onMention });
   if (!me && u?.relationship !== "blocked") {
     items.push({ label: "Message", icon: MessageCircle, onclick: () => nav.openDmWith(userId, ctx.serverId) });

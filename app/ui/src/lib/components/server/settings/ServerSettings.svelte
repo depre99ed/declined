@@ -1,16 +1,17 @@
 <!-- Paramètres du serveur, plein écran (captures 24 à 30). Chaque page n'apparaît que si le rôle la permet. -->
 <script module lang="ts">
-  export type ServerPageId = "profile" | "emojis" | "sounds" | "members" | "roles" | "invites" | "security" | "audit" | "bans";
+  export type ServerPageId = "profile" | "emojis" | "stickers" | "sounds" | "members" | "roles" | "invites" | "security" | "audit" | "bans";
 </script>
 
 <script lang="ts">
   import type { Permission } from "../../../api/types";
   import { core } from "../../../state/core.svelte";
   import { ui } from "../../../state/ui.svelte";
-  import { House, Smile, Drum, Users, Tag, Ticket, ShieldIcon, FileText, Ban, Trash2 } from "../../../icons";
+  import { House, Smile, Drum, Users, Tag, Ticket, ShieldIcon, FileText, Ban, Trash2, Sticker } from "../../../icons";
   import FullSettings from "../../ui/FullSettings.svelte";
   import ServerProfilePage from "./ServerProfilePage.svelte";
   import EmojiPage from "./EmojiPage.svelte";
+  import StickersPage from "./StickersPage.svelte";
   import SoundsPage from "./SoundsPage.svelte";
   import MembersPage from "./MembersPage.svelte";
   import RolesPage from "./RolesPage.svelte";
@@ -30,7 +31,7 @@
     const manage = can("MANAGE_SERVER");
     return [
       { title: server.name, items: manage ? [{ id: "profile" as const, label: "Profil du serveur", icon: House }] : [] },
-      { title: "Expression", items: can("MANAGE_EXPRESSIONS") ? [{ id: "emojis" as const, label: "Émojis", icon: Smile }, { id: "sounds" as const, label: "Table de sons", icon: Drum }] : [] },
+      { title: "Expression", items: can("MANAGE_EXPRESSIONS") ? [{ id: "emojis" as const, label: "Émojis", icon: Smile }, { id: "stickers" as const, label: "Autocollants", icon: Sticker }, { id: "sounds" as const, label: "Table de sons", icon: Drum }] : [] },
       {
         title: "Personnes",
         items: [
@@ -61,6 +62,8 @@
       <ServerProfilePage {server} />
     {:else if page === "emojis"}
       <EmojiPage {server} />
+    {:else if page === "stickers"}
+      <StickersPage {server} />
     {:else if page === "sounds"}
       <SoundsPage {server} />
     {:else if page === "members"}

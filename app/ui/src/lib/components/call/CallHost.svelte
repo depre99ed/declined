@@ -9,10 +9,12 @@
   import { ui } from "../../state/ui.svelte";
   import { call } from "../../call/call.svelte";
   import { devices } from "../../call/devices.svelte";
+  import { cinema } from "../../call/cinema.svelte";
   import { sounds } from "../../call/sounds";
   import { board } from "../../call/soundboard.svelte";
   import { keyCombo } from "../../util/keys";
   import IncomingCall from "./IncomingCall.svelte";
+  import CallBanners from "./CallBanners.svelte";
   import IpNoticeModal from "./IpNoticeModal.svelte";
 
   call.askNotice = (then) => ui.openModal(IpNoticeModal, { onaccept: then });
@@ -37,11 +39,28 @@
     if (s) untrack(() => call.applySettings(s));
   });
 
+  // Micro partagé : le mélange suit ce que le cœur autorise (accord retiré = coupé aussitôt).
+  $effect(() => {
+    void $state.snapshot(core.call?.mic.passing);
+    void call.whisper.length;
+    untrack(() => call.syncShare());
+  });
+
+  // Cinéma : le téléchargement et l'avancement suivent le film, qu'on le regarde ou non.
+  $effect(() => {
+    const film = core.call?.film ?? null;
+    const id = core.call?.channelId ?? null;
+    void core.call; // chaque nouvel état recale la position
+    untrack(() => cinema.sync(film && $state.snapshot(film), id));
+  });
+
   // ---------- Appels entrants ----------
   $effect(() => {
     if (!core.ready) return;
     return core.backend.subscribe((e) => {
+      cinema.onEvent(e);
       if (e.type === "call.incoming") call.ringIncoming(e.dmId, e.fromUserId);
+      else if (e.type === "voice.whisperStopped") call.whisperLost(e.userId);
       else if (e.type === "voice.sound") board.onSound(e.channelId, e.userId, e.soundId, e.sound);
       // L'appelant a raccroché : la sonnerie s'arrête.
       else if (e.type === "voice.updated" && e.channelId === call.incoming?.dmId && !e.states.some((s) => !core.isMe(s.userId))) call.clearIncoming();
@@ -94,4 +113,5 @@
 
 <svelte:window onkeydowncapture={down} onkeyupcapture={(e) => e.code === held && release()} onblur={release} />
 
+{#if core.call && core.ready}<CallBanners />{/if}
 {#if call.incoming && core.ready}<IncomingCall {...call.incoming} />{/if}

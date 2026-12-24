@@ -71,9 +71,15 @@ export const EXPLAIN: Record<keyof Settings, string> = {
   showMessagePreviewInNotifications: "Texte du message dans les notifications.",
   callVolumes: "Volume réglé pour chaque personne en appel.",
   entranceSound: "Celui de tes sons joué quand tu entres dans un salon vocal (vide = aucun).",
+  micShareDeviceId: "Micro partagé : la sortie (câble audio virtuel) où ton micro part pendant un appel (vide = désactivé).",
   hearEntrySounds: "Entendre les sons d'entrée des autres.",
   hideNameStyles: "Voir les pseudos des autres sans police ni effet.",
   colorTheme: "Couleurs de l'appli choisies dans Apparence (vide = le noir d'origine).",
+  overlayEnabled: "Affichage en jeu : en appel, un cadre montre qui parle par-dessus les autres fenêtres.",
+  overlayCorner: "Coin de l'affichage en jeu : top-left, top-right, bottom-left ou bottom-right.",
+  overlaySize: "Taille de l'affichage en jeu : small, medium ou large.",
+  overlaySpeakingOnly: "Affichage en jeu : seulement ceux qui parlent.",
+  overlayOpacity: "Opacité de l'affichage en jeu (0.2 à 1).",
 };
 
 /** Tenus par une autre page, ou par l'appli elle-même. */

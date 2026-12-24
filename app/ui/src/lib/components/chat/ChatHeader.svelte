@@ -11,7 +11,8 @@
   import { ui } from "../../state/ui.svelte";
   import { call } from "../../call/call.svelte";
   import { tooltip } from "../../actions/tooltip";
-  import { IdCard, Hash, Lock, Phone, Video, Pin, UserPlus, CircleUserRound, Users, Search, X, MessagesSquare, Bell, BellOff, Timer, ChevronRight } from "../../icons";
+  import { IdCard, Hash, Lock, Phone, Video, Pin, UserPlus, CircleUserRound, Users, Search, X, MessagesSquare, Bell, BellOff, Timer, ChevronRight, Images } from "../../icons";
+  import AlbumModal from "./AlbumModal.svelte";
   import IconButton from "../ui/IconButton.svelte";
   import Avatar from "../ui/Avatar.svelte";
   import Popout from "../ui/Popout.svelte";
@@ -86,7 +87,7 @@
       <MessagesSquare size={20} />
       <h1 class="ellipsis">{thread.name}</h1>
     {:else if channel}
-      <span class="ic">{#if channel.private}<Lock size={22} />{:else}<Hash size={22} />{/if}</span>
+      <span class="ic">{#if channel.private}<Lock size={22} />{:else if channel.forum}<MessagesSquare size={22} />{:else}<Hash size={22} />{/if}</span>
       <h1 class="ellipsis">{channel.name}</h1>
       {@render eph()}
       {#if channel.topic}
@@ -120,8 +121,11 @@
       <IconButton icon={Video} label="Démarrer un appel vidéo" tipSide="bottom" disabled={dm.isRequest || !!other?.keyChanged} onclick={() => dm && call.startDm(dm.id, true)} />
       <IconButton icon={Timer} label={dm.ephemeralSeconds ? `Messages éphémères : ${ephemeralLabel(dm.ephemeralSeconds)}` : "Messages éphémères"} tipSide="bottom" active={!!dm.ephemeralSeconds} data-menu-trigger onclick={openEphemeral} />
     {:else if channel && !thread}
-      <span bind:this={threadBtn} class="anchor"><IconButton icon={MessagesSquare} label="Fils" tipSide="bottom" active={ui.popout === "threads"} onclick={() => ui.togglePopout("threads")} /></span>
+      {#if !channel.forum}<span bind:this={threadBtn} class="anchor"><IconButton icon={MessagesSquare} label="Fils" tipSide="bottom" active={ui.popout === "threads"} onclick={() => ui.togglePopout("threads")} /></span>{/if}
       <IconButton icon={channel.muted ? BellOff : Bell} label={channel.muted ? "Réactiver les notifications" : "Rendre le salon muet"} tipSide="bottom" active={channel.muted} data-menu-trigger onclick={mute} />
+    {/if}
+    {#if !thread}
+      <IconButton icon={Images} label="Album" tipSide="bottom" onclick={() => ui.openModal(AlbumModal, { channelId: dm?.id ?? channel!.id, serverId: server?.id ?? null })} />
     {/if}
     <span bind:this={pinBtn} class="anchor"><IconButton icon={Pin} label="Messages épinglés" tipSide="bottom" active={ui.popout === "pins"} onclick={() => ui.togglePopout("pins")} /></span>
     {#if dm}

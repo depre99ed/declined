@@ -1,6 +1,6 @@
 // Journal des actions : phrase, icône et genre de chaque action envoyée par le cœur (engine/moderation.rs).
 import type { Component } from "svelte";
-import { ArrowDownUp, Ban, Clock, Crown, Gavel, Hash, Folder, House, Pencil, Smile, Tag, Trash2, UserMinus, UserPlus, Volume2 } from "../icons";
+import { ArrowDownUp, Ban, Clock, Crown, Gavel, Hash, Folder, House, Pencil, Smile, Tag, Trash2, UserMinus, UserPlus, Volume2, Sticker } from "../icons";
 
 export interface AuditAction {
   /** Dans le filtre. */
@@ -36,6 +36,8 @@ export const AUDIT_ACTIONS: Record<string, AuditAction> = {
   emoji_create: { label: "Ajouter un émoji", verb: "a ajouté l'émoji", icon: Smile, kind: "add" },
   emoji_update: { label: "Renommer un émoji", verb: "a renommé l'émoji", icon: Smile, kind: "edit" },
   emoji_delete: { label: "Supprimer un émoji", verb: "a supprimé l'émoji", icon: Smile, kind: "remove" },
+  sticker_create: { label: "Ajouter un autocollant", verb: "a ajouté l'autocollant", icon: Sticker, kind: "add" },
+  sticker_delete: { label: "Supprimer un autocollant", verb: "a supprimé l'autocollant", icon: Sticker, kind: "remove" },
   sound_create: { label: "Ajouter un son", verb: "a ajouté le son", icon: Volume2, kind: "add" },
   sound_delete: { label: "Supprimer un son", verb: "a supprimé le son", icon: Volume2, kind: "remove" },
   message_delete: { label: "Supprimer un message", verb: "a supprimé un message de", icon: Trash2, kind: "remove" },

@@ -5,7 +5,7 @@
   import { nav } from "../../state/nav.svelte";
   import { ui } from "../../state/ui.svelte";
   import { tooltip } from "../../actions/tooltip";
-  import { MessagesSquare, X, Ellipsis, PanelRight } from "../../icons";
+  import { MessagesSquare, X, Ellipsis, PanelRight, ArrowLeft } from "../../icons";
   import MessageList from "./MessageList.svelte";
   import Composer from "./Composer.svelte";
   import TimeoutNotice from "./TimeoutNotice.svelte";
@@ -14,7 +14,8 @@
   import { ChatCtx, setChat } from "./chatContext.svelte";
   import { copyId } from "../../menus";
 
-  let { threadId, server }: { threadId: string; server?: Server } = $props();
+  /** `full` : sujet d'un forum, qui prend toute la place. */
+  let { threadId, server, full = false }: { threadId: string; server?: Server; full?: boolean } = $props();
   const thread = core.threads[threadId];
   const ctx = new ChatCtx({ channelId: threadId, serverId: server?.id ?? null, channel: core.channel(thread?.parentChannelId), thread, inPanel: true });
   setChat(ctx);
@@ -42,14 +43,18 @@
   }
 </script>
 
-<aside class="panel" aria-label="Fil {live?.name}">
+<aside class="panel" class:full aria-label="{full ? 'Sujet' : 'Fil'} {live?.name}">
   <header>
-    <MessagesSquare size={20} />
+    {#if full}
+      <button type="button" class="b" aria-label="Retour au forum" use:tooltip={{ text: "Retour au forum", side: "bottom" }} onclick={() => (nav.openThread = null)}><ArrowLeft size={20} /></button>
+    {:else}
+      <MessagesSquare size={20} />
+    {/if}
     <h2 class="ellipsis">{live?.name}</h2>
     <span class="grow"></span>
     <button type="button" class="b" aria-label="Ouvrir en pleine page" use:tooltip={{ text: "Ouvrir en pleine page", side: "bottom" }} onclick={() => server && nav.openChannel(server.id, threadId)}><PanelRight size={20} /></button>
     <button type="button" class="b" aria-label="Plus d'options" data-menu-trigger use:tooltip={{ text: "Plus d'options", side: "bottom" }} onclick={menu}><Ellipsis size={20} /></button>
-    <button type="button" class="b" aria-label="Fermer le fil" use:tooltip={{ text: "Fermer", side: "bottom" }} onclick={() => (nav.openThread = null)}><X size={20} /></button>
+    {#if !full}<button type="button" class="b" aria-label="Fermer le fil" use:tooltip={{ text: "Fermer", side: "bottom" }} onclick={() => (nav.openThread = null)}><X size={20} /></button>{/if}
   </header>
   {#if live}
     <MessageList />
@@ -75,6 +80,12 @@
     min-height: 0;
     border-left: 1px solid var(--line);
     background: var(--wash, none) var(--bg-chat);
+  }
+  .panel.full {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+    border-left: 0;
   }
   header {
     flex: none;

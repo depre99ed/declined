@@ -173,6 +173,8 @@ function channel(serverId: string, id: string, name: string, categoryId: string 
     ephemeralSeconds: null,
     slowmodeSeconds: 0,
     userLimit: 0,
+    forum: false,
+    forumTags: [],
     unread: false,
     mentionCount: 0,
     muted: false,
@@ -246,6 +248,7 @@ export function seedServers(): T.Server[] {
       member(s1, "u_rascasse", [], 8),
       member(s1, "u_pasteque", [], 5),
     ],
+    stickers: [],
     emojis: [
       { id: "e_ouf", serverId: s1, name: "ouf", image: blob("e_ouf", customEmojiImage("ouf", "ouf")), animated: false, createdBy: ME_ID },
       { id: "e_gg", serverId: s1, name: "gg", image: blob("e_gg", customEmojiImage("gg", "GG")), animated: false, createdBy: "u_pixel" },
@@ -291,6 +294,7 @@ export function seedServers(): T.Server[] {
       channel(s2, "c_alertes", "alertes", "k_suivi", 1),
     ],
     members: [member(s2, ME_ID, ["r_hl_admin"], 200), member(s2, "u_sirocco", [], 150)],
+    stickers: [],
     emojis: [],
     sounds: [],
   };
@@ -326,6 +330,7 @@ export function seedServers(): T.Server[] {
       member(s3, "u_lichen", [], 80),
       member(s3, "u_azur", [], 40),
     ],
+    stickers: [],
     emojis: [],
     sounds: [],
   };
@@ -353,6 +358,7 @@ export function seedServers(): T.Server[] {
       channel(s4, "v_px_equipe", "Équipe", null, 3, { kind: "voice", overwrites: [{ targetId: s4, targetKind: "role", allow: [], deny: ["CONNECT"] }] }),
     ],
     members: [member(s4, "u_pixel", [], 300), member(s4, ME_ID, [], 100), member(s4, "u_zephyr", [], 90)],
+    stickers: [],
     emojis: [],
     sounds: [],
   };
@@ -693,6 +699,7 @@ export function seedVoice(now: number): Record<string, T.VoiceState[]> {
     speaking: false,
     joinedAt: now - 4 * HOUR - 35 * MIN,
     directUnavailable: false,
+    whisperingToMe: false,
     ...p,
   });
   return {

@@ -16,7 +16,7 @@
   import { call } from "../../call/call.svelte";
   import { participantMenu } from "../../call/callMenus";
   import { clock } from "../../util/format";
-  import { Hash, Volume2, Lock, UserPlus, Settings, Timer, Video, MicOff, HeadphoneOff, CloudOff } from "../../icons";
+  import { Hash, Volume2, Lock, UserPlus, Settings, Timer, Video, MicOff, HeadphoneOff, CloudOff, MessagesSquare, Ear } from "../../icons";
   import NumberBadge from "../ui/NumberBadge.svelte";
   import Avatar from "../ui/Avatar.svelte";
   import ServerInviteModal from "./ServerInviteModal.svelte";
@@ -27,7 +27,7 @@
   const threads = $derived(channel.kind === "text" ? core.threadsOf(channel.id).filter((t) => !t.archived && t.memberIds.some((id) => core.isMe(id))) : []);
   const unread = $derived(channel.unread && !channel.muted);
   const openThreadId = $derived(nav.route.view === "server" ? nav.route.channelId : null);
-  const Icon = $derived(channel.kind === "voice" ? Volume2 : channel.private ? Lock : Hash);
+  const Icon = $derived(channel.kind === "voice" ? Volume2 : channel.private ? Lock : channel.forum ? MessagesSquare : Hash);
 
   const canMove = $derived(core.canIn(channel.id, "MANAGE_CHANNELS"));
   const full = $derived(channel.userLimit > 0 && voice.length >= channel.userLimit && !core.canIn(channel.id, "MOVE_MEMBERS"));
@@ -52,7 +52,7 @@
     data-drop={drag.mark(channel.id) || undefined}
   >
     {#if unread && !selected}<span class="pill" aria-hidden="true"></span>{/if}
-    <button class="link" type="button" onclick={open} aria-label="{channel.name} ({channel.kind === 'voice' ? 'salon vocal' : 'salon textuel'}){unread ? ', non lu' : ''}{channel.mentionCount ? `, ${channel.mentionCount} mentions` : ''}">
+    <button class="link" type="button" onclick={open} aria-label="{channel.name} ({channel.kind === 'voice' ? 'salon vocal' : channel.forum ? 'salon forum' : 'salon textuel'}){unread ? ', non lu' : ''}{channel.mentionCount ? `, ${channel.mentionCount} mentions` : ''}">
       <span class="icon" class:here={call.isIn(channel.id)}><Icon size={20} /></span>
       <span class="name ellipsis">{channel.name}</span>
       {#if channel.ephemeralSeconds}
@@ -87,6 +87,7 @@
             <span class="vname ellipsis" class:speaking={call.isSpeaking(v)}>{core.displayName(v.userId, server.id)}</span>
             <span class="vicons">
               {#if v.directUnavailable}<span use:tooltip={"Pas de liaison avec cette personne"}><CloudOff size={16} /></span>{/if}
+              {#if v.whisperingToMe}<span class="whisper" use:tooltip={"Te chuchote"} aria-label="Te chuchote"><Ear size={16} /></span>{/if}
               {#if v.video}<Video size={16} />{/if}
               {#if v.streaming}<span class="live" use:tooltip={"Regarder le stream"}>En direct</span>{/if}
               {#if v.selfMute || v.serverMute}<MicOff size={16} />{/if}
@@ -131,6 +132,10 @@
   }
   .item[data-drop="drop-after"]::after {
     bottom: -2px;
+  }
+  .whisper {
+    display: flex;
+    color: var(--warning);
   }
   .wrap {
     list-style: none;

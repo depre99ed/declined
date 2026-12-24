@@ -166,6 +166,24 @@ export interface CustomEmoji {
   createdBy: Id;
 }
 
+/** Autocollant d'un serveur. Une version plus ancienne le voit comme un emoji. */
+export interface ServerSticker {
+  id: Id;
+  serverId: Id;
+  name: string;
+  image: BlobRef;
+  animated: boolean;
+  createdBy: Id;
+}
+
+/** Un de mes autocollants : il reste chez moi tant que je ne l'envoie pas. */
+export interface MySticker {
+  id: Id; // empreinte de l'image
+  name: string;
+  url: string;
+  animated: boolean;
+}
+
 /** Son de la table d'un serveur. */
 export interface ServerSound {
   id: Id;
@@ -282,6 +300,31 @@ export interface Channel {
   mutedUntil: Millis | null; // null : jusqu'à ce que je le réactive
   lastReadMessageId?: Id;
   myPermissions: Permission[]; // mes droits dans ce salon, exceptions comprises
+  /** Salon texte dont chaque sujet est un fil. Une version plus ancienne y voit un salon texte. */
+  forum: boolean;
+  forumTags: ForumTag[];
+}
+
+export interface ForumTag {
+  id: number;
+  name: string;
+}
+
+/** Un sujet, tel que la vue d'un forum le montre. */
+export interface ForumPost {
+  threadId: Id;
+  rootMessageId: Id; // vide : premier message supprimé
+  title: string;
+  authorId: Id;
+  excerpt: string;
+  thumbnail?: Attachment;
+  replies: number;
+  createdAt: Millis;
+  lastActivityAt: Millis;
+  unread: boolean;
+  pinned: boolean;
+  archived: boolean;
+  tags: number[];
 }
 
 export interface Member {
@@ -311,6 +354,7 @@ export interface Server {
   members: Member[];
   emojis: CustomEmoji[];
   sounds: ServerSound[];
+  stickers: ServerSticker[];
   /** Les admins peuvent autoriser les versions non officielles. Faux par défaut. */
   allowUnofficialClients: boolean;
   unread: boolean;
@@ -466,6 +510,36 @@ export interface Message {
   /** Lecture unique : scellé, le contenu reste vide jusqu'à `openOnce`. */
   once: null | "sealed" | "opened";
   poll?: Poll;
+  /** Autocollant : la pièce jointe s'affiche seule, sans cadre. */
+  sticker?: { name: string };
+  /** Carte d'une capsule temporelle : son texte n'est là que pour les versions qui ne la connaissent pas. */
+  capsule?: CapsuleView;
+  /** Contenu d'une capsule : identifiant de sa carte. */
+  opens?: Id;
+}
+
+export interface CapsuleView {
+  opensAt: Millis;
+  opened: boolean;
+  /** Pour son auteur seulement, tant qu'elle attend. */
+  content?: string;
+  files?: { name: string; size: number }[];
+}
+
+/** Une photo ou une vidéo de l'album d'une conversation. */
+export interface MediaItem {
+  messageId: Id;
+  authorId: Id;
+  createdAt: Millis;
+  attachment: Attachment;
+  /** Adresse de la miniature, s'il y en a une. */
+  thumb: string | null;
+}
+
+export interface MediaPage {
+  items: MediaItem[]; // du plus récent au plus ancien
+  /** À redonner à `listMedia` pour la suite ; null : c'est tout. */
+  nextBefore: string | null;
 }
 
 export interface MessagePage {
@@ -505,6 +579,8 @@ export interface VoiceState {
   joinedAt: Millis;
   /** Pas de liaison avec cette personne : directe, ou par le relais si l'un des deux cache son adresse IP. */
   directUnavailable: boolean;
+  /** Cette personne me chuchote (mon appel seulement). */
+  whisperingToMe: boolean;
 }
 
 export interface CallSession {
@@ -517,6 +593,31 @@ export interface CallSession {
   ringing: Id[]; // appel que j'ai lancé : qui n'a encore ni répondu ni refusé
   declined: Id[]; // qui a refusé
   answered: boolean; // quelqu'un d'autre est venu, même s'il est reparti
+  whisper: Id[]; // à qui je chuchote (vide : tout le monde m'entend)
+  mic: MicShare;
+  film?: FilmView; // le film en cours dans l'appel
+}
+
+export interface FilmView {
+  messageId: Id;
+  attachmentId: Id;
+  by: Id; // qui a donné le dernier ordre
+  playing: boolean;
+  positionMs: number; // au moment où cet état est reçu
+  order: number;
+  joined: boolean; // je le regarde (faux : je l'ai quitté)
+  viewers: { userId: Id; percent: number }[];
+  /** Posé par l'interface à la réception (performance.now) : ne vient pas du cœur. */
+  receivedAt?: number;
+}
+
+/** « Ma voix dans son micro », pour l'appel en cours. */
+export interface MicShare {
+  asks: Id[]; // demandent ma voix et attendent ma réponse
+  lent: Id[]; // ont mon accord
+  used: Id[]; // font passer ma voix en ce moment
+  borrow: { userId: Id; state: "waiting" | "yes" | "no" }[]; // les voix que j'ai demandées
+  passing: Id[]; // les voix que je fais passer : les seules à mélanger
 }
 
 export interface MediaDevice {
@@ -585,6 +686,8 @@ export interface Settings {
   entranceSound: string | null;
   /** Entendre les sons d'entrée des autres. */
   hearEntrySounds: boolean;
+  /** Micro partagé : sortie (câble audio virtuel) où mon micro part en appel (null : désactivé). */
+  micShareDeviceId: string | null;
   /** Voir les pseudos des autres sans leur style. */
   hideNameStyles: boolean;
   /** Couleurs de l'appli choisies ici (null : le noir d'origine). */
@@ -623,6 +726,31 @@ export interface Settings {
   closeToTray: boolean; // défaut vrai ; sans effet en mode fantôme, où fermer arrête tout
   autostart: boolean; // défaut faux
   showMessagePreviewInNotifications: boolean; // défaut faux (confidentialité)
+  // Affichage en jeu
+  overlayEnabled: boolean; // défaut vrai ; jamais en mode fantôme
+  overlayCorner: "top-left" | "top-right" | "bottom-left" | "bottom-right";
+  overlaySize: "small" | "medium" | "large";
+  overlaySpeakingOnly: boolean;
+  overlayOpacity: number; // 0.2 à 1
+}
+
+export interface OverlayPerson {
+  name: string;
+  color: string; // « #rrggbb » : fond de l'initiale sans photo
+  avatar: string | null; // adresse de la photo, envoyée ensuite par overlayAvatar
+  muted: boolean;
+  deaf: boolean;
+  speaking: boolean;
+}
+
+export interface OverlayContent {
+  enabled: boolean;
+  preview: boolean; // montré même quand Declined est devant, quelques secondes
+  people: OverlayPerson[];
+  corner: Settings["overlayCorner"];
+  size: Settings["overlaySize"];
+  speakingOnly: boolean;
+  opacity: number;
 }
 
 export interface RelayConfig {
@@ -697,6 +825,7 @@ export type CoreEvent =
   | { type: "voice.updated"; channelId: Id; states: VoiceState[] }
   | { type: "call.updated"; call: CallSession | null }
   | { type: "call.incoming"; dmId: Id; fromUserId: Id }
+  | { type: "voice.whisperStopped"; userId: Id } // la personne à qui je chuchotais est partie : micro coupé
   | { type: "voice.sound"; channelId: Id; userId: Id; soundId: Id; sound?: HeardSound } // quelqu'un (ou moi) joue un son dans mon appel
   | { type: "transfer.progress"; attachmentId: Id; progress: number; state: Attachment["state"] }
   | { type: "security.updated"; status: SecurityStatus }

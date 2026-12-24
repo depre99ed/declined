@@ -13,6 +13,7 @@
   import { ephemeralLabel, EPHEMERAL_NOTE } from "../../util/ephemeral";
   import UserTag from "../user/UserTag.svelte";
   import GroupIcon from "../ui/GroupIcon.svelte";
+  import Starter from "../forum/Starter.svelte";
 
   const ctx = getChat();
   const other = $derived(ctx.dm ? core.dmOther(core.dm(ctx.dm.id) ?? ctx.dm) : undefined);
@@ -24,6 +25,9 @@
     <span class="circle"><MessagesSquare size={36} /></span>
     <h1>{ctx.thread.name}</h1>
     <p>Commencé par <strong>{core.displayName(ctx.thread.ownerId, ctx.serverId)}</strong></p>
+    {#if ctx.channel?.forum && ctx.serverId}
+      <Starter channel={ctx.channel} serverId={ctx.serverId} rootId={ctx.thread.rootMessageId} threadId={ctx.thread.id} />
+    {/if}
   {:else if ctx.dm && ctx.dm.kind === "dm" && other}
     <Avatar src={avatarOf(other)} decor={other.style} size={80} />
     <h1><StyledName name={other.displayName} decor={other.style} /></h1>

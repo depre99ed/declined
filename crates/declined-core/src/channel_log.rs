@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use declined_proto::extra::PostExtra;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{EmojiRef, Permission};
@@ -96,6 +97,9 @@ pub struct MsgOp {
     /// Horloge du journal du serveur vue par l'auteur : ses droits se jugent à cette date.
     pub srv: u64,
     pub kind: MsgOpKind,
+    /// Ce qui suit l'opération dans les octets signés (capsule temporelle) ; lu par `decode_msg_op`.
+    #[serde(skip)]
+    pub extra: PostExtra,
 }
 
 impl MsgOp {
@@ -147,6 +151,21 @@ pub struct StoredMessage {
     /// Lecture unique ; ouvert dès que le contenu est vide.
     pub once: bool,
     pub poll: Option<Poll>,
+    /// Nom de l'autocollant, s'il en est un.
+    pub sticker: Option<String>,
+    /// Étiquettes d'un sujet de forum.
+    pub tags: Vec<u8>,
+    /// Carte d'une capsule temporelle.
+    pub capsule: Option<CapsuleMark>,
+    /// Contenu d'une capsule : identifiant de sa carte.
+    pub opens: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CapsuleMark {
+    pub opens_at: i64,
+    /// Son auteur en a publié le contenu.
+    pub opened: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -187,6 +206,12 @@ pub const MAX_REACTIONS_PER_MESSAGE: usize = 20;
 pub const MAX_VOICE_MS: u64 = 10 * 60_000;
 pub const MAX_PEAKS: usize = 64;
 pub const MAX_VOICE_SIZE: u64 = 16 << 20;
+/// Un autocollant : côté le plus long (px), poids, longueur du nom.
+pub const STICKER_SIDE: u32 = 320;
+pub const STICKER_SIZE: u64 = 512 << 10;
+pub const STICKER_NAME: usize = 32;
+/// Étiquettes d'un sujet de forum.
+pub const MAX_POST_TAGS: usize = declined_proto::extra::MAX_TAGS;
 pub const MAX_QUESTION: usize = 300;
 pub const MAX_ANSWER: usize = 55;
 pub const MAX_ANSWERS: usize = 10;
@@ -288,6 +313,12 @@ impl ChannelLog {
     /// Messages, du plus ancien au plus récent.
     pub fn messages(&self) -> impl DoubleEndedIterator<Item = &StoredMessage> {
         self.messages.values()
+    }
+
+    /// Messages strictement plus anciens que (`at`, `id`), du plus récent au plus ancien, même si
+    /// le message qui portait ce repère a disparu depuis.
+    pub fn older_than(&self, at: i64, id: &str) -> impl Iterator<Item = &StoredMessage> {
+        self.messages.range(..(at, id.to_string())).rev().map(|(_, m)| m)
     }
 
     pub fn last(&self) -> Option<&StoredMessage> {
@@ -402,6 +433,8 @@ impl ChannelLog {
             e.scrubbed = true;
             match &mut e.op.kind {
                 MsgOpKind::Post { content, attachments, mentions, poll, .. } => {
+                    e.op.extra.sticker = None;
+                    e.op.extra.tags.clear();
                     content.clear();
                     attachments.clear();
                     mentions.clear();
@@ -570,17 +603,31 @@ impl ChannelLog {
                     mention_everyone: *mention_everyone && g.has(Permission::MentionEveryone),
                     call: call.clone(),
                     thread_id: None,
-                    expires_at: expiry(op.at, *ttl),
+                    expires_at: post_expiry(op.at, *ttl, &op.extra),
                     once: *once,
                     poll: poll.clone().map(|spec| Poll { spec, votes: BTreeMap::new() }),
+                    sticker: sticker_of(op),
+                    tags: tags_of(&op.extra),
+                    capsule: op.extra.capsule.as_ref().map(|c| CapsuleMark { opens_at: c.opens_at, opened: false }),
+                    opens: op.extra.opens.clone(),
                 };
                 let k = (op.at, op.id.clone());
                 self.index.insert(op.id.clone(), k.clone());
                 self.messages.insert(k, m);
+                // Seul l'auteur de la carte peut l'ouvrir : un autre qui la citerait n'y change rien.
+                if let Some(card) = &op.extra.opens {
+                    if let Ok(c) = self.get_mut(card) {
+                        if c.author == a {
+                            if let Some(mark) = &mut c.capsule {
+                                mark.opened = true;
+                            }
+                        }
+                    }
+                }
             }
             MsgOpKind::Edit { msg, content, .. } => {
                 let m = self.get_mut(msg)?;
-                if m.author != a || m.once || m.poll.is_some() {
+                if m.author != a || m.once || m.poll.is_some() || m.capsule.is_some() {
                     return Err(MsgError::Invalid("seul l'auteur modifie"));
                 }
                 m.content = content.clone();
@@ -680,9 +727,41 @@ impl ChannelLog {
     }
 }
 
+/// Nom de l'autocollant, si le message a bien la forme d'un autocollant : sinon c'est une image ordinaire.
+fn sticker_of(op: &MsgOp) -> Option<String> {
+    op.extra.sticker.as_ref().filter(|s| is_sticker_post(&op.kind) && sticker_name_ok(&s.name)).map(|s| s.name.clone())
+}
+
+/// Étiquettes d'un sujet, sans doublon, cinq au plus.
+fn tags_of(x: &PostExtra) -> Vec<u8> {
+    let mut seen = BTreeSet::new();
+    x.tags.iter().copied().filter(|t| seen.insert(*t)).take(MAX_POST_TAGS).collect()
+}
+
+pub fn sticker_name_ok(n: &str) -> bool {
+    !n.trim().is_empty() && n.chars().count() <= STICKER_NAME && crate::ids::clean_text(n)
+}
+
+/// Un autocollant est seul dans son message : une image petite et légère, sans texte.
+fn is_sticker_post(kind: &MsgOpKind) -> bool {
+    let MsgOpKind::Post { content, attachments, call: None, once: false, poll: None, .. } = kind else { return false };
+    let [a] = attachments.as_slice() else { return false };
+    content.is_empty()
+        && a.voice.is_none()
+        && matches!(a.mime.as_str(), "image/png" | "image/webp" | "image/gif")
+        && a.size <= STICKER_SIZE
+        && a.width.zip(a.height).is_some_and(|(w, h)| (1..=STICKER_SIDE).contains(&w) && (1..=STICKER_SIDE).contains(&h))
+}
+
 /// Échéance d'un message éphémère.
 pub fn expiry(at: i64, ttl: Option<u64>) -> Option<i64> {
     ttl.map(|s| at.saturating_add((s.min(MAX_TTL) as i64) * 1000))
+}
+
+/// Échéance d'un message : la carte d'une capsule ne s'efface pas avant sa date, sa durée de vie
+/// commence à l'ouverture.
+pub fn post_expiry(at: i64, ttl: Option<u64>, extra: &PostExtra) -> Option<i64> {
+    expiry(extra.capsule.as_ref().map_or(at, |c| c.opens_at.max(at)), ttl)
 }
 
 /// Contrôles qui ne dépendent que de l'opération et des droits de son auteur.
@@ -788,7 +867,7 @@ mod tests {
         post_ttl(id, l, author, text, None)
     }
     fn op(id: &str, l: u64, author: &str, kind: MsgOpKind) -> MsgOp {
-        MsgOp { id: id.into(), lamport: l, author: author.into(), at: l as i64 * 1000, srv: 0, salt: [0; 16], kind }
+        MsgOp { id: id.into(), lamport: l, author: author.into(), at: l as i64 * 1000, srv: 0, salt: [0; 16], kind, extra: Default::default() }
     }
     fn heart() -> EmojiRef {
         EmojiRef { unicode: Some("\u{2764}\u{fe0f}".into()), custom_id: None, name: "heart".into() }
@@ -914,5 +993,42 @@ mod tests {
         assert!(log.page_after("m30", 10, 0).0.is_empty());
         log.insert(op("p", 40, "b", MsgOpKind::Pin { msg: "m05".into() }), g()).unwrap();
         assert_eq!(log.pinned().len(), 1);
+    }
+
+    fn picture(size: u64, side: u32) -> AttachmentMeta {
+        AttachmentMeta { id: "a".into(), name: "autocollant.png".into(), size, mime: "image/png".into(), width: Some(side), height: Some(side), duration_ms: None, root: [0; 32], file_key: [0; 32], thumbnail: None, voice: None }
+    }
+
+    fn sent(id: &str, l: u64, content: &str, attachments: Vec<AttachmentMeta>, extra: declined_proto::extra::PostExtra) -> MsgOp {
+        let kind = MsgOpKind::Post { content: content.into(), reply_to: None, attachments, mention_everyone: false, mentions: vec![], call: None, ttl: None, once: false, poll: None };
+        MsgOp { extra, ..op(id, l, "alice", kind) }
+    }
+
+    #[test]
+    fn what_follows_a_message_is_bounded() {
+        use declined_proto::extra::{tail, PostExtra, Sticker};
+        let with = |name: &str| PostExtra { sticker: Some(Sticker { name: name.into() }), tags: vec![3, 3, 1, 2, 4, 5, 6], ..Default::default() };
+        let mut log = ChannelLog::default();
+        let cases: [(&str, &str, Vec<AttachmentMeta>, PostExtra, bool); 7] = [
+            ("m1", "", vec![picture(1000, 320)], with("Chat"), true),
+            ("m2", "texte", vec![picture(1000, 320)], with("Chat"), false),
+            ("m3", "", vec![picture(STICKER_SIZE + 1, 320)], with("Chat"), false),
+            ("m4", "", vec![picture(1000, 321)], with("Chat"), false),
+            ("m5", "", vec![picture(1000, 320), picture(1000, 320)], with("Chat"), false),
+            ("m6", "", vec![picture(1000, 320)], with(&"x".repeat(33)), false),
+            ("m7", "", vec![picture(1000, 320)], with("a\u{202e}b"), false),
+        ];
+        for (i, (id, content, files, extra, shown)) in cases.into_iter().enumerate() {
+            log.insert(sent(id, i as u64 + 1, content, files, extra), Grants::dm()).unwrap();
+            let m = log.get(id).unwrap();
+            assert_eq!(m.sticker.is_some(), shown, "{id}");
+            assert!(m.tags.len() <= MAX_POST_TAGS);
+        }
+        assert_eq!(log.get("m1").unwrap().tags, [3, 1, 2, 4, 5]);
+        // Une version plus ancienne lit la même opération et ignore la suite.
+        let new = sent("m1", 1, "", vec![picture(1000, 320)], with("Chat"));
+        let body = [declined_proto::encode(&new).unwrap(), tail(&new.extra)].concat();
+        let old: MsgOp = declined_proto::decode(&body).unwrap();
+        assert!(old.kind == new.kind && old.extra == PostExtra::default());
     }
 }

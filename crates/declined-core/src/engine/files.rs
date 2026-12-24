@@ -26,7 +26,7 @@ const COPY_LIMIT: u64 = 512 << 20;
 /// Au-delà, on ne remplit pas la boîte aux lettres de quelqu'un : le fichier attend sa connexion.
 pub const MAILBOX_FILE_LIMIT: u64 = 1 << 30;
 /// Types affichés dans l'appli : aucun ne peut contenir de script.
-const SHOWN: [&str; 14] = [
+pub(crate) const SHOWN: [&str; 14] = [
     "image/png", "image/jpeg", "image/gif", "image/webp", "video/mp4", "video/webm", "video/quicktime", "audio/mpeg", "audio/ogg", "audio/wav", "audio/flac", "audio/mp4",
     "audio/webm", "audio/x-wav",
 ];
@@ -110,7 +110,7 @@ fn plain_chunk(dir: &Path, id: &str, r: &FileRec, i: u64) -> Res<Vec<u8>> {
 }
 
 /// Chiffre un fichier choisi par l'utilisateur. `bytes` : contenu déjà en mémoire (collé).
-fn seal_file(dir: &Path, me: &str, name: &str, src: Result<PathBuf, Vec<u8>>, progress: impl Fn(f32)) -> Res<(String, FileRec, AttachmentMeta)> {
+fn seal_file(dir: &Path, me: &str, name: &str, src: Result<PathBuf, Vec<u8>>, progress: impl Fn(f32), copy_limit: u64) -> Res<(String, FileRec, AttachmentMeta)> {
     let key = FileKey::generate();
     let id = id_for(me, key.expose());
     let mut dims = None;
@@ -144,7 +144,7 @@ fn seal_file(dir: &Path, me: &str, name: &str, src: Result<PathBuf, Vec<u8>>, pr
         _ => Vec::new(),
     };
     let (size, path) = match &src {
-        Ok((p, len)) => (*len, (*len > COPY_LIMIT).then(|| p.clone())),
+        Ok((p, len)) => (*len, (*len > copy_limit).then(|| p.clone())),
         Err(b) => (b.len() as u64, None),
     };
     let mut reader: Box<dyn Read> = match &src {
@@ -300,10 +300,20 @@ impl State {
 impl Engine {
     /// Prépare une pièce jointe à partir d'un chemin (ou d'un contenu collé, `staged:…`).
     pub async fn prepare_file(&self, path: &str) -> Res<(String, FileRec, AttachmentMeta)> {
+        self.prepare(path, COPY_LIMIT).await
+    }
+
+    /// Pour une capsule : la copie chiffrée est gardée quelle que soit la taille, l'original peut
+    /// disparaître avant la date.
+    pub async fn prepare_copy(&self, path: &str) -> Res<(String, FileRec, AttachmentMeta)> {
+        self.prepare(path, u64::MAX).await
+    }
+
+    async fn prepare(&self, path: &str, copy_limit: u64) -> Res<(String, FileRec, AttachmentMeta)> {
         let (name, src) = self.take_source(path)?;
         let dir = self.dir.clone();
         let me = self.st.lock().await.me.clone();
-        tokio::task::spawn_blocking(move || seal_file(&dir, &me, &name, src, |_| {})).await.map_err(|e| Fail(e.to_string()))?
+        tokio::task::spawn_blocking(move || seal_file(&dir, &me, &name, src, |_| {}, copy_limit)).await.map_err(|e| Fail(e.to_string()))?
     }
 
     /// Message vocal : le son enregistré par l'interface, encore en mémoire. Une fois réécrit, il ne
@@ -328,7 +338,7 @@ impl Engine {
         v.peaks.truncate(MAX_PEAKS);
         let dir = self.dir.clone();
         let me = self.st.lock().await.me.clone();
-        let (id, mut rec, mut meta) = tokio::task::spawn_blocking(move || seal_file(&dir, &me, name, Err(bytes), |_| {})).await.map_err(|e| Fail(e.to_string()))??;
+        let (id, mut rec, mut meta) = tokio::task::spawn_blocking(move || seal_file(&dir, &me, name, Err(bytes), |_| {}, COPY_LIMIT)).await.map_err(|e| Fail(e.to_string()))??;
         (rec.mime, meta.mime) = (mime.into(), mime.into());
         meta.voice = Some(v);
         Ok((id, rec, meta))
@@ -387,6 +397,35 @@ impl Engine {
         })
         .await
         .map_err(|e| Fail(e.to_string()))?
+    }
+
+    /// Avant d'envoyer un film : l'adresse où l'interface essaie de le lire. Seulement un fichier choisi
+    /// depuis l'appli, d'un format qu'elle sait ensuite afficher ; un seul à la fois.
+    pub fn preview_video(&self, path: &str) -> Res<String> {
+        let p = PathBuf::from(path);
+        self.paths.check(&p)?;
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mime = images::guess_mime(&name, &[]);
+        let mime = SHOWN.iter().find(|m| **m == mime && m.starts_with("video/")).ok_or(Fail::from("Declined ne lit pas cette vidéo (les MKV et AVI ne passent pas) : choisis un MP4 (H.264), un WebM ou un MOV."))?;
+        if !p.is_file() {
+            return Err("Ce fichier est introuvable.".into());
+        }
+        let token = hex::encode(declined_crypto::random_id());
+        *self.trial.lock().unwrap() = Some((token.clone(), p, mime));
+        Ok(format!("{}/p/{token}", super::view::BLOB_BASE))
+    }
+
+    fn read_trial(&self, token: &str, range: Option<&str>) -> Res<crate::app::BlobStream> {
+        use std::io::{Seek, SeekFrom};
+        let (path, mime) = self.trial.lock().unwrap().as_ref().filter(|t| t.0 == token).map(|t| (t.1.clone(), t.2)).ok_or(Fail::from("absent"))?;
+        let mut file = std::fs::File::open(path)?;
+        let size = file.metadata()?.len();
+        let (start, end) = parse_range(range, size);
+        let end = end.min(start + (4 << 20));
+        file.seek(SeekFrom::Start(start))?;
+        let mut data = Vec::new();
+        file.take(end - start).read_to_end(&mut data)?;
+        Ok(crate::app::BlobStream { mime: mime.into(), total: size, start, data })
     }
 
     // ------------------------------------------------------------ servir
@@ -638,12 +677,18 @@ impl Engine {
             }
             // Son perso : le mien, ou celui que quelqu'un vient de jouer.
             (Some("s"), Some(h)) => Ok(whole("audio/ogg".into(), self.st.blocking_lock().sound_bytes(h).ok_or(Fail::from("absent"))?)),
+            // Un de mes autocollants.
+            (Some("k"), Some(h)) => {
+                let b = self.st.blocking_lock().my_sticker(h).ok_or(Fail::from("absent"))?.bytes;
+                Ok(whole(images::mime_of(&b).unwrap_or("application/octet-stream").into(), b))
+            }
             (Some("t"), Some(chan)) => {
                 let (Some(msg), Some(id)) = (it.next(), it.next()) else { return Err("adresse".into()) };
                 let mut st = self.st.blocking_lock();
                 let t = st.log(chan).get(msg).and_then(|m| m.attachments.iter().find(|a| a.id == id)).and_then(|a| a.thumbnail.clone());
                 Ok(whole("image/jpeg".into(), t.ok_or(Fail::from("absent"))?))
             }
+            (Some("p"), Some(token)) => self.read_trial(token, range),
             (Some("f"), Some(id)) => {
                 let rec = self.st.blocking_lock().file(id).filter(|r| r.complete()).ok_or(Fail::from("absent"))?;
                 // Seuls des types sans script sont affichés tels quels.
@@ -709,7 +754,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("blobs")).unwrap();
         let data: Vec<u8> = (0..2_500_000u32).map(|i| (i * 7 % 251) as u8).collect();
-        let (id, rec, meta) = seal_file(dir.path(), "moi", "note\u{7}.bin", Err(data.clone()), |_| {}).unwrap();
+        let (id, rec, meta) = seal_file(dir.path(), "moi", "note\u{7}.bin", Err(data.clone()), |_| {}, COPY_LIMIT).unwrap();
         assert_eq!((meta.name.as_str(), rec.hashes.len()), ("note.bin", 3));
         let back: Vec<u8> = (0..3).flat_map(|i| plain_chunk(dir.path(), &id, &rec, i).unwrap()).collect();
         assert_eq!(back, data);
@@ -728,7 +773,7 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("blobs")).unwrap();
         let orig = dir.path().join("film.bin");
         std::fs::write(&orig, vec![1u8; 100]).unwrap();
-        let (id, mut rec, _) = seal_file(dir.path(), "moi", "film.bin", Ok(orig.clone()), |_| {}).unwrap();
+        let (id, mut rec, _) = seal_file(dir.path(), "moi", "film.bin", Ok(orig.clone()), |_| {}, COPY_LIMIT).unwrap();
         rec.path = Some(orig.clone());
         assert!(sealed_chunk(dir.path(), &id, &rec, 0).is_ok());
         std::fs::write(&orig, vec![2u8; 100]).unwrap();

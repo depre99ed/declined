@@ -134,9 +134,9 @@ fn join(x: &mut Pc, voice: &str) {
     x.st.voice_join(voice, false, false, false).unwrap();
 }
 
-/// Attend que la limite d'un son par seconde soit passée.
+/// Attend un peu, comme entre deux clics.
 fn breathe() {
-    std::thread::sleep(std::time::Duration::from_millis(1_250));
+    std::thread::sleep(std::time::Duration::from_millis(150));
 }
 
 #[test]
@@ -202,15 +202,19 @@ fn hostile_personal_sounds_are_ignored() {
     assert_eq!(asked(&a), 1);
     a.get(&ib, &AppPayload::Asset(junk));
     assert!(a.st.sound_bytes(&hex::encode(jh)).is_none() && heard(&mut a).is_empty());
-    // Un par seconde et par personne.
-    say(&mut a, &format!("mine:{id}:60"));
-    assert_eq!(asked(&a), 1, "trop tôt");
+    // En rafale, un son qu'on n'a pas encore n'est demandé qu'une fois.
+    a.st.voice.wanted.clear();
+    for _ in 0..5 {
+        say(&mut a, &format!("mine:{id}:60"));
+    }
+    assert_eq!(asked(&a), 2);
     // Micro coupé : muet.
     breathe();
     b.st.voice.mine.as_mut().unwrap().me.mute = true;
     a.st.voice.rooms.get_mut(&voice).unwrap().get_mut(&ib).unwrap().mute = true;
+    a.st.voice.wanted.clear();
     say(&mut a, &format!("mine:{id}:60"));
-    assert_eq!(asked(&a), 1);
+    assert_eq!(asked(&a), 2);
     assert!(b.st.play_sound(&format!("mine:{id}")).is_err());
     // Un son qu'on n'a pas (identité séparée, son supprimé) ne part pas.
     assert!(a.st.play_sound(&format!("mine:{id}")).is_err());
@@ -347,4 +351,42 @@ fn server_profile_and_gradient_never_split_a_server_from_1_0_4() {
     // Et tout revient après redémarrage.
     let b = b.reopen();
     assert!(b.st.spaces[&sid].log.state().members[&ib].profile.is_some());
+}
+
+/// Un ami resté en 1.0.4 n'entend pas mes sons perso : on me le dit, mais jamais à tort.
+#[test]
+fn i_am_told_who_cannot_hear_my_sounds() {
+    let (mut a, mut b, mut c) = (pc("alice"), pc("bob"), pc("carol"));
+    let (_, _, voice) = server(&mut a, &mut [&mut b, &mut c]);
+    let id = add(&mut a, DROP);
+    for x in [&mut a, &mut b, &mut c] {
+        join(x, &voice);
+    }
+    pump(&mut [&mut a, &mut b, &mut c]);
+    let (ib, ic) = (b.id(), c.id());
+    for u in [&ib, &ic] {
+        a.st.contacts.get_mut(u).unwrap().rec.version = "1.0.4".into();
+    }
+    let warned = |a: &mut Pc| {
+        let mut v = Vec::new();
+        while let Ok(e) = a.events.try_recv() {
+            if let CoreEvent::Toast { text, .. } = e {
+                v.push(text);
+            }
+        }
+        v
+    };
+    warned(&mut a);
+    a.st.play_sound(&format!("mine:{id}")).unwrap();
+    // Carole se dit en 1.0.4 mais demande le son : elle vient de se mettre à jour.
+    let h: [u8; 32] = hex::decode(&id).unwrap().try_into().unwrap();
+    a.get(&ic, &AppPayload::AssetRequest(vec![h]));
+    a.st.housekeeping();
+    assert!(warned(&mut a).is_empty(), "trop tôt pour le savoir");
+    for _ in 0..2 {
+        a.st.voice.mine.as_mut().unwrap().played = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(20));
+        a.st.housekeeping();
+    }
+    let w = warned(&mut a);
+    assert!(w.len() == 1 && w[0].contains("BOB") | w[0].contains("bob") && !w[0].to_lowercase().contains("carol"), "{w:?}");
 }

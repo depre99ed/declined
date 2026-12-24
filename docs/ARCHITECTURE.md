@@ -81,6 +81,7 @@ Exigence de l'utilisateur : disposition, proportions, densité, comportements, r
 
 ## Protections propres à l'appli
 - Fenêtres exclues des captures (`SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`).
+- Affichage en jeu (`app/src-tauri/src/overlay`) : pendant un appel, une fenêtre Windows à nous (superposée, traversée par la souris, sans focus, hors des captures), dessinée en Rust. Aucune injection dans les jeux. Jamais verrouillée ni en mode fantôme.
 - Détection de logiciels d'enregistrement connus → avertissement (badge dédié, différent du badge « version non officielle »), on ne coupe pas l'appel.
 - Bouton panique (raccourci global immédiat) : révocation des baux + ordre d'effacement forcé aux autres appareils + effacement sécurisé local + verrouillage.
 - Versions officielles signées (clé de publication hybride) ; un pair non officiel est bloqué par défaut (autorisable par les admins d'un serveur) et marqué d'un triangle « ! ».

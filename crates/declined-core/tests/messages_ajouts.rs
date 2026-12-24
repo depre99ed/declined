@@ -63,7 +63,7 @@ impl Pc {
     /// Ce que l'appli officielle refuserait d'écrire : signé avec ma vraie clé, contenu libre.
     fn forge(&self, scope: &Scope, lamport: u64, at: i64, kind: MsgOpKind) -> AppPayload {
         let srv = self.st.spaces.get(&scope.space).map_or(0, |s| s.log.state().max_lamport);
-        let body = encode(&MsgOp { id: String::new(), salt: declined_crypto::random_id(), lamport, author: self.id(), at, srv, kind }).unwrap();
+        let body = encode(&MsgOp { id: String::new(), salt: declined_crypto::random_id(), lamport, author: self.id(), at, srv, kind, extra: Default::default() }).unwrap();
         if scope.space.starts_with('d') {
             return AppPayload::DmOps { scope: scope.clone(), ops: vec![body] };
         }
@@ -193,7 +193,7 @@ fn old_poll(author: &Pc, scope: &Scope, age: i64, over: i64) -> (AppPayload, Str
 /// personne écrits sans se connaître (même horloge), et un vote arrivé avant son sondage.
 #[test]
 fn every_arrival_order_gives_the_same_count() {
-    let op = |id: &str, lamport: u64, author: &str, kind| MsgOp { id: id.into(), salt: [0; 16], lamport, author: author.into(), at: 1000 + lamport as i64, srv: 0, kind };
+    let op = |id: &str, lamport: u64, author: &str, kind| MsgOp { id: id.into(), salt: [0; 16], lamport, author: author.into(), at: 1000 + lamport as i64, srv: 0, kind, extra: Default::default() };
     let ops = [
         op("m", 1, "a", poll(spec(Some(1001 + HOUR), true))),
         op("v1", 2, "b", vote("m", &[0])),
@@ -598,27 +598,35 @@ fn playing_a_sound_follows_the_rules_of_the_voice() {
     pump(&mut [&mut a, &mut b, &mut c]);
     let (ia, ib, ic) = (a.id(), b.id(), c.id());
     a.st.play_sound(&id).unwrap();
-    a.st.play_sound("builtin:goutte").unwrap(); // trop tôt : ignoré
+    a.st.play_sound("builtin:goutte").unwrap(); // aussitôt après : permis
     pump(&mut [&mut a, &mut b, &mut c]);
-    let want = vec![(ia.clone(), id.clone())];
+    let want = vec![(ia.clone(), id.clone()), (ia.clone(), "builtin:goutte".to_string())];
     assert_eq!((a.heard(), b.heard(), c.heard()), (want.clone(), want, vec![]), "Carol n'est pas dans l'appel");
 
     let scope = Scope { space: sid.clone(), chan: voice.clone() };
     let play = |id: &str| AppPayload::Voice { scope: scope.clone(), msg: VoiceMsg::Sound { id: id.into() } };
-    // Une rafale : un seul passe, une seconde après le précédent.
-    let last = b.st.voice.sounds_at[&ia];
-    for _ in 0..20 {
+    // Une rafale passe ; un appareil trafiqué qui en envoie mille est arrêté, puis la réserve se remplit.
+    b.st.voice.sounds_at.clear();
+    let t = std::time::Instant::now();
+    for _ in 0..1000 {
         b.get(&ia, &play("builtin:rate"));
     }
-    if last.elapsed() < Duration::from_secs(1) {
-        assert!(b.heard().is_empty());
+    let n = b.heard().len();
+    assert!(n >= 20 && n as f32 <= 21.0 + t.elapsed().as_secs_f32() * 10.0, "{n}");
+    std::thread::sleep(Duration::from_millis(550));
+    for _ in 0..1000 {
+        b.get(&ia, &play("builtin:rate"));
     }
-    std::thread::sleep(Duration::from_millis(1_050));
+    assert!(b.heard().len() >= 5);
+    // À l'envoi : quinze d'un coup, et rien ne s'entasse pour une liaison qui ne suit pas.
+    a.st.voice.sounds_at.clear();
+    for _ in 0..15 {
+        a.st.play_sound("builtin:goutte").unwrap();
+    }
+    assert_eq!(a.heard().len(), 15);
+    assert!(a.st.outbox[&ib].len() <= 8, "{}", a.st.outbox[&ib].len());
+    pump(&mut [&mut a, &mut b, &mut c]);
     b.heard();
-    for _ in 0..20 {
-        b.get(&ia, &play("builtin:rate"));
-    }
-    assert_eq!(b.heard().len(), 1);
     // Sons inconnus, et quelqu'un qui n'est pas dans l'appel.
     b.st.voice.sounds_at.clear();
     for bad in ["builtin:autre", "", "n0000000000000000000000000000000", "../x", &"n".repeat(5000)] {

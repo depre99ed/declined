@@ -144,6 +144,8 @@ export { default as UserMinus } from "./icons/UserMinus.svelte";
 export { default as Gavel } from "./icons/Gavel.svelte";
 export { default as GripVertical } from "@lucide/svelte/icons/grip-vertical";
 export { default as ImagePlus } from "@lucide/svelte/icons/image-plus";
+export { default as Images } from "@lucide/svelte/icons/images";
+export { default as LockKeyhole } from "@lucide/svelte/icons/lock-keyhole";
 export { default as Frame } from "@lucide/svelte/icons/frame";
 export { default as Type } from "@lucide/svelte/icons/type";
 export { default as Wand } from "./icons/Wand.svelte";
@@ -171,3 +173,9 @@ export { default as PanelBottomOpen } from "@lucide/svelte/icons/panel-bottom-op
 export { default as Eraser } from "./icons/Eraser.svelte";
 export { default as Ghost } from "./icons/Ghost.svelte";
 export { default as NumberOne } from "./icons/NumberOne.svelte";
+export { default as Sticker } from "@lucide/svelte/icons/sticker";
+export { default as LayoutGrid } from "@lucide/svelte/icons/layout-grid";
+export { default as LayoutList } from "@lucide/svelte/icons/layout-list";
+export { default as Ear } from "@lucide/svelte/icons/ear";
+export { default as Clapperboard } from "@lucide/svelte/icons/clapperboard";
+export { default as Cable } from "@lucide/svelte/icons/cable";

@@ -225,6 +225,8 @@ impl State {
                     muted_until: self.mute_until.get(&c.id).copied(),
                     last_read_message_id: r.read_id,
                     my_permissions: perms_to_vec(st.channel_permissions(&self.me, &c.id)),
+                    forum: c.forum,
+                    forum_tags: c.tags.iter().map(|t| ForumTagView { id: t.id, name: t.name.clone() }).collect(),
                 }
             })
             .collect();
@@ -267,9 +269,15 @@ impl State {
                     }
                 })
                 .collect(),
+            stickers: st
+                .emojis
+                .values()
+                .filter_map(|e| Some(ServerSticker { id: e.id.clone(), server_id: id.into(), name: e.sticker.clone()?, image: hex_ref(&e.blob)?, animated: e.animated, created_by: e.created_by.clone() }))
+                .collect(),
             emojis: st
                 .emojis
                 .values()
+                .filter(|e| e.sticker.is_none())
                 .filter_map(|e| Some(CustomEmoji { id: e.id.clone(), server_id: id.into(), name: e.name.clone(), image: hex_ref(&e.blob)?, animated: e.animated, created_by: e.created_by.clone() }))
                 .collect(),
             sounds: st
@@ -325,7 +333,7 @@ impl State {
             Some(o) => ReplyRef {
                 message_id: r.clone(),
                 author_id: o.author.clone(),
-                excerpt: if o.once { "Message à lecture unique".into() } else if let Some(p) = &o.poll { format!("Sondage : {}", p.spec.question).chars().take(140).collect() } else if o.attachments.iter().any(|a| a.voice.is_some()) { "Message vocal".into() } else if o.content.is_empty() && !o.attachments.is_empty() { "Pièce jointe".into() } else { o.content.chars().take(140).collect() },
+                excerpt: if o.once { "Message à lecture unique".into() } else if o.sticker.is_some() { "Autocollant".into() } else if let Some(p) = &o.poll { format!("Sondage : {}", p.spec.question).chars().take(140).collect() } else if o.attachments.iter().any(|a| a.voice.is_some()) { "Message vocal".into() } else if o.content.is_empty() && !o.attachments.is_empty() { "Pièce jointe".into() } else { o.content.chars().take(140).collect() },
                 deleted: false,
             },
             None => ReplyRef { message_id: r.clone(), author_id: String::new(), excerpt: String::new(), deleted: true },
@@ -368,6 +376,18 @@ impl State {
             delivery,
             read_by,
             poll: m.poll.map(|p| self.view_poll(p)),
+            sticker: m.sticker.map(|s| StickerTag { name: s }),
+            capsule: m.capsule.map(|c| {
+                let opened = c.opened || self.was_opened(id);
+                let own = self.capsules.get(id).filter(|_| mine && !opened);
+                CapsuleView {
+                    opens_at: c.opens_at,
+                    opened,
+                    content: own.map(|r| r.content.clone()),
+                    files: own.map(|r| r.attachments.iter().map(|a| CapsuleFile { name: a.name.clone(), size: a.size }).collect()).unwrap_or_default(),
+                }
+            }),
+            opens: m.opens,
         })
     }
 
@@ -469,6 +489,8 @@ impl State {
             "Message à lecture unique".into()
         } else if let Some(p) = &m.poll {
             format!("a lancé un sondage : {}", p.spec.question).chars().take(160).collect()
+        } else if m.sticker.is_some() {
+            "a envoyé un autocollant".into()
         } else if m.attachments.iter().any(|a| a.voice.is_some()) {
             "a envoyé un message vocal".into()
         } else if m.content.is_empty() {

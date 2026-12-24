@@ -1537,13 +1537,14 @@ dependencies = [
 
 [[package]]
 name = "declined-app"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "arti-client",
  "base64 0.22.1",
  "declined-core",
  "declined-crypto",
  "declined-proto",
+ "image",
  "png",
  "reqwest",
  "rustls",
@@ -1558,8 +1559,10 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tokio",
+ "tokio-rustls",
  "tor-rtcompat",
  "tracing",
+ "webpki-roots",
  "webview2-com",
  "windows 0.62.2",
  "windows-core 0.62.2",
@@ -1568,7 +1571,7 @@ dependencies = [
 
 [[package]]
 name = "declined-core"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -1582,6 +1585,7 @@ dependencies = [
  "iroh",
  "n0-error",
  "noq-proto",
+ "png",
  "postcard",
  "rand 0.9.5",
  "rcgen",
@@ -1597,7 +1601,7 @@ dependencies = [
 
 [[package]]
 name = "declined-crypto"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "argon2",
  "blake3",
@@ -1621,7 +1625,7 @@ dependencies = [
 
 [[package]]
 name = "declined-proto"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "postcard",
  "serde",
@@ -1630,7 +1634,7 @@ dependencies = [
 
 [[package]]
 name = "declined-relay"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "blake3",
  "chacha20poly1305",

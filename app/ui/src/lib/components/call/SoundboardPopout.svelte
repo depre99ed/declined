@@ -30,7 +30,7 @@
 </script>
 
 {#snippet cell(s: BoardSound)}
-  <div class="cell" class:off={off(s)} class:rest={board.resting}>
+  <div class="cell" class:off={off(s)}>
     <button type="button" class="go" disabled={off(s)} aria-label="Jouer {s.name}" use:tooltip={s.missing ? "Ce son n'est pas encore arrivé" : null} onclick={() => board.play(s.id)}>
       <span class="emoji" aria-hidden="true">{s.emoji}</span><span class="ellipsis">{s.name}</span>
     </button>
@@ -170,9 +170,6 @@
   .cell:hover:not(.off),
   .cell:focus-within:not(.off) {
     background: var(--bg-button-secondary-hover);
-  }
-  .rest .go {
-    opacity: 0.5;
   }
   .off .go {
     opacity: 0.4;

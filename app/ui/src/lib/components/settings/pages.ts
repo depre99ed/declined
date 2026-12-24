@@ -1,6 +1,6 @@
 // Plan des paramètres utilisateur : groupes, pages, sections (sous-menu) et mots-clés de recherche.
 import type { Component } from "svelte";
-import { UserRound, ShieldIcon, ShieldLock, Network, Bell, Mic, Palette, Keyboard, Info, SlidersHorizontal } from "../../icons";
+import { Gamepad, Sticker, UserRound, ShieldIcon, ShieldLock, Network, Bell, Mic, Palette, Keyboard, Info, SlidersHorizontal } from "../../icons";
 import AccountPage from "./AccountPage.svelte";
 import PrivacyPage from "./PrivacyPage.svelte";
 import SecurityPage from "./SecurityPage.svelte";
@@ -10,9 +10,11 @@ import VoicePage from "./VoicePage.svelte";
 import AppearancePage from "./AppearancePage.svelte";
 import ShortcutsPage from "./ShortcutsPage.svelte";
 import AboutPage from "./AboutPage.svelte";
+import StickersSettings from "./StickersSettings.svelte";
+import OverlayPage from "./OverlayPage.svelte";
 import AdvancedPage from "./AdvancedPage.svelte";
 
-export type PageId = "account" | "privacy" | "security" | "network" | "notifications" | "voice" | "appearance" | "shortcuts" | "advanced" | "about";
+export type PageId = "account" | "privacy" | "security" | "network" | "notifications" | "voice" | "stickers" | "appearance" | "shortcuts" | "advanced" | "about" | "overlay";
 
 export interface PageDef {
   id: PageId;
@@ -104,10 +106,25 @@ export const GROUPS: { title?: string; pages: PageDef[] }[] = [
           { id: "voix", label: "Voix", keywords: "micro haut-parleur volume test casque" },
           { id: "sons", label: "Mes sons", keywords: "table de sons soundboard ajouter entrée klaxon mp3" },
           { id: "traitement", label: "Traitement du son", keywords: "bruit suppression écho annulation" },
+          { id: "partage", label: "Micro partagé", keywords: "câble virtuel cable discord jeu passer la voix vb-cable voicemeeter" },
           { id: "prive", label: "Confidentialité des appels", keywords: "débit constant relais adresse ip homelab voix modifiée grave aiguë neutre anonyme" },
           { id: "mode", label: "Mode de saisie", keywords: "appuyer pour parler push to talk touche" },
           { id: "camera", label: "Caméra", keywords: "webcam vidéo aperçu" },
         ],
+      },
+      {
+        id: "stickers",
+        label: "Mes autocollants",
+        icon: Sticker,
+        component: StickersSettings,
+        sections: [{ id: "autocollants", label: "Mes autocollants", keywords: "stickers images ajouter gif" }],
+      },
+      {
+        id: "overlay",
+        label: "Affichage en jeu",
+        icon: Gamepad,
+        component: OverlayPage,
+        sections: [{ id: "jeu", label: "Affichage en jeu", keywords: "overlay superposition jeu cadre qui parle coin taille opacité aperçu plein écran" }],
       },
       {
         id: "appearance",

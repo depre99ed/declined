@@ -4,17 +4,20 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use declined_crypto::HybridSignature;
+use declined_proto::extra::PostExtra;
 use declined_proto::wire::*;
 use declined_proto::{decode, encode};
 
 use super::polls::Timing;
 use super::state::*;
-use crate::channel_log::{expiry, AttachmentMeta, Grants, MsgOp, MsgOpKind, MAX_TTL};
+use crate::channel_log::{post_expiry, AttachmentMeta, Grants, MsgOp, MsgOpKind, MAX_TTL};
 use crate::ids;
 use crate::model::*;
 use crate::server_state::ServerState;
 
 const DAY_MS: i64 = 86_400_000;
+/// Cinq ans, années bissextiles comprises : le plus loin qu'une capsule puisse viser.
+pub const CAPSULE_MAX_MS: i64 = 1827 * DAY_MS;
 /// Taille visée d'un lot de synchronisation.
 const BATCH: usize = 2 << 20;
 
@@ -36,6 +39,7 @@ pub fn decode_msg_op(scope: &Scope, body: &[u8]) -> Res<MsgOp> {
     }
     let mut op: MsgOp = decode(body)?;
     op.id = msg_op_id(scope, &op.kind, body);
+    op.extra = checked_extra(&op, declined_proto::extra::after::<MsgOp, PostExtra>(body).unwrap_or_default());
     shape_ok(&op)?;
     Ok(op)
 }
@@ -43,6 +47,17 @@ pub fn decode_msg_op(scope: &Scope, body: &[u8]) -> Res<MsgOp> {
 fn msg_op_id(scope: &Scope, kind: &MsgOpKind, body: &[u8]) -> String {
     let p = if matches!(kind, MsgOpKind::Post { .. }) { 'm' } else { 'o' };
     ids::derive(p, "message", &[scope.space.as_bytes(), scope.chan.as_bytes(), body])
+}
+
+/// La suite d'un message : ce qui est hors bornes ou n'a pas de sens ici n'existe pas, le message
+/// reste lisible.
+fn checked_extra(op: &MsgOp, e: PostExtra) -> PostExtra {
+    let MsgOpKind::Post { attachments, call, once, poll, .. } = &op.kind else { return PostExtra::default() };
+    let mut e = e.valid();
+    let card = attachments.is_empty() && call.is_none() && !once && poll.is_none();
+    e.capsule = e.capsule.filter(|c| card && c.opens_at <= op.at.saturating_add(CAPSULE_MAX_MS + DAY_MS));
+    e.opens = e.opens.filter(|_| e.capsule.is_none());
+    e
 }
 
 /// Bornes de tout ce qui vient d'un autre.
@@ -110,14 +125,28 @@ impl State {
     ///
     /// Le message et son envoi sont écrits d'un bloc : si le disque refuse, il n'en reste rien et on le dit.
     pub fn publish(&mut self, chan: &str, kind: MsgOpKind) -> Res<String> {
+        self.publish_with(chan, kind, PostExtra::default(), |_, _| Ok(()))
+    }
+
+    /// Comme `publish`, avec la suite du message et ce qui doit être écrit dans le même bloc (tout
+    /// ou rien).
+    pub fn publish_with(&mut self, chan: &str, kind: MsgOpKind, extra: PostExtra, also: impl FnOnce(&mut Self, &str) -> Res<()>) -> Res<String> {
         if self.store.in_block() {
-            return self.publish_now(chan, kind);
+            let id = self.publish_now(chan, kind, extra)?;
+            also(self, &id)?;
+            return Ok(id);
         }
         let seq = self.out_seq;
         self.store.take_failure();
         self.store.begin().map_err(|_| Fail::from(NOT_SAVED))?;
-        let r = self.publish_now(chan, kind);
-        if !self.store.take_failure() && self.store.commit().is_ok() {
+        let mut r = self.publish_now(chan, kind, extra);
+        let mut kept = true;
+        if let Ok(id) = &r {
+            if let Err(e) = also(self, id) {
+                (kept, r) = (false, Err(e));
+            }
+        }
+        if !self.store.take_failure() && kept && self.store.commit().is_ok() {
             return r;
         }
         self.store.abort();
@@ -126,14 +155,19 @@ impl State {
             q.retain(|i| i.seq <= seq);
         }
         self.outbox.retain(|_, q| !q.is_empty());
-        if let Ok(id) = r {
-            self.delivered.remove(&id);
-            self.emit(CoreEvent::MessageDeleted { channel_id: chan.into(), message_id: id });
+        match r {
+            Ok(id) => {
+                self.delivered.remove(&id);
+                self.emit(CoreEvent::MessageDeleted { channel_id: chan.into(), message_id: id });
+                Err(NOT_SAVED.into())
+            }
+            // `also` a refusé : sa raison vaut mieux que « disque plein ».
+            Err(e) if !kept => Err(e),
+            Err(_) => Err(NOT_SAVED.into()),
         }
-        Err(NOT_SAVED.into())
     }
 
-    fn publish_now(&mut self, chan: &str, kind: MsgOpKind) -> Res<String> {
+    fn publish_now(&mut self, chan: &str, kind: MsgOpKind, extra: PostExtra) -> Res<String> {
         let scope = self.scope(chan)?;
         if let Some(d) = self.dms.get(&scope.space) {
             let peer = d.peer.clone();
@@ -152,8 +186,12 @@ impl State {
             at,
             srv: self.spaces.get(&scope.space).map(|s| s.log.state().max_lamport).unwrap_or(0),
             kind,
+            extra,
         };
-        let body = encode(&op)?;
+        let mut body = encode(&op)?;
+        if op.extra != PostExtra::default() {
+            body.extend(declined_proto::extra::tail(&op.extra));
+        }
         op.id = msg_op_id(&scope, &op.kind, &body);
         shape_ok(&op)?;
         let refs = text_refs(&op);
@@ -196,6 +234,11 @@ impl State {
 
     /// `once` : lecture unique.
     pub fn send_message_as(&mut self, chan: &str, content: &str, reply_to: Option<String>, attachments: Vec<AttachmentMeta>, once: bool, ping: bool) -> Res<Message> {
+        self.send_message_with(chan, content, reply_to, attachments, once, ping, PostExtra::default())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_message_with(&mut self, chan: &str, content: &str, reply_to: Option<String>, attachments: Vec<AttachmentMeta>, once: bool, ping: bool, extra: PostExtra) -> Res<Message> {
         // La durée la plus courte gagne : celle de la conversation, la mienne, ou sept jours pour une
         // lecture unique que quelqu'un n'ouvrirait jamais.
         let ttl = [self.chan_ttl(chan), self.settings.my_messages_expire, once.then_some(7 * 86_400)].into_iter().flatten().min();
@@ -206,7 +249,7 @@ impl State {
             let author = self.log(chan).get(r).map(|m| m.author.clone());
             mentions.extend(author.filter(|a| *a != self.me && !mentions.contains(a) && ids::valid_uid(a)));
         }
-        let id = self.publish(
+        let id = self.publish_with(
             chan,
             MsgOpKind::Post {
                 content: content.trim_end().to_string(),
@@ -219,6 +262,8 @@ impl State {
                 once,
                 poll: None,
             },
+            extra,
+            |_, _| Ok(()),
         )?;
         self.mark_read(chan, &id, false);
         self.view_message(chan, &id).ok_or("message introuvable".into())
@@ -309,7 +354,7 @@ impl State {
             return Ok(None);
         }
         let end = match &op.kind {
-            MsgOpKind::Post { ttl, .. } => expiry(op.at, *ttl),
+            MsgOpKind::Post { ttl, .. } => post_expiry(op.at, *ttl, &op.extra),
             MsgOpKind::Edit { expires, .. } => *expires,
             _ => None,
         };
@@ -360,6 +405,7 @@ impl State {
         let chan = scope.chan.as_str();
         let (id, author, at) = (op.id.clone(), op.author.clone(), op.at);
         let kind = op.kind.clone();
+        let opens = op.extra.opens.clone();
         let fx = self.log(chan).insert(op, grants)?;
 
         let mut bytes = encode(&StoredOp { body: body.to_vec(), sig: sig.to_vec(), grants })?;
@@ -408,6 +454,12 @@ impl State {
                     self.save_dm(&scope.space);
                 }
                 self.emit_message(chan, &id, true);
+                // La carte et son contenu arrivent dans un ordre ou dans l'autre.
+                self.remember_opened(chan, &id);
+                if let Some(card) = &opens {
+                    self.remember_opened(chan, card);
+                    self.emit_message(chan, card, false); // la carte devient « Ouverte »
+                }
                 self.emit_space(&scope.space);
                 if chan.starts_with('t') {
                     self.emit_thread(chan);
@@ -434,6 +486,7 @@ impl State {
             _ => {}
         }
         if let Some(d) = &fx.deleted {
+            self.discard_capsule(d);
             if let Some(r) = self.chans.get_mut(chan) {
                 r.messages = r.messages.saturating_sub(1);
             }
@@ -451,6 +504,7 @@ impl State {
     /// Efface une opération du disque, du résumé et des files d'envoi (le contenu en mémoire
     /// l'est déjà).
     pub fn erase_op(&mut self, scope: &Scope, op_id: &str) {
+        self.forget_opened(op_id);
         if let Ok(Some(row)) = self.store.load_channel_op(&scope.chan, op_id) {
             if let Some(op) = self.open_op(&row).and_then(|s| decode_msg_op(scope, &s.body).ok()) {
                 self.digest_toggle(scope, op_id, op.at, false);

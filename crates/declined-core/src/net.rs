@@ -154,6 +154,23 @@ fn discreet(mut c: RelayConfig, hidden: bool) -> RelayConfig {
 
 pub use declined_relay::common::is_onion;
 
+/// `.onion` de mes relais → leur adresse ordinaire (nom, port). Rempli seulement avec les relais que j'ai
+/// choisis : l'adresse qu'un ami annonce pour « mon » relais n'y entre jamais, elle recevrait mon jeton.
+static BACKUPS: Mutex<Vec<(String, (String, u16))>> = Mutex::new(Vec::new());
+
+pub fn set_backups(relays: impl Iterator<Item = RelayDesc>) {
+    let v = relays
+        .filter(|d| d.url.scheme() == "https" && !d.tor_only())
+        .filter_map(|d| Some((d.onion.clone()?, (d.url.host_str()?.trim_end_matches('.').to_string(), d.url.port_or_known_default()?))))
+        .collect();
+    *BACKUPS.lock().unwrap() = v;
+}
+
+/// Par où passer, toujours à travers Tor, quand cette `.onion` ne répond pas.
+pub fn backup_of(onion: &str) -> Option<(String, u16)> {
+    BACKUPS.lock().unwrap().iter().find(|(o, _)| o == onion).map(|(_, b)| b.clone())
+}
+
 /// Adresse du proxy Tor avec un nom au hasard : ce qui porte un autre nom prend d'autres circuits, et le
 /// relais ne peut pas rapprocher mon appareil de mes dépôts par une adresse de sortie commune.
 pub fn tor_identity(proxy: &str) -> String {
@@ -298,9 +315,7 @@ impl Net {
         let shared = Shared { own_relays: opt.relays.iter().filter_map(|r| r.address(tor)).collect(), ..Default::default() };
         let net = Net { ep, lookup, conns: Arc::new(Mutex::new(shared)), tx, tor, hidden, open: opt.open };
         net.spawn_accept_loop();
-        if tor {
-            net.spawn_home_relay_loop();
-        }
+        net.spawn_home_relay_loop();
         Ok((net, rx))
     }
 
@@ -441,6 +456,14 @@ impl Net {
         EndpointId::from_bytes(node).ok().and_then(|id| self.live(&id)).is_some()
     }
 
+    /// Ferme les liaisons de messages avec cet appareil (un appel en cours a la sienne, à part).
+    pub fn hang_up(&self, node: &NodeId) {
+        let Ok(id) = EndpointId::from_bytes(node) else { return };
+        for c in self.conns.lock().unwrap().conns.get(&id).into_iter().flatten() {
+            c.close(1u32.into(), b"");
+        }
+    }
+
     /// Nouvelle connexion (fichiers, appels).
     pub async fn dial(&self, node: NodeId, alpn: &[u8]) -> Result<Connection, NetError> {
         let id = EndpointId::from_bytes(&node).map_err(err)?;
@@ -529,7 +552,7 @@ impl Net {
         self.ep.close().await;
     }
 
-    /// Deux lenteurs d'iroh qui se sentent surtout avec Tor :
+    /// Deux lenteurs d'iroh qui se sentent surtout avec Tor, ou quand l'appli s'ouvre avant le réseau :
     /// - il choisit son relais par une mesure limitée à 3 s, refaite toutes les 20 s : trop court pour des
     ///   circuits tout neufs. Tant qu'il n'en a pas, on redemande la mesure plus souvent ;
     /// - après une coupure, QUIC espace ses nouveaux essais jusqu'à une quinzaine de secondes. Dès que le
@@ -541,17 +564,24 @@ impl Net {
             let mut status = net.ep.home_relay_status();
             let (mut wait, mut lost, mut nudged) = (3, false, Instant::now());
             loop {
-                match tokio::time::timeout(Duration::from_secs(wait), status.updated()).await {
+                let news = tokio::select! {
+                    n = tokio::time::timeout(Duration::from_secs(wait), status.updated()) => n,
+                    // Tout de suite : cette tâche garderait sinon le port occupé, et l'appli rouverte en changerait.
+                    _ = net.ep.closed() => return,
+                };
+                match news {
                     Ok(Err(_)) => return, // réseau arrêté
                     Ok(Ok(_)) => {
                         let up = net.relay_connected();
-                        if up && lost && nudged.elapsed() > Duration::from_secs(5) {
+                        if net.tor && up && lost && nudged.elapsed() > Duration::from_secs(5) {
                             nudged = Instant::now();
                             net.ep.network_change().await;
                         }
                         lost = !up;
                     }
                     Err(_) if net.conns.lock().unwrap().own_relays.is_empty() || !net.home_relays().is_empty() => wait = 3,
+                    // Sans Tor, une liaison directe marche peut-être encore : ne pas la secouer.
+                    Err(_) if !net.tor && net.conns.lock().unwrap().conns.values().flatten().any(|c| c.close_reason().is_none()) => {}
                     Err(_) => {
                         net.ep.network_change().await;
                         wait = (wait + 2).min(20);

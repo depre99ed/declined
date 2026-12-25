@@ -22,3 +22,10 @@ export function pushLayer(onEscape: () => void): () => void {
     if (i >= 0) stack.splice(i, 1);
   };
 }
+
+/** Geste de retour du téléphone : ferme la couche du dessus. `false` : il n'y en a pas. */
+export function closeTop(): boolean {
+  if (!stack.length) return false;
+  stack[stack.length - 1]();
+  return true;
+}

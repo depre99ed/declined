@@ -19,16 +19,16 @@ impl Engine {
             .iter()
             .filter(|(u, c)| !c.transient && (c.online || c.rec.rel == Relationship::Friend) && !st.is_hidden(&dm_id(&st.me, u)))
             .map(|(u, c)| {
-                let path = net.path_to(&c.node);
-                let q = st.outbox.get(u);
+                let path = c.nodes().find_map(|n| net.path_to(&n));
+                let q = Some(st.outbox.iter().filter(|(k, _)| super::devices::uid_of(k) == u).flat_map(|(_, q)| q).collect::<Vec<_>>());
                 json!({
                     "userId": u,
                     "online": c.online,
                     "path": path.as_ref().map(|p| p.0),
                     "address": path.as_ref().map(|p| p.1.clone()),
                     "rttMs": path.and_then(|p| p.2),
-                    "waiting": q.map_or(0, |q| q.iter().filter(|i| i.deposited.is_none()).count()),
-                    "deposited": q.map_or(0, |q| q.iter().filter(|i| i.deposited.is_some()).count()),
+                    "waiting": q.as_ref().map_or(0, |q| q.iter().filter(|i| i.deposited.is_none()).count()),
+                    "deposited": q.as_ref().map_or(0, |q| q.iter().filter(|i| i.deposited.is_some()).count()),
                     "mailbox": c.rec.mailbox.is_some(),
                 })
             })

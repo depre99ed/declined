@@ -1,5 +1,6 @@
 <!-- « Mes sons » : ajouter, écouter, renommer, supprimer, et choisir son son d'entrée. -->
 <script lang="ts">
+  import { words } from "../../util/words";
   import type { MySound } from "../../api/types";
   import { core } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
@@ -21,7 +22,7 @@
   const remove = (m: MySound) =>
     ui.openModal(ConfirmModal, {
       title: `Supprimer « ${m.name} »`,
-      text: "Ce son est effacé de ce PC.",
+      text: `Ce son est effacé de ${words.here}.`,
       confirm: "Supprimer",
       danger: true,
       onconfirm: () => mySounds.remove(m.id),

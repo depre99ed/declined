@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { isPhone } from "../../util/platform";
+  import { words } from "../../util/words";
+  import { vp } from "../../state/viewport.svelte";
   import { core, errorText } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
   import type { FirewallState, RelayConfig } from "../../api/types";
@@ -10,6 +13,7 @@
   import Section from "./Section.svelte";
   import Notice from "../ui/Notice.svelte";
   import Row from "./Row.svelte";
+  import CommunityRelay from "./CommunityRelay.svelte";
   import { getGoto } from "./settingsNav";
 
   const s = $derived(core.settings!);
@@ -103,7 +107,7 @@
   }
 </script>
 
-<Section id="relais" title="Relais" text="Un relais garde tes messages chiffrés pendant ton absence et aide deux PC à se trouver. Il ne peut pas les lire, mais il voit ton adresse IP et l'heure de tes connexions.">
+<Section id="relais" title="Relais" text="Un relais garde tes messages chiffrés pendant ton absence et aide deux {words.devices} à se trouver. Il ne peut pas les lire, mais il voit ton adresse IP et l'heure de tes connexions.">
   {#if s.relays.length}
     <ul>
       {#each s.relays as r (r.url)}
@@ -115,7 +119,7 @@
             </div>
             <span class={["st", r.online === true ? "on" : r.online === false ? "off" : ""]}>{r.online === true ? "Connecté" : r.online === false ? "Injoignable" : "État inconnu"}</span>
             <Button variant="secondary" size="lg" loading={testing[r.url]} onclick={() => test(r)}>Tester</Button>
-            <Button variant="danger-outline" size="lg" onclick={() => remove(r)}>Retirer</Button>
+            {#if !r.community}<Button variant="danger-outline" size="lg" onclick={() => remove(r)}>Retirer</Button>{/if}
           </div>
           {#if r.mailbox}
             <div class="use">
@@ -137,10 +141,11 @@
   </form>
   {#if torNeeded}
     <div class="tor">
-      <Notice>Ce relais est caché dans le réseau Tor : il faut l'activer pour le joindre. Il sert à trouver tes amis, puis vos PC se parlent en direct quand c'est possible.</Notice>
+      <Notice>Ce relais est caché dans le réseau Tor : il faut l'activer pour le joindre. Il sert à trouver tes amis, puis vos {words.devices} se parlent en direct quand c'est possible.</Notice>
       <Button size="lg" loading={activating || adding} onclick={useTor}>Activer Tor et ajouter</Button>
     </div>
   {/if}
+  <CommunityRelay />
 </Section>
 
 <Section id="heberger" title="Héberger mon relais" text="Un seul relais suffit pour tout un groupe d'amis. Il tourne sur une machine Linux ou un Raspberry Pi, et tu choisis comment on le joint : un port sur ta box, un tunnel, ou Tor.">
@@ -150,11 +155,12 @@
 </Section>
 
 <Section id="partage" title="Prêter mon relais">
-  <Row label="Une boîte aux lettres pour mes amis" text="Si tu as installé ton propre relais, tes amis et les membres de tes serveurs y reçoivent une boîte automatiquement : leurs messages les attendent, chiffrés, quand leur PC est éteint. Le relais voit leurs heures de connexion, jamais ce qu'ils disent.">
+  <Row label="Une boîte aux lettres pour mes amis" text="Si tu as installé ton propre relais, tes amis et les membres de tes serveurs y reçoivent une boîte automatiquement : leurs messages les attendent, chiffrés, quand leur {words.device} est éteint. Le relais voit leurs heures de connexion, jamais ce qu'ils disent.">
     {#snippet control()}<Toggle label="Une boîte aux lettres pour mes amis" checked={s.shareRelay} onchange={(v) => core.setSettings({ shareRelay: v })} />{/snippet}
   </Row>
 </Section>
 
+{#if !(vp.mobile || isPhone)}
 <Section id="parefeu" title="Pare-feu Windows" text="Pour les liaisons directes entre PC, les plus rapides : appels, fichiers et messages.">
   <Row
     label={firewall === "allowed" ? "Declined est autorisé" : firewall === "blocked" ? "Windows bloque Declined" : firewall === "unset" ? "Declined n'est pas encore autorisé" : "Vérification…"}
@@ -164,6 +170,7 @@
     {#snippet control()}{#if firewall === "blocked" || firewall === "unset"}<Button size="lg" loading={allowing} onclick={allowFirewall}>Autoriser</Button>{/if}{/snippet}
   </Row>
 </Section>
+{/if}
 
 <Section id="tor" title="Tor" text="Tor cache ton adresse IP à ton relais. Pour la cacher aussi à tes amis, active « Cacher ton adresse IP aux autres » dans Données et confidentialité.">
   <Row label={{ off: "Tor est coupé", connecting: "Connexion à Tor…", ready: "Tes messages passent par Tor", failed: "Tor ne répond pas" }[core.tor.status]} text={core.tor.error ?? (core.tor.status === "connecting" ? "Tu peux déjà lire et écrire : tes messages partiront dès que c'est prêt." : undefined)} center>

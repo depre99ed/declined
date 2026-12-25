@@ -18,8 +18,10 @@ rand = "0.9"
 hex = "0.4"
 rusqlite = { version = "0.37", features = ["bundled"] }
 tracing = "0.1"
-# Pas de portmapper : iroh ne doit jamais ouvrir de port sur la box tout seul (UPnP).
+# Sans sa fonction `portmapper` : elle ouvrirait un port sur la box dès le lancement et pour toute la durée de l'appli.
 iroh = { version = "1.7", default-features = false, features = ["tls-ring-ml-kem"] }
+# La même bibliothèque, mais tenue par engine/passage.rs : seulement pendant un appel direct, si la personne l'a demandé.
+portmapper = { version = "0.20.3", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "io-util", "fs"] }
 # Déjà amené par iroh, même version : seulement pour son contrôle de congestion habituel (Cubic).
 noq-proto = { version = "1.7", default-features = false }
@@ -30,6 +32,9 @@ n0-error = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 # Déjà amené par `image`, même version : lui seul écrit les PNG animés (autocollants réduits).
 png = "0.18"
+
+# Dessine le QR code d'ajout d'un appareil : sans dépendance, sans réseau.
+qrcodegen = "1.8"
 
 [dev-dependencies]
 rcgen = "0.14"

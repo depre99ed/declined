@@ -46,6 +46,9 @@ pub enum ClientError {
     Refused(ErrorCode),
     #[error("réponse inattendue du relais")]
     Unexpected,
+    /// The proof of work asked by the relay is beyond what an app accepts to spend.
+    #[error("le relais demande trop de calculs")]
+    TooHard,
     #[error("la source de données a fourni {got} octets au lieu de {expected}")]
     ShortReader { expected: u64, got: u64 },
 }
@@ -57,6 +60,15 @@ impl ClientError {
             Self::Refused(c) => Some(*c),
             _ => None,
         }
+    }
+}
+
+#[derive(Default)]
+struct StopOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -175,6 +187,25 @@ impl MailboxClient {
                 relay_token,
                 limits,
             }),
+            _ => Err(ClientError::Unexpected),
+        }
+    }
+
+    /// Opens a mailbox on a relay open to everybody. Looks for the proof of work on a blocking thread, one or two
+    /// seconds on an ordinary PC, more when the relay is in demand. Dropping the future stops the search.
+    pub async fn open_public(&self) -> Result<Paired> {
+        let ResponseV1::Challenge { challenge, issued, bits } = self.call(RequestV1::PublicChallenge).await? else {
+            return Err(ClientError::Unexpected);
+        };
+        let stop = StopOnDrop::default();
+        let flag = stop.0.clone();
+        let proof = tokio::task::spawn_blocking(move || declined_crypto::work::solve(&challenge, bits, &flag))
+            .await
+            .map_err(stream_err)?
+            .ok_or(ClientError::TooHard)?;
+        let ask = RequestV1::PublicOpen { issued, bits, nonce: proof.nonce, seal: proof.seal };
+        match self.call(ask).await? {
+            ResponseV1::Paired { mailbox, relay_token, limits } => Ok(Paired { mailbox, relay_token, limits }),
             _ => Err(ClientError::Unexpected),
         }
     }

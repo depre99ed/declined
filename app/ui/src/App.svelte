@@ -3,6 +3,12 @@
   import { themeVars } from "./lib/util/appTheme";
   import { core } from "./lib/state/core.svelte";
   import { nav } from "./lib/state/nav.svelte";
+  import { vp } from "./lib/state/viewport.svelte";
+  import UserSheet from "./lib/components/mobile/UserSheet.svelte";
+  import CallPage from "./lib/components/mobile/CallPage.svelte";
+  import Friends from "./lib/components/mobile/Friends.svelte";
+  import Requests from "./lib/components/mobile/Requests.svelte";
+  import Shell from "./lib/components/mobile/Shell.svelte";
   import { ui } from "./lib/state/ui.svelte";
   import { onboarding } from "./lib/state/onboarding.svelte";
   import { startAutoLock } from "./lib/state/autolock";
@@ -80,7 +86,7 @@
   // Si le serveur ou le MP affiché disparaît (quitté, fermé), retour à l'accueil.
   $effect(() => {
     if (!core.ready) return;
-    if ((route.view === "server" && !server) || (route.view === "dm" && !dm)) nav.go({ view: "friends" }, false);
+    if ((route.view === "server" && !server) || (route.view === "dm" && !dm)) nav.go({ view: "friends" }, false, false);
   });
 
   // Salon supprimé, ou retiré, pendant que je le regarde. (Un fil pas encore chargé n'est pas un salon disparu :
@@ -143,6 +149,50 @@
 <svelte:window onkeydown={globalKeys} />
 <CallHost />
 
+{#snippet place()}
+  {#if route.view === "friends"}
+    {#if vp.mobile}<Friends />{:else}<FriendsPage />{/if}
+  {:else if route.view === "requests"}
+    {#if vp.mobile}<Requests />{:else}<RequestsPage />{/if}
+  {:else if route.view === "shop"}
+    <!-- Chargée à la demande : la Boutique ne pèse rien au démarrage. -->
+    {#await import("./lib/components/shop/ShopPage.svelte") then { default: ShopPage }}<ShopPage />{/await}
+  {:else if route.view === "dm" && dm}
+    {#key dm.id}<ChatView channelId={dm.id} {dm} />{/key}
+  {:else if route.view === "server" && server && thread}
+    {#key thread.id}<ChatView channelId={thread.id} {server} />{/key}
+  {:else if route.view === "server" && server && channel}
+    {#if channel.kind === "voice"}
+      {#key channel.id}<VoiceView {server} {channel} />{/key}
+    {:else}
+      {#key channel.id}<ChatView channelId={channel.id} {server} {channel} />{/key}
+    {/if}
+  {:else if route.view === "server" && server}
+    <EmptyState icon={Hash} title="Aucun salon textuel" text="Ce serveur n'a pas encore de salon que tu peux voir." />
+  {/if}
+{/snippet}
+
+{#snippet over()}
+  {#if onboarding.review}
+    <div class="cover">
+      <PrivacySetup
+        ondone={() => {
+          onboarding.review = false;
+          openUserSettings("privacy");
+        }}
+      />
+    </div>
+  {/if}
+  {#if !vp.mobile}<FloatingStream />{:else if core.call && nav.callOpen}<CallPage />{/if}
+  {#if ui.profile}
+    {#if vp.mobile}
+      {#key ui.profile.userId}<UserSheet userId={ui.profile.userId} serverId={ui.profile.serverId} onclose={() => (ui.profile = null)} />{/key}
+    {:else}
+      <ProfilePopout info={ui.profile} />
+    {/if}
+  {/if}
+{/snippet}
+
 {#if core.loadError}
   <div class="boot">
     <EmptyState icon={CircleAlert} tone="error" title="Impossible de démarrer" text={core.loadError} />
@@ -153,6 +203,9 @@
   <LockScreen />
 {:else if !core.ready || !core.me}
   <div class="boot"><Spinner size={32} label="Démarrage" /></div>
+{:else if vp.mobile}
+  <Shell inert={onboarding.review}>{@render place()}</Shell>
+  {@render over()}
 {:else}
   <div class="app" class:resizing inert={onboarding.review} style="--sidebar-w:{nav.prefs.sidebarWidth}px">
     <TitleBar />
@@ -171,43 +224,13 @@
           <div class="resizer" onpointerdown={startResize} title="Redimensionner"></div>
         </aside>
         <main class="main">
-          {#if route.view === "friends"}
-            <FriendsPage />
-          {:else if route.view === "requests"}
-            <RequestsPage />
-          {:else if route.view === "shop"}
-            <!-- Chargée à la demande : la Boutique ne pèse rien au démarrage. -->
-            {#await import("./lib/components/shop/ShopPage.svelte") then { default: ShopPage }}<ShopPage />{/await}
-          {:else if route.view === "dm" && dm}
-            {#key dm.id}<ChatView channelId={dm.id} {dm} />{/key}
-          {:else if route.view === "server" && server && thread}
-            {#key thread.id}<ChatView channelId={thread.id} {server} />{/key}
-          {:else if route.view === "server" && server && channel}
-            {#if channel.kind === "voice"}
-              {#key channel.id}<VoiceView {server} {channel} />{/key}
-            {:else}
-              {#key channel.id}<ChatView channelId={channel.id} {server} {channel} />{/key}
-            {/if}
-          {:else if route.view === "server" && server}
-            <EmptyState icon={Hash} title="Aucun salon textuel" text="Ce serveur n'a pas encore de salon que tu peux voir." />
-          {/if}
+          {@render place()}
         </main>
       </div>
       <UserPanel />
     </div>
   </div>
-  {#if onboarding.review}
-    <div class="cover">
-      <PrivacySetup
-        ondone={() => {
-          onboarding.review = false;
-          openUserSettings("privacy");
-        }}
-      />
-    </div>
-  {/if}
-  <FloatingStream />
-  {#if ui.profile}<ProfilePopout info={ui.profile} />{/if}
+  {@render over()}
 {/if}
 
 {#if core.appState?.phase === "unlocked" && core.ready}

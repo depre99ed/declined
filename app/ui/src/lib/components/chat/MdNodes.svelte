@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { vp } from "../../state/viewport.svelte";
   import type { MdNode } from "../../util/markdown";
   import MdNodes from "./MdNodes.svelte";
   import { core } from "../../state/core.svelte";
@@ -23,7 +24,7 @@
       type="button"
       class="spoiler"
       class:shown={revealed[i]}
-      aria-label={revealed[i] ? undefined : "Divulgâcheur, cliquer pour afficher"}
+      aria-label={revealed[i] ? undefined : vp.mobile ? "Divulgâcheur, appuyer pour afficher" : "Divulgâcheur, cliquer pour afficher"}
       onclick={() => (revealed[i] = true)}><span class="sp-inner"><MdNodes nodes={n.c} {serverId} /></span></button
     >{:else if n.t === "quote"}<blockquote><MdNodes nodes={n.c} {serverId} /></blockquote>{:else if n.t === "h"}{#if n.level === 1}<h1><MdNodes nodes={n.c} {serverId} /></h1>{:else if n.level === 2}<h2><MdNodes nodes={n.c} {serverId} /></h2>{:else}<h3><MdNodes nodes={n.c} {serverId} /></h3>{/if}{:else if n.t === "sub"}<small class="sub"><MdNodes nodes={n.c} {serverId} /></small>{:else if n.t === "list"}{#if n.ordered}<ol start={n.start}>{#each n.items as it, j (j)}<li><MdNodes nodes={it} {serverId} /></li>{/each}</ol>{:else}<ul>{#each n.items as it, j (j)}<li><MdNodes nodes={it} {serverId} /></li>{/each}</ul>{/if}{:else if n.t === "p"}<p><MdNodes nodes={n.c} {serverId} {jumbo} /></p>{:else if n.t === "link"}<a
       href={n.href}

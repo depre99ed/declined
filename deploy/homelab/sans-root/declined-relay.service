@@ -18,7 +18,7 @@ ProtectHome=tmpfs
 # Rien de ce que d'autres programmes laissent à portée : prises de Tailscale et de D-Bus, disques montés.
 TemporaryFileSystem=/run:ro /srv:ro /mnt:ro /media:ro /opt:ro
 BindReadOnlyPaths=%h/declined-relais/bin %h/declined-relais/config.toml -%h/declined-relais/certificat
-BindPaths=%h/declined-relais/donnees %h/declined-relais/porte
+BindPaths=%h/declined-relais/donnees %h/declined-relais/porte -%h/declined-relais/porte-public
 ProtectProc=invisible
 ProcSubset=pid
 ProtectKernelTunables=yes

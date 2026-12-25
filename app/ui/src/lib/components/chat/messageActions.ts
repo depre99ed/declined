@@ -2,6 +2,7 @@
 import type * as T from "../../api/types";
 import { core, errorText } from "../../state/core.svelte";
 import { nav } from "../../state/nav.svelte";
+import { vp } from "../../state/viewport.svelte";
 import { ui, type MenuItem } from "../../state/ui.svelte";
 import { copyText } from "../../util/clipboard";
 import { plainText } from "../../util/markdown";
@@ -51,7 +52,7 @@ export function startThread(m: T.Message, ctx: ChatCtx) {
 }
 
 export function openThread(threadId: string) {
-  nav.openThread = threadId;
+  nav.showThread(threadId);
   nav.searchOpen = false;
 }
 
@@ -81,8 +82,8 @@ export function messageMenu(m: T.Message, ctx: ChatCtx, openPicker: () => void):
   if (m.kind !== "default" && m.kind !== "call") return [{ label: "Copier l'identifiant du message", icon: IdCard, onclick: () => copyText(m.id) }];
   const canReact = ctx.can("ADD_REACTIONS");
   if (m.kind === "default" && canReact) {
-    items.push({ kind: "reactions", emojis: quickReactions(4), onpick: (e) => core.toggleReaction(m, e) });
-    items.push({ label: "Ajouter une réaction", icon: SmilePlus, onclick: openPicker });
+    items.push({ kind: "reactions", emojis: quickReactions(vp.mobile ? 5 : 4), onpick: (e) => core.toggleReaction(m, e) });
+    items.push({ id: "react-more", label: "Ajouter une réaction", icon: SmilePlus, onclick: openPicker });
     items.push({ kind: "separator" });
   }
   if (m.kind === "default" && !m.once) {

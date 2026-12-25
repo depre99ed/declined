@@ -11,6 +11,8 @@
   import { devices } from "../../call/devices.svelte";
   import { cinema } from "../../call/cinema.svelte";
   import { sounds } from "../../call/sounds";
+  import { nav } from "../../state/nav.svelte";
+  import { isPhone } from "../../util/platform";
   import { board } from "../../call/soundboard.svelte";
   import { keyCombo } from "../../util/keys";
   import IncomingCall from "./IncomingCall.svelte";
@@ -59,13 +61,33 @@
     if (!core.ready) return;
     return core.backend.subscribe((e) => {
       cinema.onEvent(e);
-      if (e.type === "call.incoming") call.ringIncoming(e.dmId, e.fromUserId);
+      // Sans nom : répondu ou refusé sur un autre appareil, ou l'autre a raccroché.
+      if (e.type === "call.incoming" && !e.fromUserId) call.incoming?.dmId === e.dmId && call.clearIncoming();
+      else if (e.type === "call.incoming") call.ringIncoming(e.dmId, e.fromUserId);
       else if (e.type === "voice.whisperStopped") call.whisperLost(e.userId);
       else if (e.type === "voice.sound") board.onSound(e.channelId, e.userId, e.soundId, e.sound);
       // L'appelant a raccroché : la sonnerie s'arrête.
       else if (e.type === "voice.updated" && e.channelId === call.incoming?.dmId && !e.states.some((s) => !core.isMe(s.userId))) call.clearIncoming();
       else if (e.type === "app.phase" && e.phase !== "unlocked") call.clearIncoming();
     });
+  });
+
+  // Téléphone : une notification touchée ouvre sa conversation, ou décroche. Lue à l'ouverture, puis à chaque demande.
+  $effect(() => {
+    if (!isPhone || !core.ready) return;
+    const read = async () => {
+      const s = await core.backend.phoneState().catch(() => null);
+      if (s?.answer && core.dm(s.answer)) {
+        call.incoming = { dmId: s.answer, fromUserId: core.dm(s.answer)?.memberIds[0] ?? "" };
+        call.accept(false);
+      } else if (s?.open && core.dm(s.open)) nav.openDm(s.open);
+      else if (s?.open) {
+        const server = core.serverOfChannel(s.open);
+        if (server) nav.openChannel(server.id, s.open);
+      }
+    };
+    void untrack(read);
+    return core.backend.onPhoneRequest(({ stale }) => void (stale ? core.resync().then(read) : read()));
   });
 
   // Tonalité d'attente : seulement en MP, tant que ça sonne chez l'autre (30 s au plus). Un refus ou un départ l'arrête.

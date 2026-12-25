@@ -1,5 +1,6 @@
 <!-- Liaisons réelles, relues toutes les deux secondes tant que la page est ouverte. -->
 <script lang="ts">
+  import { words } from "../../util/words";
   import type { Diagnostics } from "../../api/types";
   import { core } from "../../state/core.svelte";
   import { copyText } from "../../util/clipboard";
@@ -46,7 +47,7 @@
   <dl>
     <dt>Règle actuelle</dt><dd>{policy}</dd>
     <dt>Relais utilisé</dt><dd class="selectable">{d.homeRelays.join(", ") || "Aucun"}</dd>
-    <dt>Adresses de ce PC</dt><dd class="selectable">{d.localAddresses.join(", ") || "Aucune"}</dd>
+    <dt>Adresses de {words.here}</dt><dd class="selectable">{d.localAddresses.join(", ") || "Aucune"}</dd>
     <dt>Ports ouverts</dt><dd class="selectable">{d.sockets.join(", ")}</dd>
     <dt>Identifiant de cet appareil</dt><dd class="mono selectable">{d.deviceId}</dd>
     <dt>Ouverte depuis</dt><dd>{age(d.uptimeSeconds)}</dd>

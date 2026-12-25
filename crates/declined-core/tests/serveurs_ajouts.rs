@@ -50,7 +50,8 @@ impl Pc {
         Pc { st, dir, vault }
     }
     fn get(&mut self, from: &str, p: &AppPayload) {
-        let _ = self.st.handle(from, &encode(p).unwrap());
+        let via = self.st.main_of(from);
+        let _ = self.st.handle(from, via, &encode(p).unwrap());
     }
     fn texts(&mut self, chan: &str) -> Vec<String> {
         self.st.log(chan).messages().map(|m| m.content.clone()).collect()
@@ -91,7 +92,7 @@ impl Pc {
         self.st.audit_log(space, None, None, None, 100).unwrap().entries
     }
     fn online(&mut self, other: &str, on: bool) {
-        self.st.contacts.get_mut(other).unwrap().online = on;
+        self.st.contacts.get_mut(other).unwrap().set_online(on);
     }
     /// Messages d'un salon tels que je les garde, prêts à être transmis.
     fn stored(&self, chan: &str) -> Vec<Signed> {
@@ -133,7 +134,8 @@ fn pump(pcs: &mut [&mut Pc]) {
             return;
         }
         for (from, to, b) in mail {
-            let _ = pcs.iter_mut().find(|p| p.id() == to).unwrap().st.handle(&from, &b);
+            let via = *pcs.iter().find(|p| p.id() == from).unwrap().st.device.node_id();
+            let _ = pcs.iter_mut().find(|p| p.id() == to).unwrap().st.handle(&from, via, &b);
         }
     }
     panic!("les échanges ne s'arrêtent pas");
@@ -141,8 +143,8 @@ fn pump(pcs: &mut [&mut Pc]) {
 
 fn meet(a: &mut Pc, b: &mut Pc) {
     let (ca, cb, ia, ib) = (a.st.my_card.clone(), b.st.my_card.clone(), a.id(), b.id());
-    a.st.learn_card(&cb, None, false).unwrap();
-    b.st.learn_card(&ca, None, false).unwrap();
+    a.st.learn_card(&cb, None, false, None).unwrap();
+    b.st.learn_card(&ca, None, false, None).unwrap();
     a.online(&ib, true);
     b.online(&ia, true);
 }
@@ -159,7 +161,7 @@ fn join_without_history(owner: &mut Pc, sid: &str, new: &mut Pc) {
     let id = new.id();
     owner.st.outbox.get_mut(&id).unwrap().retain(|i| !matches!(decode(&i.payload), Ok(AppPayload::SyncDigest { .. })));
     for i in owner.st.outbox.remove(&id).unwrap() {
-        let _ = new.st.handle(&owner.id(), &i.payload);
+        let _ = new.st.handle(&owner.id(), *owner.st.device.node_id(), &i.payload);
     }
     new.st.outbox.remove(&owner.id());
     new.online(&owner.id(), false);
@@ -313,7 +315,7 @@ fn a_late_message_is_fetched_from_someone_trusted() {
     a.st.timeout_member(&sid, &m.id(), Some(600)).unwrap();
     pump(&mut [&mut a, &mut b]);
     for i in late {
-        let _ = b.st.handle(&m.id(), &i.payload);
+        let _ = b.st.handle(&m.id(), *m.st.device.node_id(), &i.payload);
     }
     assert!(b.texts(&chan).is_empty());
     pump(&mut [&mut a, &mut b]);

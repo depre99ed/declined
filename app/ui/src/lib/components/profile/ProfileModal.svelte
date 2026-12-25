@@ -18,6 +18,9 @@
   import VerifyModal from "../verify/VerifyModal.svelte";
   import { userMenuItems } from "../../menus";
 
+  import { vp } from "../../state/viewport.svelte";
+  import UserSheet from "../mobile/UserSheet.svelte";
+
   let { userId, serverId = null, focusNote = false, onclose }: { userId: string; serverId?: string | null; focusNote?: boolean; onclose: () => void } = $props();
   const isMe = $derived(core.isMe(userId));
   const user = $derived(core.user(userId));
@@ -27,7 +30,7 @@
   const theme = $derived(core.asPersona(userId, serverId) ? undefined : (own?.theme ?? (isMe ? me.style : user?.style)?.theme));
   const banner = $derived(own?.banner?.url ?? (isMe ? me : user)?.banner?.url);
   const bio = $derived(own?.bio ?? (isMe ? me : user)?.bio);
-  $effect(() => pushLayer(() => onclose()));
+  $effect(() => (vp.mobile ? undefined : pushLayer(() => onclose())));
   let note = $state(core.user(userId)?.note ?? "");
   let noteEl = $state<HTMLTextAreaElement>();
 
@@ -40,6 +43,9 @@
   }
 </script>
 
+{#if vp.mobile}
+  <UserSheet {userId} {serverId} {focusNote} {onclose} />
+{:else}
 <div class="layer">
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div class="overlay" onclick={onclose}></div>
@@ -90,6 +96,7 @@
     </div>
   </div>
 </div>
+{/if}
 
 <style>
   .layer {

@@ -21,6 +21,18 @@
 </div>
 
 <style>
+  /* Téléphone : la piste reste fine, la zone touchée fait 44 px. */
+  :global([data-mobile]) input {
+    height: 44px;
+    margin: -10px 0;
+    padding: 20px 0;
+    background-clip: content-box;
+    touch-action: pan-y;
+  }
+  :global([data-mobile]) input::-webkit-slider-thumb {
+    width: 20px;
+    height: 20px;
+  }
   .slider {
     display: flex;
     align-items: center;

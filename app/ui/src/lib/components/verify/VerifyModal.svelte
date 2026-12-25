@@ -7,6 +7,7 @@
   La case de confirmation est obligatoire avant l'action.
 -->
 <script lang="ts">
+  import { vp } from "../../state/viewport.svelte";
   import { untrack } from "svelte";
   import { avatarOf } from "../../util/avatar";
   import UserTag from "../user/UserTag.svelte";
@@ -152,12 +153,12 @@
     <p class="explain"><Users size={18} /><span>Ce code invite sur un serveur. Choisis qui tu y seras avant que la personne qui t'invite soit prévenue.</span></p>
     <IdentityFields draft={identity} />
   {:else if needsTor}
-    <EmptyState icon={ShieldCheck} title="Cette personne passe par Tor" text="Son relais est caché dans le réseau Tor : pour la joindre, il faut l'activer ici aussi. Une fois trouvés, vos deux PC se parlent en direct quand c'est possible. Ton fournisseur d'accès peut voir que tu utilises Tor : ça se cache dans Données et confidentialité, mais c'est plus lent.">
+    <EmptyState icon={ShieldCheck} title="Cette personne passe par Tor" text="Son relais est caché dans le réseau Tor : pour la joindre, il faut l'activer ici aussi. Une fois trouvés, vos deux {vp.mobile ? "appareils" : "PC"} se parlent en direct quand c'est possible. Ton fournisseur d'accès peut voir que tu utilises Tor : ça se cache dans Données et confidentialité, mais c'est plus lent.">
       <Button loading={starting} onclick={useTor}>Activer Tor et continuer</Button>
     </EmptyState>
   {:else if loading}
     <div class="center"><Spinner /></div>
-    {#if core.settings?.torEnabled && asked !== "accept" && asked !== "reverify"}<p class="slow">Connexion à cette personne par Tor. La première fois, ça peut prendre une ou deux minutes : laisse cette fenêtre ouverte.</p>{/if}
+    {#if core.settings?.torEnabled && asked !== "accept" && asked !== "reverify"}<p class="slow">Connexion à cette personne par Tor. La première fois, ça peut prendre une ou deux minutes : {vp.mobile ? "laisse cet écran ouvert." : "laisse cette fenêtre ouverte."}</p>{/if}
   {:else if error}
     <EmptyState icon={TriangleAlert} tone="error" title="Code refusé" text={error}>
       <Button variant="secondary" onclick={load}>Réessayer</Button>

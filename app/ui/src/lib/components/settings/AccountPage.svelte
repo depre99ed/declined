@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { words } from "../../util/words";
   import { core } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
   import { copyText } from "../../util/clipboard";
@@ -41,19 +42,21 @@
 </Section>
 
 <Section id="motdepasse" title="Mot de passe">
-  <Row label="Mot de passe de l'appli" text="Il ouvre le coffre de ce PC. Oublié, il ne se récupère pas." center>
+  <Row label="Mot de passe de l'appli" text="Il ouvre le coffre de {words.here}. Oublié, il ne se récupère pas." center>
     {#snippet control()}<Button variant="secondary" size="lg" onclick={() => ui.openModal(ChangePasswordModal, {})}>Modifier</Button>{/snippet}
   </Row>
 </Section>
 
 <Section id="secours" title="Fichier de secours">
-  {#if last === null}
-    <Notice tone="warning">Aucun fichier de secours. Si ce PC tombe en panne ou si tu oublies ton mot de passe, ton identité est perdue.</Notice>
+  {#if !core.isMain}
+    <Notice>Le fichier de secours se crée sur ton appareil principal : lui seul a la clé qui autorise tes autres appareils.</Notice>
+  {:else if last === null}
+    <Notice tone="warning">Aucun fichier de secours. Si {words.here} tombe en panne ou si tu oublies ton mot de passe, ton identité est perdue.</Notice>
   {:else if old}
     <Notice tone="warning">Ton dernier fichier de secours a plus de trois mois : les amis et serveurs ajoutés depuis n'y sont pas.</Notice>
   {/if}
   <Row label="Dernière création" text="Le fichier contient ton identité, tes amis et tes serveurs, chiffrés par un mot de passe à part." center>
-    {#snippet control()}<span class="v">{last === null ? "Jamais" : dayLabel(last)}</span><Button variant="secondary" size="lg" onclick={() => ui.openModal(BackupModal, {})}>Créer</Button>{/snippet}
+    {#snippet control()}<span class="v">{last === null ? "Jamais" : dayLabel(last)}</span><Button variant="secondary" size="lg" disabled={!core.isMain} onclick={() => ui.openModal(BackupModal, {})}>Créer</Button>{/snippet}
   </Row>
 </Section>
 

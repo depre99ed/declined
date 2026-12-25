@@ -20,6 +20,26 @@
 </button>
 
 <style>
+  /* Téléphone : 56 × 28, bouton de 20. */
+  :global([data-mobile]) .toggle {
+    width: 56px;
+    height: 28px;
+    border-radius: 14px;
+  }
+  :global([data-mobile]) .toggle::after {
+    content: "";
+    position: absolute;
+    inset: -9px;
+  }
+  :global([data-mobile]) .knob {
+    top: 3px;
+    left: 3px;
+    width: 20px;
+    height: 20px;
+  }
+  :global([data-mobile]) .on .knob {
+    transform: translateX(28px);
+  }
   .toggle {
     position: relative;
     flex: none;

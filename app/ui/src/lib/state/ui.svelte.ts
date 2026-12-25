@@ -1,4 +1,5 @@
 // État de l'interface : fenêtres modales, menus contextuels, popouts de profil, notifications.
+import { here } from "../util/platform";
 import type { Component } from "svelte";
 import type * as T from "../api/types";
 
@@ -30,12 +31,28 @@ export type MenuItem =
   | { kind: "slider"; title: string; value: number; min: number; max: number; format?: (v: number) => string; oninput: (v: number) => void }
   | { kind: "reactions"; emojis: T.EmojiRef[]; onpick: (e: T.EmojiRef) => void };
 
+/** Téléphone : ce que montre le haut de la feuille, au-dessus des entrées. */
+export interface MenuHead {
+  title: string;
+  image?: string | null;
+  initials?: string;
+  /** Image ronde (personne) plutôt que carré arrondi (serveur). */
+  round?: boolean;
+  /** Serveur : qui est là, et combien nous sommes. */
+  online?: number;
+  members?: number;
+  /** Raccourcis en grands boutons, sous le titre. */
+  tiles?: Extract<MenuItem, { label: string }>[];
+}
+
 export interface ContextMenuState {
   x: number;
   y: number;
   items: MenuItem[];
   /** Pour l'accessibilité. */
   label: string;
+  /** Téléphone : titre et image de la feuille ; `null` : aucun titre. */
+  head?: MenuHead | null;
 }
 
 export interface ModalEntry {
@@ -72,12 +89,12 @@ class UiStore {
   micMuted = $state(false);
   deafened = $state(false);
 
-  openContextMenu(e: MouseEvent, items: MenuItem[], label = "Menu") {
+  openContextMenu(e: MouseEvent, items: MenuItem[], label = "Menu", head?: MenuHead | null) {
     e.preventDefault();
     e.stopPropagation();
     this.popout = null;
     this.profile = null;
-    this.contextMenu = { x: e.clientX, y: e.clientY, items, label };
+    this.contextMenu = { x: e.clientX, y: e.clientY, items, label, head };
   }
 
   /** Ouvre un menu sous un élément (menu du serveur, bouton « … »). */
@@ -106,7 +123,7 @@ class UiStore {
 
   toast(level: Toast["level"], text: string, ms = 4000) {
     const id = nextId++;
-    this.toasts.push({ id, level, text });
+    this.toasts.push({ id, level, text: here(text) });
     if (this.toasts.length > 4) this.toasts.shift();
     setTimeout(() => this.dismissToast(id), ms);
   }

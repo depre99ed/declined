@@ -3,6 +3,7 @@
   s'il existe déjà des conversations cachées. Un code déjà choisi est vérifié sans rien rouvrir.
 -->
 <script lang="ts">
+  import { vp } from "../../state/viewport.svelte";
   import { core, errorText } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
   import { hiddenCodeError } from "../../privacy/code";
@@ -32,7 +33,7 @@
       // Elle quitte l'écran tout de suite, avec les autres si elles étaient ouvertes.
       if (!closed) await core.backend.closeHidden();
       onclose();
-      ui.toast("success", "Conversation cachée. Pour la revoir : Ctrl+K, ton code, puis Entrée.", 8000);
+      ui.toast("success", vp.mobile ? "Conversation cachée. Pour la revoir : recherche, ton code, puis valide." : "Conversation cachée. Pour la revoir : Ctrl+K, ton code, puis Entrée.", 8000);
     } catch (err) {
       errs.code = errorText(err);
     } finally {
@@ -41,7 +42,7 @@
   }
 </script>
 
-<Modal title="Cacher « {name} »" subtitle="Elle disparaît des listes, de la recherche et des notifications. Pour la revoir, tape ton code dans la recherche rapide (Ctrl+K), puis Entrée." {onclose}>
+<Modal title="Cacher « {name} »" subtitle={vp.mobile ? "Elle disparaît des listes, de la recherche et des notifications. Pour la revoir, tape ton code dans la recherche, puis valide sur le clavier." : "Elle disparaît des listes, de la recherche et des notifications. Pour la revoir, tape ton code dans la recherche rapide (Ctrl+K), puis Entrée."} {onclose}>
   <form id="hide" onsubmit={save}>
     {#if !open}
       <PasswordInput label="Code" bind:value={code} error={errs.code} hint="La première fois, tu le choisis. Ensuite, redonne toujours le même." autofocus disabled={busy} />

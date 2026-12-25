@@ -596,6 +596,8 @@ export interface CallSession {
   whisper: Id[]; // à qui je chuchote (vide : tout le monde m'entend)
   mic: MicShare;
   film?: FilmView; // le film en cours dans l'appel
+  /** Passage demandé à ma box (réglage openPort). shared : la box n'a pas d'adresse Internet à elle. */
+  passage: "off" | "asking" | "open" | "shared" | "refused";
 }
 
 export interface FilmView {
@@ -657,7 +659,7 @@ export interface Settings {
   disguiseFiles: boolean;
   constantCallRate: boolean;
   relayCalls: boolean;
-  voiceChange: "off" | "low" | "high" | "neutral";
+  voiceChange: "off" | "very_low" | "low" | "high" | "very_high" | "report";
   /** Volume choisi pour chaque personne (1 = normal), et personnes muettes pour moi. */
   callVolumes: { voice?: Record<Id, number>; stream?: Record<Id, number>; muted?: Record<Id, true>; streamMuted?: Record<Id, true> };
   hideTor: boolean; // défaut vrai ; refusé (« bridges_missing ») si le programme de l'équipe Tor n'est pas livré avec cette copie
@@ -673,6 +675,10 @@ export interface Settings {
   relays: RelayConfig[];
   /** Offrir une boîte aux lettres sur mon relais à mes amis et aux membres de mes serveurs. Défaut vrai. */
   shareRelay: boolean;
+  /** Une boîte sur le relais de la communauté, tant que je n'en ai pas d'autre. Ne se joint que par Tor. Défaut faux. */
+  communityRelay: boolean;
+  /** Demander à ma box de laisser entrer les liaisons directes, le temps de chaque appel. Défaut faux. */
+  openPort: boolean;
   /** Téléchargement automatique des fichiers reçus jusqu'à cette taille (Mo). Défaut 25. */
   autoDownloadMaxMb: number;
   // Voix et vidéo
@@ -757,9 +763,18 @@ export interface RelayConfig {
   url: string; // https://mon-nom.duckdns.org
   label: string;
   isMine: boolean; // ma boîte aux lettres est hébergée ici
+  community: boolean; // ma petite boîte sur le relais de la communauté
   online: boolean | null;
   /** Occupation de ma boîte aux lettres sur ce relais (null si ce n'est pas le mien). */
   mailbox: { usedBytes: number; quotaBytes: number; waiting: number } | null;
+}
+
+/** Relais de la communauté de cette version de l'appli (`available` faux : elle n'en connaît pas). */
+export interface CommunityRelay {
+  available: boolean;
+  /** tor : il faut activer Tor ; replaced : une autre boîte sert à sa place. */
+  state: "off" | "tor" | "asking" | "ready" | "replaced" | "error";
+  error: string | null;
 }
 
 export interface SecurityStatus {
@@ -788,6 +803,40 @@ export interface UsbDrive {
 }
 /** Règle de Declined dans le pare-feu de Windows. `blocked` : une règle le refuse. */
 export type FirewallState = "allowed" | "blocked" | "unset";
+/** Ce que l'appli peut demander à Android. */
+export type PhonePermission = "notifications" | "battery" | "fullscreen" | "install" | "microphone" | "camera";
+export type OpenMode = "password" | "fingerprint" | "none";
+export interface PhoneState extends Record<PhonePermission, boolean> {
+  /** Lecteur d'empreinte : prêt, sans empreinte enregistrée, ou absent. */
+  fingerprint: "ready" | "none" | "missing";
+  openMode: OpenMode;
+  /** L'empreinte ne suffit plus : trois jours sans mot de passe, ou téléphone redémarré. */
+  fingerprintDue: boolean;
+  /** L'écran est verrouillé, l'appli reçoit toujours. */
+  veiled: boolean;
+  /** Demandé par une notification, donné une seule fois : conversation à montrer, appel à décrocher. */
+  open: Id | null;
+  answer: Id | null;
+}
+/** Ce qui pourrait lire l'appli sur ce téléphone. `null` : Android ne le dit pas. */
+export interface PhoneWatch {
+  /** Services d'accessibilité allumés. `trusted` : lecteur d'écran du téléphone, ou outil venu d'un magasin d'applis. */
+  accessibility: { name: string; tool: boolean; trusted: boolean }[];
+  /** Applis ajoutées qui lisent les notifications. */
+  listeners: string[];
+  keyboard: string | null;
+  rooted: boolean;
+  unlocked: boolean | null;
+  screenLock: boolean;
+  patchDays: number | null;
+}
+/** Sortie du son pendant un appel. */
+export interface AudioRoute {
+  id: number;
+  kind: "speaker" | "earpiece" | "headset" | "bluetooth";
+  name: string;
+  current: boolean;
+}
 /** Connexion de Tor : elle se fait en arrière-plan, l'appli reste utilisable. */
 export interface TorStatus {
   status: "off" | "connecting" | "ready" | "failed";
@@ -802,6 +851,32 @@ export interface TorBridges {
 export interface SeparateIdentity {
   username: string;
   displayName: string;
+}
+
+// ---------- Mes appareils ----------
+export interface DeviceView {
+  id: Id;
+  name: string; // vide : jamais nommé
+  main: boolean;
+  this: boolean; // celui-ci
+  online: boolean;
+  lastSeen: Millis | null;
+  pending: boolean; // ajouté, pas encore présenté
+  detached: boolean; // cet appareil ne fait plus partie du compte
+}
+/** QR code à montrer (modules noirs ligne par ligne, « 1 » ou « 0 »), et le même contenu en texte. */
+export interface LinkCode {
+  code: string;
+  size: number;
+  modules: string;
+  expiresAt: Millis;
+}
+export interface LinkState {
+  phase: "waiting" | "confirm" | "sending" | "done" | "failed";
+  name: string;
+  words: string[];
+  progress: number; // 0 à 1 pendant l'envoi
+  error: string | null;
 }
 
 // ---------- Connexion ----------
@@ -824,12 +899,15 @@ export type CoreEvent =
   | { type: "typing"; channelId: Id; userId: Id; until: Millis }
   | { type: "voice.updated"; channelId: Id; states: VoiceState[] }
   | { type: "call.updated"; call: CallSession | null }
-  | { type: "call.incoming"; dmId: Id; fromUserId: Id }
+  | { type: "call.incoming"; dmId: Id; fromUserId: Id } // fromUserId vide : ça ne sonne plus
   | { type: "voice.whisperStopped"; userId: Id } // la personne à qui je chuchotais est partie : micro coupé
   | { type: "voice.sound"; channelId: Id; userId: Id; soundId: Id; sound?: HeardSound } // quelqu'un (ou moi) joue un son dans mon appel
   | { type: "transfer.progress"; attachmentId: Id; progress: number; state: Attachment["state"] }
   | { type: "security.updated"; status: SecurityStatus }
   | { type: "hidden.changed" }
+  | { type: "devices.changed" } // mes appareils : ajouté, retiré, connecté…
+  | { type: "device.link"; link: LinkState | null } // ajout d'un appareil en cours, ici ou sur l'autre
+  | { type: "settings.changed" } // réglages communs changés sur un autre de mes appareils
   | ({ type: "tor.status" } & TorStatus)
   | { type: "toast"; level: "info" | "warning" | "error"; text: string }
   | { type: "connection"; state: ConnectionState };

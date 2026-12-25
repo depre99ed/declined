@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { vp } from "../../state/viewport.svelte";
   import { tooltip } from "../../actions/tooltip";
   import { EyeOff, MonitorUp, Volume2 } from "../../icons";
   import NumberBadge from "../ui/NumberBadge.svelte";
@@ -34,7 +35,7 @@
     children: Snippet;
   } = $props();
   let hover = $state(false);
-  const pill = $derived(selected ? 40 : hover ? 20 : unread ? 8 : 0);
+  const pill = $derived(selected ? 40 : hover && !vp.mobile ? 20 : unread ? 8 : 0);
 </script>
 
 <div class="item" role="listitem">
@@ -62,6 +63,25 @@
 </div>
 
 <style>
+  :global([data-mobile]) .item {
+    margin-bottom: 12px;
+  }
+  :global([data-mobile]) .icon {
+    border-radius: 16px;
+    color: var(--interactive-normal);
+    font-size: var(--fs-16);
+  }
+  :global([data-mobile]) .icon.selected {
+    color: var(--white);
+  }
+  :global([data-mobile]) .badge {
+    right: 12px;
+    bottom: 0;
+  }
+  :global([data-mobile]) .hid,
+  :global([data-mobile]) .live {
+    right: 8px;
+  }
   .item {
     position: relative;
     display: flex;

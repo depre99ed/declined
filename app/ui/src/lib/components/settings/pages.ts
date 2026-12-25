@@ -1,7 +1,9 @@
 // Plan des paramètres utilisateur : groupes, pages, sections (sous-menu) et mots-clés de recherche.
 import type { Component } from "svelte";
-import { Gamepad, Sticker, UserRound, ShieldIcon, ShieldLock, Network, Bell, Mic, Palette, Keyboard, Info, SlidersHorizontal } from "../../icons";
+import { Gamepad, Smartphone, Sticker, UserRound, ShieldIcon, ShieldLock, Network, Bell, Mic, Palette, Keyboard, Info, SlidersHorizontal } from "../../icons";
+import { isPhone } from "../../util/platform";
 import AccountPage from "./AccountPage.svelte";
+import DevicesPage from "./DevicesPage.svelte";
 import PrivacyPage from "./PrivacyPage.svelte";
 import SecurityPage from "./SecurityPage.svelte";
 import NetworkPage from "./NetworkPage.svelte";
@@ -14,17 +16,25 @@ import StickersSettings from "./StickersSettings.svelte";
 import OverlayPage from "./OverlayPage.svelte";
 import AdvancedPage from "./AdvancedPage.svelte";
 
-export type PageId = "account" | "privacy" | "security" | "network" | "notifications" | "voice" | "stickers" | "appearance" | "shortcuts" | "advanced" | "about" | "overlay";
+export type PageId = "account" | "devices" | "privacy" | "security" | "network" | "notifications" | "voice" | "stickers" | "appearance" | "shortcuts" | "advanced" | "about" | "overlay";
 
 export interface PageDef {
   id: PageId;
   label: string;
   icon: Component<any>;
   component: Component<any>;
-  sections: { id: string; label: string; keywords: string }[];
+  /** Titre sur téléphone, s'il diffère. */
+  phone?: string;
+  sections: { id: string; label: string; phone?: string; keywords: string }[];
 }
 
-export const GROUPS: { title?: string; pages: PageDef[] }[] = [
+type Group = { title?: string; pages: PageDef[] };
+/** Sans objet sur un téléphone : pages, puis sections (`page/section`). */
+const NOT_ON_PHONE = new Set(["overlay", "shortcuts", "security/cleusb", "network/parefeu", "voice/partage", "voice/mode"]);
+const onPhone = (l: Group[]): Group[] =>
+  l.map((g) => ({ ...g, pages: g.pages.filter((p) => !NOT_ON_PHONE.has(p.id)).map((p) => ({ ...p, sections: p.sections.filter((s) => !NOT_ON_PHONE.has(`${p.id}/${s.id}`)) })) }));
+
+const ALL: Group[] = [
   {
     pages: [
       {
@@ -39,6 +49,16 @@ export const GROUPS: { title?: string; pages: PageDef[] }[] = [
         ],
       },
       {
+        id: "devices",
+        label: "Appareils",
+        icon: Smartphone,
+        component: DevicesPage,
+        sections: [
+          { id: "appareils", label: "Mes appareils", keywords: "téléphone android ajouter qr code même compte retirer volé perdu ordinateur portable synchroniser" },
+          { id: "vol", label: "Appareil perdu ou volé", keywords: "vol téléphone perdu identité changer retirer" },
+        ],
+      },
+      {
         id: "privacy",
         label: "Données et confidentialité",
         icon: ShieldIcon,
@@ -48,7 +68,7 @@ export const GROUPS: { title?: string; pages: PageDef[] }[] = [
           { id: "reseau", label: "Réseau", keywords: "faux messages leurres tor adresse ip anonymat délai retard taille fichiers surveillance" },
           { id: "messages", label: "Messages", keywords: "éphémères durée prêt bail jours effacement téléchargement automatique taille pièces jointes" },
           { id: "appels", label: "Appels", keywords: "relais voix modifiée débit adresse ip" },
-          { id: "pc", label: "Ce PC", keywords: "verrouiller automatique inactivité windows veille presse-papiers copier contrôle à distance teamviewer anydesk erreurs mot de passe" },
+          { id: "pc", label: "Ce PC", phone: "Ce téléphone", keywords: "verrouiller automatique inactivité windows veille presse-papiers copier contrôle à distance teamviewer anydesk erreurs mot de passe" },
           { id: "visible", label: "Ce que les autres voient", keywords: "en train d'écrire lu accusés lecture présence en ligne statut demandes de message inconnus" },
           { id: "notifications", label: "Contenu des notifications", keywords: "aperçu discrètes nom salon" },
         ],
@@ -74,7 +94,7 @@ export const GROUPS: { title?: string; pages: PageDef[] }[] = [
         icon: Network,
         component: NetworkPage,
         sections: [
-          { id: "relais", label: "Relais", keywords: "boîte aux lettres ticket ajouter serveur homelab" },
+          { id: "relais", label: "Relais", keywords: "boîte aux lettres ticket ajouter serveur homelab communauté inconnus public gratuit" },
           { id: "heberger", label: "Héberger mon relais", keywords: "installer serveur homelab raspberry guide port box tunnel tailscale" },
           { id: "partage", label: "Prêter mon relais", keywords: "amis boîte aux lettres partager homelab" },
           { id: "parefeu", label: "Pare-feu Windows", keywords: "autoriser bloquer administrateur firewall réseau direct" },
@@ -84,6 +104,7 @@ export const GROUPS: { title?: string; pages: PageDef[] }[] = [
       {
         id: "notifications",
         label: "Notifications et fenêtre",
+        phone: "Notifications",
         icon: Bell,
         component: NotificationsPage,
         sections: [
@@ -107,7 +128,7 @@ export const GROUPS: { title?: string; pages: PageDef[] }[] = [
           { id: "sons", label: "Mes sons", keywords: "table de sons soundboard ajouter entrée klaxon mp3" },
           { id: "traitement", label: "Traitement du son", keywords: "bruit suppression écho annulation" },
           { id: "partage", label: "Micro partagé", keywords: "câble virtuel cable discord jeu passer la voix vb-cable voicemeeter" },
-          { id: "prive", label: "Confidentialité des appels", keywords: "débit constant relais adresse ip homelab voix modifiée grave aiguë neutre anonyme" },
+          { id: "prive", label: "Confidentialité des appels", keywords: "débit constant relais adresse ip homelab voix modifiée grave aiguë reportage témoin anonyme box port passage upnp direct" },
           { id: "mode", label: "Mode de saisie", keywords: "appuyer pour parler push to talk touche" },
           { id: "camera", label: "Caméra", keywords: "webcam vidéo aperçu" },
         ],
@@ -172,4 +193,5 @@ export const GROUPS: { title?: string; pages: PageDef[] }[] = [
   },
 ];
 
+export const GROUPS = isPhone ? onPhone(ALL) : ALL;
 export const PAGES = GROUPS.flatMap((g) => g.pages);

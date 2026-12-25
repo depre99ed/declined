@@ -11,7 +11,7 @@
   import EmptyState from "../ui/EmptyState.svelte";
   import Button from "../ui/Button.svelte";
 
-  let { channelId, serverId }: { channelId: string; serverId: string | null } = $props();
+  let { channelId, serverId, onjump, bare = false }: { channelId: string; serverId: string | null; /** Téléphone : onglet d'une page, à refermer avant d'aller au message. */ onjump?: () => void; bare?: boolean } = $props();
   let pins = $state<Message[]>([]);
   let loading = $state(true);
   let error = $state<string | null>(null);
@@ -36,7 +36,7 @@
   }
 </script>
 
-<div class="pins">
+<div class={["pins", { bare }]}>
   <header><Pin size={20} /><h2>Messages épinglés</h2></header>
   <div class="list scroll">
     {#if loading}
@@ -55,6 +55,7 @@
               class="jump"
               onclick={() => {
                 ui.popout = null;
+                onjump?.();
                 nav.jumpTo(channelId, m.id);
               }}>Aller au message</button
             >
@@ -69,6 +70,48 @@
 </div>
 
 <style>
+  .pins.bare {
+    flex: 1 0 auto;
+    width: 100%;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: none;
+  }
+  .pins.bare header {
+    display: none;
+  }
+  .pins.bare .list {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    overflow: visible;
+  }
+  .pins.bare .card {
+    padding: 12px;
+    border: 0;
+    border-radius: var(--m-r);
+    background: var(--m-card);
+  }
+  .pins.bare .acts {
+    position: static;
+    display: flex;
+    margin-top: 8px;
+  }
+  .pins.bare .jump {
+    flex: 1;
+    height: 40px;
+    border-radius: var(--r-8);
+    font-size: var(--fs-14);
+    text-align: center;
+  }
+  .pins.bare .un {
+    width: 40px;
+    height: 40px;
+    border-radius: var(--r-8);
+  }
   .pins {
     width: 420px;
     max-height: min(720px, 80vh);

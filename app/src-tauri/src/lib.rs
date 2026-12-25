@@ -1,4 +1,5 @@
-//! Coque Windows de l'appli : fenêtre, protections, pont vers le cœur.
+//! Coque de l'appli : fenêtre, protections, pont vers le cœur. Sous Windows, les modules ci-dessous ; sur
+//! Android, leurs équivalents dans `android/`, sous les mêmes noms.
 //!
 //! - Fenêtre exclue des captures (WDA_EXCLUDEFROMCAPTURE via `contentProtected`).
 //! - Raccourci global de panique (immédiat, sans confirmation — décision de l'utilisateur).
@@ -6,18 +7,30 @@
 //! - Une seule commande générale, `core`, plus trois ponts d'octets bruts (contenu collé, médias).
 //! - Les fichiers déchiffrés sont servis par le protocole local `declined://` (jamais Internet).
 
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(windows)]
 mod background;
 mod journal;
+#[cfg(windows)]
 mod rest;
+#[cfg(windows)]
 mod capture;
+#[cfg(windows)]
 mod clipboard;
+#[cfg(windows)]
 mod dialogs;
+#[cfg(windows)]
 mod firewall;
+#[cfg(windows)]
 mod overlay;
+#[cfg(windows)]
 mod ptt;
+#[cfg(windows)]
 mod sealer;
 mod tor;
 mod update;
+#[cfg(windows)]
 mod watch;
 
 use std::borrow::Cow;
@@ -31,14 +44,21 @@ use serde_json::Value;
 use tauri::http::{header, Response, StatusCode};
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
 use tauri::{AppHandle, Emitter, Manager};
+#[cfg(target_os = "android")]
+use android::{background, capture, clear_notifications, clipboard, dialogs, firewall, overlay, phone, rest};
+#[cfg(windows)]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+#[cfg(windows)]
 use tauri_plugin_notification::NotificationExt;
+#[cfg(windows)]
 use windows_sys::Win32::System::Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX};
 
 struct CoreState {
     app: Arc<App>,
+    #[cfg(windows)]
     hotkey: Mutex<String>,
     /// Raccourci refusé par Windows, déjà signalé.
+    #[cfg(windows)]
     refused: Mutex<String>,
 }
 
@@ -57,6 +77,7 @@ async fn core(handle: AppHandle, state: Core<'_>, method: String, args: Value) -
         }
     }
     let wants = patch["torEnabled"] == true || args["on"] == true && method == "setGhostMode" || args["preset"] == "ghost";
+    let wants = wants || method == "joinAccount" && args["code"].as_str().is_some_and(|c| app.join_needs_tor(c));
     if wants {
         // Avant le moteur : il ne doit jamais démarrer sans l'adresse du proxy.
         tor::start(&handle, &app, app.hides_tor())?;
@@ -67,6 +88,7 @@ async fn core(handle: AppHandle, state: Core<'_>, method: String, args: Value) -
     let c = app.clone();
     let r = tokio::spawn(async move { c.dispatch(&m, args).await }).await.map_err(|e| e.to_string())?.map_err(|e| e.0);
     if matches!(method.as_str(), "updateSettings" | "applyPreset" | "setGhostMode" | "unlock" | "autoUnlock" | "importBackup" | "createIdentity" | "panic") {
+        #[cfg(windows)]
         register_hotkey(&handle);
         background::sync_autostart(app.wants_autostart());
         if method == "panic" || r.as_ref().is_err_and(|e| e == "wiped") {
@@ -77,6 +99,22 @@ async fn core(handle: AppHandle, state: Core<'_>, method: String, args: Value) -
             tor::start(&handle, &app, app.hides_tor())?;
         }
     }
+    if method == "joinAccount" && !app.wants_tor() {
+        tor::stop(); // il n'a servi qu'à rejoindre, ou l'ajout a échoué
+    }
+    if method == "joinAccount" && r.is_ok() {
+        // Les choix de l'autre appareil arrivent avec le compte. S'il passe par Tor, celui-ci n'a encore ouvert
+        // aucune connexion : Tor démarre, puis le réseau repart à travers lui.
+        #[cfg(windows)]
+        register_hotkey(&handle);
+        if app.wants_tor() {
+            tor::start(&handle, &app, app.hides_tor())?;
+            let c = app.clone();
+            tokio::spawn(async move { c.relaunch().await }).await.map_err(|e| e.to_string())?.map_err(|e| e.0)?;
+        }
+    }
+    #[cfg(target_os = "android")]
+    android::after(&app, &method, r.is_ok(), method == "panic" || r.as_ref().is_err_and(|e| e == "wiped"));
     if matches!(method.as_str(), "lock" | "panic") {
         leave_no_trace(&handle);
     }
@@ -94,7 +132,7 @@ fn stage_file(state: Core<'_>, request: Request<'_>) -> Result<String, String> {
 /// Fichiers choisis par l'utilisateur : eux seuls peuvent ensuite être lus par le cœur.
 #[tauri::command]
 async fn pick_files(window: tauri::WebviewWindow, state: Core<'_>, multiple: bool, images: bool) -> Result<Vec<String>, String> {
-    let parent = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    let parent = dialogs::owner(&window)?;
     let picked = dialogs::open(parent, multiple, images).await;
     Ok(picked.into_iter().filter_map(|p| allow(&state.app, p)).collect())
 }
@@ -111,7 +149,7 @@ fn clipboard_files(window: tauri::WebviewWindow, state: Core<'_>) -> Vec<String>
 
 #[tauri::command]
 async fn pick_save(window: tauri::WebviewWindow, state: Core<'_>, default_name: String) -> Result<Option<String>, String> {
-    let parent = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    let parent = dialogs::owner(&window)?;
     Ok(dialogs::save(parent, default_name).await.and_then(|p| allow(&state.app, p)))
 }
 
@@ -172,6 +210,7 @@ pub(crate) fn leave_no_trace(app: &AppHandle) {
     clipboard::clear_ours();
 }
 
+#[cfg(windows)]
 fn clear_notifications(app: &AppHandle) {
     let id = app.config().identifier.clone();
     std::thread::spawn(move || {
@@ -206,6 +245,12 @@ fn raw_bytes(body: &InvokeBody) -> Option<Cow<'_, [u8]>> {
 /// ont le leur, pour qu'une grosse image ne retienne jamais la voix.
 #[tauri::command]
 fn media_subscribe(state: Core<'_>, channel: Channel<InvokeResponseBody>, video: Channel<InvokeResponseBody>) -> Result<(), String> {
+    // Android : ces canaux passent par du texte, trop lent pour de l'image. La page a le sien (`Page.kt`).
+    #[cfg(target_os = "android")]
+    let _ = (channel, video);
+    #[cfg(target_os = "android")]
+    state.app.set_media_sink(Arc::new(|f: Vec<u8>| android::frame_in(&f)));
+    #[cfg(windows)]
     state.app.set_media_sink(Arc::new(move |f: Vec<u8>| {
         // 32 octets d'identité, puis le type : 1 = caméra, 2 = écran.
         let to = if matches!(f.get(32), Some(1 | 2)) { &video } else { &channel };
@@ -241,7 +286,10 @@ fn open_external(url: &str) -> Result<Value, String> {
     if !matches!(u.scheme(), "http" | "https") || u.host_str().is_none() {
         return Err("Seuls les liens http et https s'ouvrent.".into());
     }
+    #[cfg(windows)]
     tauri_plugin_opener::open_url(u.as_str(), None::<&str>).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "android")]
+    android::open_url(u.as_str())?;
     Ok(Value::Null)
 }
 
@@ -270,6 +318,12 @@ fn serve_blob(app: &Arc<App>, request: &tauri::http::Request<Vec<u8>>) -> Respon
 
 /// Dossier des données. `DECLINED_DATA` permet de lancer deux instances pour essayer l'appli
 /// (compilations de développement seulement).
+#[cfg(target_os = "android")]
+fn data_dir(_: &AppHandle) -> PathBuf {
+    android::data_dir()
+}
+
+#[cfg(windows)]
 fn data_dir(app: &AppHandle) -> PathBuf {
     if cfg!(debug_assertions) {
         if let Some(d) = std::env::var_os("DECLINED_DATA") {
@@ -279,19 +333,34 @@ fn data_dir(app: &AppHandle) -> PathBuf {
     app.path().app_local_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("declined"))
 }
 
+/// Ce programme, sur le disque.
+#[cfg(windows)]
+fn program() -> std::io::Result<PathBuf> {
+    std::env::current_exe()
+}
+
+/// Notre code est une bibliothèque : le « programme » d'Android est le même pour toutes les applis.
+#[cfg(target_os = "android")]
+fn program() -> std::io::Result<PathBuf> {
+    Ok(android::libs_dir().join("libdeclined_app_lib.so"))
+}
+
 /// Preuve de version : empreinte de ce binaire et signature livrée à côté (`declined.sig`).
 fn build_proof() -> BuildProof {
     let mut p = BuildProof { version: env!("CARGO_PKG_VERSION").into(), ..Default::default() };
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = program() {
         if let Ok(b) = std::fs::read(&exe) {
             p.build_hash = declined_crypto::release::hash_build(&b);
         }
-        p.release_signature = std::fs::read(exe.with_file_name("declined.sig")).unwrap_or_default();
+        // Android n'installe que des noms de bibliothèque.
+        let sig = if cfg!(target_os = "android") { "libdeclined_sig.so" } else { "declined.sig" };
+        p.release_signature = std::fs::read(exe.with_file_name(sig)).unwrap_or_default();
     }
     p
 }
 
 /// (Ré)enregistre le raccourci de panique selon le réglage.
+#[cfg(windows)]
 fn register_hotkey(app: &AppHandle) {
     let state = app.state::<CoreState>();
     let want = state.app.panic_hotkey();
@@ -330,6 +399,15 @@ fn register_hotkey(app: &AppHandle) {
     }
 }
 
+/// Les notifications sont l'affaire de `android::life`, qui vit même sans fenêtre.
+#[cfg(target_os = "android")]
+fn forward(app: &AppHandle, ev: CoreEvent) {
+    if !matches!(ev, CoreEvent::Notify { .. }) && android::page_wants(&ev) {
+        let _ = app.emit("core-event", &ev);
+    }
+}
+
+#[cfg(windows)]
 fn forward(app: &AppHandle, ev: CoreEvent) {
     if let CoreEvent::Notify { title, body, .. } = &ev {
         let focused = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
@@ -348,6 +426,7 @@ fn forward(app: &AppHandle, ev: CoreEvent) {
 
 /// Aucun compte sur ce PC (jamais créé, ou tout vient d'être effacé) : les fichiers du moteur
 /// d'affichage partent aussi. À faire avant la fenêtre, qui les garde ouverts.
+#[cfg(windows)]
 fn forget_web_data() {
     // Rapports de plantage du moteur d'affichage : des morceaux de mémoire, donc de messages. Ils ne sont
     // plus écrits (voir tauri.conf.json) ; ceux d'avant partent.
@@ -361,7 +440,6 @@ fn forget_web_data() {
     }
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// Essais automatisés (compilations de développement) : fenêtre hors de l'écran, qui ne prend ni le clavier ni une
 /// place dans la barre des tâches. La personne assise devant ce PC ne doit rien voir.
 fn discreet() -> bool {
@@ -369,6 +447,7 @@ fn discreet() -> bool {
 }
 
 fn context() -> tauri::Context {
+    #[allow(unused_mut)]
     let mut c = tauri::generate_context!();
     if discreet() {
         for w in &mut c.config_mut().app.windows {
@@ -378,14 +457,98 @@ fn context() -> tauri::Context {
     c
 }
 
+fn build_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(4).thread_stack_size(16 << 20).build().expect("moteur asynchrone")
+}
+
+/// Événements du cœur vers la page.
+fn feed_page(handle: &AppHandle, core: &Arc<App>) {
+    let mut events = core.subscribe();
+    let (h, c) = (handle.clone(), core.clone());
+    tauri::async_runtime::spawn(async move {
+        use tokio::sync::broadcast::error::RecvError;
+        loop {
+            match events.recv().await {
+                // Effacé, peut-être depuis un autre appareil : même ménage que pour le bouton d'ici.
+                Ok(ev @ CoreEvent::AppPhase { phase: declined_core::model::AppPhase::NoVault }) => {
+                    forward(&h, ev);
+                    background::sync_autostart(false);
+                    tor::retire(h.clone(), c.clone());
+                    leave_no_trace(&h);
+                }
+                Ok(ev) => forward(&h, ev),
+                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => return,
+            }
+        }
+    });
+    // Identités séparées : mêmes événements, déjà traduits par le cœur.
+    let (mut raw, h) = (core.subscribe_raw(), handle.clone());
+    tauri::async_runtime::spawn(async move {
+        use tokio::sync::broadcast::error::RecvError;
+        loop {
+            match raw.recv().await {
+                Ok(v) if v["type"] == "notify" => {
+                    let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+                    forward(&h, CoreEvent::Notify { title: text("title"), body: text("body"), channel_id: text("channelId") });
+                }
+                #[cfg(target_os = "android")]
+                Ok(_) if !android::page_wants_raw() => {}
+                Ok(v) => drop(h.emit("core-event", v)),
+                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => return,
+            }
+        }
+    });
+}
+
+#[cfg(target_os = "android")]
+#[tauri::mobile_entry_point]
+fn run() {
+    android::runtime();
+    update::clean();
+    // Avant la fenêtre : la page se charge sur un autre fil et appelle le cœur dès qu'elle le peut. Ouvert dans `setup`, il
+    // arrivait parfois trop tard, et l'appli affichait « Impossible de démarrer ».
+    let opened = android::open_core().expect("cœur");
+    tauri::Builder::default()
+        .manage(CoreState { app: opened.clone() })
+        .register_asynchronous_uri_scheme_protocol("declined", serve)
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            android::page_open(&handle);
+            feed_page(&handle, &opened);
+            opened.can_hide_tor.store(tor::bridges(&handle)["program"] == true, std::sync::atomic::Ordering::Relaxed);
+            if opened.wants_tor() {
+                tor::start(&handle, &opened, opened.hides_tor())?;
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![background::idle_ms, rest::rest, journal::journal, core, stage_file, pick_files, clipboard_files, copy_text, pick_save, update_check, update_install, firewall_status, firewall_allow, tor_status, tor_bridges, tor_set_bridges, media_send, media_subscribe, capture::capture_sources, capture::capture_start, capture::capture_quality, capture::capture_stop, overlay::overlay_update, overlay::overlay_avatar, phone::phone_state, phone::phone_insets, phone::phone_watch, phone::phone_stage, phone::phone_photos, phone::phone_camera, phone::phone_ask, phone::phone_open_mode, phone::phone_routes, phone::phone_route])
+        .build(context())
+        .expect("erreur au lancement de l'appli")
+        .run(|app, ev| match ev {
+            // Fenêtre balayée ou reprise par Android : le cœur et le service continuent.
+            tauri::RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+            // L'appli est rouverte : une fenêtre neuve sur le même cœur.
+            tauri::RunEvent::ActivityRequested { activity_id, .. } => {
+                let made = app.config().app.windows.first().map(|c| tauri::WebviewWindowBuilder::from_config(app, c).and_then(|b| b.activity_id(activity_id).build()));
+                if let Some(Err(e)) = made {
+                    tracing::error!("fenêtre : {e}");
+                }
+            }
+            _ => {}
+        });
+}
+
+fn serve(ctx: tauri::UriSchemeContext<'_, tauri::Wry>, request: tauri::http::Request<Vec<u8>>, responder: tauri::UriSchemeResponder) {
+    let app = ctx.app_handle().state::<CoreState>().app.clone();
+    std::thread::spawn(move || responder.respond(serve_blob(&app, &request)));
+}
+
+#[cfg(windows)]
 pub fn run() {
     journal::install();
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .worker_threads(4)
-        .thread_stack_size(16 << 20)
-        .build()
-        .expect("moteur asynchrone");
+    let rt = build_runtime();
     tauri::async_runtime::set(rt.handle().clone());
 
     // Un plantage ne doit pas envoyer de copie de la mémoire à Microsoft, ni en laisser une sur le disque.
@@ -401,10 +564,7 @@ pub fn run() {
     b
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .register_asynchronous_uri_scheme_protocol("declined", |ctx, request, responder| {
-            let app = ctx.app_handle().state::<CoreState>().app.clone();
-            std::thread::spawn(move || responder.respond(serve_blob(&app, &request)));
-        })
+        .register_asynchronous_uri_scheme_protocol("declined", serve)
         .setup(|app| {
             let handle = app.handle().clone();
             update::clean();
@@ -429,34 +589,7 @@ pub fn run() {
                 }
             }
 
-            let mut events = core.subscribe();
-            let h = handle.clone();
-            tauri::async_runtime::spawn(async move {
-                use tokio::sync::broadcast::error::RecvError;
-                loop {
-                    match events.recv().await {
-                        Ok(ev) => forward(&h, ev),
-                        Err(RecvError::Lagged(_)) => {}
-                        Err(RecvError::Closed) => return,
-                    }
-                }
-            });
-            // Identités séparées : mêmes événements, déjà traduits par le cœur.
-            let (mut raw, h) = (core.subscribe_raw(), handle.clone());
-            tauri::async_runtime::spawn(async move {
-                use tokio::sync::broadcast::error::RecvError;
-                loop {
-                    match raw.recv().await {
-                        Ok(v) if v["type"] == "notify" => {
-                            let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
-                            forward(&h, CoreEvent::Notify { title: text("title"), body: text("body"), channel_id: text("channelId") });
-                        }
-                        Ok(v) => drop(h.emit("core-event", v)),
-                        Err(RecvError::Lagged(_)) => {}
-                        Err(RecvError::Closed) => return,
-                    }
-                }
-            });
+            feed_page(&handle, &core);
             register_hotkey(&handle);
             background::tray(&handle)?;
 

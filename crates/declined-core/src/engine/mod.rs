@@ -4,16 +4,21 @@ pub mod album;
 pub mod callplus;
 pub mod capsules;
 pub mod chat;
+pub mod community;
 pub mod decoy;
+pub mod devices;
 pub mod diagnostics;
 pub mod secret;
 pub mod files;
 pub mod forum;
 pub mod guild;
 pub mod images;
+pub mod link;
 pub mod mailbox;
 pub mod moderation;
 pub mod notices;
+pub mod own;
+pub mod passage;
 pub mod polls;
 pub mod privacy;
 pub mod social;
@@ -23,6 +28,8 @@ pub mod state;
 pub mod view;
 pub mod voice;
 
+#[cfg(test)]
+mod devices_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -58,10 +65,16 @@ pub fn check_build(b: &BuildProof) -> bool {
     declined_crypto::HybridSignature::from_bytes(&b.release_signature).is_ok_and(|s| release::verify_official(&b.build_hash, &s).is_ok())
 }
 
+fn is_hello(payload: &[u8]) -> bool {
+    matches!(decode(payload), Ok(AppPayload::Hello { .. }))
+}
+
 /// Ce qu'il faut pour un premier démarrage.
 pub enum Origin {
     New { username: String, display_name: String },
     Backup(Box<privacy::Backup>),
+    /// Nouvel appareil d'un compte qui existe déjà.
+    Linked(Box<link::Joined>),
     Existing,
 }
 
@@ -99,6 +112,14 @@ pub struct Engine {
     pub tor_proxy: Option<String>,
     pub paths: Arc<Paths>,
     pub(crate) pace: decoy::Pace,
+    /// Téléphone dont l'appli n'est pas devant : les boucles s'espacent.
+    resting: std::sync::atomic::AtomicBool,
+    /// Tire les boucles de leur pause.
+    roused: Notify,
+    /// Ajout d'un appareil en cours.
+    pub(crate) linking: Mutex<Option<link::Linking>>,
+    pub(crate) community: Mutex<community::Ask>,
+    pub(crate) passage: Mutex<passage::Passage>,
 }
 
 /// Chemins que l'utilisateur a désignés lui-même (boîte de dialogue, glisser-déposer). Un
@@ -152,14 +173,24 @@ impl State {
                     s.put("profile", &profile)
                 })?;
             }
-            Origin::Backup(b) => {
+            Origin::Backup(_) | Origin::Linked(_) => {
                 if store.get::<Vec<u8>>("identity")?.is_some() {
                     return Err("Une identité existe déjà sur ce PC.".into());
                 }
-                let id = IdentityKeyPair::from_secret_bytes(&b.identity)?;
-                let secret = iroh::SecretKey::from_bytes(&b.device_secret);
-                // Clés d'appareil neuves : les anciennes sessions ne doivent pas resservir.
-                let (dev, _) = DeviceKeyPair::generate(&id, &secret.to_bytes());
+                // Ni l'un ni l'autre ne contient de session. Une sauvegarde rend sa clé réseau à l'appareil
+                // principal, avec des clés d'appareil neuves ; un appareil ajouté arrive avec les siennes.
+                let (b, dev, linked) = match origin {
+                    Origin::Backup(b) => {
+                        let id = IdentityKeyPair::from_secret_bytes(&b.identity)?;
+                        let dev = DeviceKeyPair::generate(&id, &b.device_secret).0;
+                        (*b, dev, None)
+                    }
+                    Origin::Linked(mut j) => {
+                        j.package.backup.device_secret = j.node_secret;
+                        (std::mem::replace(&mut j.package.backup, privacy::Backup::empty()), j.device, Some((j.package, j.name)))
+                    }
+                    _ => unreachable!(),
+                };
                 store.batch(|s| {
                     s.put("identity", &b.identity)?;
                     s.put("device_secret", &b.device_secret)?;
@@ -202,6 +233,9 @@ impl State {
                     for ((sp, u), t) in &b.wiped {
                         s.put_record("wiped", &format!("{sp}/{u}"), t)?;
                     }
+                    if let Some((p, name)) = &linked {
+                        p.store_extras(s, name)?;
+                    }
                     Ok(())
                 })?;
                 messages = b.messages;
@@ -211,14 +245,17 @@ impl State {
         let device: DeviceKeyPair = store.get("device")?.ok_or(Fail::from("coffre incomplet"))?;
         let secret: [u8; 32] = store.get("device_secret")?.ok_or(Fail::from("coffre incomplet"))?;
         let (card_rev, my_card) = store.get::<(u64, Signed)>("card")?.unwrap_or((0, Signed { body: Vec::new(), sig: Vec::new() }));
-        let settings: Settings = store.get::<String>("settings")?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let mut settings: Settings = store.get::<String>("settings")?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        settings.voice_change = crate::guard::voice_mode(&settings.voice_change).into();
         let (status, custom) = store.get("status")?.unwrap_or((Status::Online, None));
         let mut contacts = BTreeMap::new();
         let mut by_node = HashMap::new();
+        let mut peers: HashMap<Uid, devices::PeerRec> = store.list_records("peer")?.into_iter().collect();
         for (u, rec) in store.list_records::<ContactRec>("contact")? {
             match Contact::open(rec) {
-                Ok(c) => {
-                    by_node.insert(c.node, u.clone());
+                Ok(mut c) => {
+                    c.peer = peers.remove(&u).unwrap_or_default();
+                    by_node.extend(c.nodes().map(|n| (n, u.clone())));
                     contacts.insert(u, c);
                 }
                 Err(e) => tracing::error!("contact illisible : {e}"),
@@ -249,6 +286,8 @@ impl State {
             }
         }
         let (hidden, hidden_code) = secret::unpack_hidden(store.get::<Vec<u8>>("hidden")?);
+        let account = own::Account::load(&store, &identity.public(), device.node_id())?;
+        by_node.extend(account.iter().flat_map(|a| &a.others).map(|d| (d.node, identity.fingerprint().to_hex())));
         let mut st = State {
             me: identity.fingerprint().to_hex(),
             identity,
@@ -321,6 +360,12 @@ impl State {
             mute_until: store.list_records::<i64>("mute")?.into_iter().collect(),
             declined: store.list_records::<bool>("declined")?.into_iter().filter_map(|(k, _)| k.split_once('/').and_then(|(i, u)| Some((hex::decode(i).ok()?.try_into().ok()?, u.to_string())))).collect(),
             online_nodes: HashSet::new(),
+            account,
+            hang_up: Vec::new(),
+            erase: store.get("erase")?,
+            erased: Arc::new(Notify::new()),
+            #[cfg(test)]
+            as_1_0_6: false,
             store,
         };
         for (_, b) in st.store.list_records::<Vec<u8>>("asset")? {
@@ -338,6 +383,8 @@ impl State {
         if st.card_rev == 0 || st.my_card.body.is_empty() || updated {
             st.refresh_card()?;
             st.store.put("card_version", &st.build.version)?;
+        } else {
+            st.refresh_hello()?;
         }
         st.save_hidden()?;
         // Ce qui a expiré pendant l'absence disparaît avant tout affichage.
@@ -360,8 +407,9 @@ impl State {
             // Un défaut dans le traitement d'un message ne doit jamais fermer l'appli, ni laisser
             // la moitié de son effet : on ne garde que l'avancée de la session.
             self.store.savepoint()?;
-            let h = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.handle(uid, pt)));
+            let h = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.handle(uid, node, pt)));
             match h {
+                Ok(Ok(())) if *uid != self.me => self.relay_to_own(uid, &node, pt),
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => {
                     later = e.0 == social::LATER;
@@ -385,6 +433,11 @@ impl State {
         if later { Err(social::LATER.into()) } else { Ok(()) }
     }
 }
+
+/// Au repos, chaque réveil coûte de la batterie : une recherche des absents toutes les dix minutes suffit (eux
+/// aussi me cherchent), et l'horloge ne sert plus qu'à effacer ce qui expire.
+const SWEEP_REST: Duration = Duration::from_secs(600);
+const TICK_REST: Duration = Duration::from_secs(60);
 
 impl Engine {
     pub async fn start(dir: PathBuf, st: State, device_secret: [u8; 32], tor_proxy: Option<String>, paths: Arc<Paths>) -> Res<Arc<Engine>> {
@@ -423,6 +476,11 @@ impl Engine {
             tor_proxy,
             paths,
             pace: Default::default(),
+            resting: Default::default(),
+            roused: Notify::new(),
+            linking: Mutex::default(),
+            community: Default::default(),
+            passage: Default::default(),
             st: tokio::sync::Mutex::new(st),
         });
         eng.update_direct().await;
@@ -440,6 +498,34 @@ impl Engine {
         let mut t = self.tasks.lock().unwrap();
         t.retain(|h| !h.is_finished());
         t.push(tokio::spawn(f));
+    }
+
+    pub(crate) fn resting(&self) -> bool {
+        self.resting.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Repos (téléphone seulement) : pas de faux trafic, recherches et relèves espacées. En sortir relance tout.
+    pub fn set_resting(&self, on: bool) {
+        if self.resting.swap(on, std::sync::atomic::Ordering::Relaxed) && !on {
+            self.rouse();
+        }
+    }
+
+    /// Fait tout de suite un tour de chaque boucle.
+    pub fn rouse(&self) {
+        self.roused.notify_waiters();
+        self.look_again();
+    }
+
+    /// Pause d'une boucle : `rest` au repos, interrompue par `rouse`.
+    pub(crate) async fn pause(&self, awake: Duration, rest: Duration) {
+        if !self.resting() {
+            return tokio::time::sleep(awake).await;
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(rest) => {}
+            _ = self.roused.notified() => {}
+        }
     }
 
     pub fn net(&self) -> Net {
@@ -478,13 +564,18 @@ impl Engine {
 
     /// Plus rien ne tourne ; le réseau est encore ouvert.
     pub async fn quiet(&self) {
-        self.st.lock().await.voice_leave();
+        {
+            let mut st = self.st.lock().await;
+            st.voice_leave();
+            st.scan_regs();
+        }
         // Laisse partir « je quitte l'appel » et les derniers messages.
         self.wake.notify_one();
         tokio::time::sleep(Duration::from_millis(150)).await;
         for t in self.tasks.lock().unwrap().drain(..) {
             t.abort();
         }
+        self.close_passage();
     }
 
     /// Fermeture du réseau, à attendre à part : elle prend des secondes quand un relais ne répond plus, et
@@ -538,26 +629,29 @@ impl Engine {
                     self.trust(node).await;
                     let mut st = self.st.lock().await;
                     let again = !st.online_nodes.insert(node);
-                    if let Some(uid) = st.by_node.get(&node).cloned() {
+                    if st.is_own(&node) {
+                        self.backoff.lock().unwrap().remove(&devices::device_addr(&st.me, &node));
+                        st.on_own_connected(node);
+                    } else if let Some(uid) = st.by_node.get(&node).cloned() {
                         if again {
                             st.voice_doubt.insert(uid.clone());
                         }
-                        self.backoff.lock().unwrap().remove(&uid);
-                        st.on_connected(&uid);
+                        self.backoff.lock().unwrap().remove(&st.queue_key(&uid, &node));
+                        st.on_connected(&uid, node);
                     }
                 }
                 Inbound::Restarted { node } => {
                     let mut st = self.st.lock().await;
                     // Pas revenue dans son appel depuis : elle n'y est plus.
                     if let Some(uid) = st.by_node.get(&node).cloned().filter(|u| st.voice_doubt.contains(u)) {
-                        st.voice_forget(&uid, None);
+                        st.voice_device_gone(&uid, &node);
                     }
                 }
                 Inbound::Disconnected { node } => {
                     let mut st = self.st.lock().await;
                     st.online_nodes.remove(&node);
                     if let Some(uid) = st.by_node.get(&node).cloned() {
-                        st.on_disconnected(&uid);
+                        st.on_disconnected(&uid, &node);
                     }
                 }
                 Inbound::Connection { from, alpn, conn } => {
@@ -576,7 +670,7 @@ impl Engine {
     async fn trust(&self, node: NodeId) {
         let yes = {
             let st = self.st.lock().await;
-            st.by_node.get(&node).is_some_and(|u| st.contacts.get(u).is_some_and(|c| !c.transient && c.rec.rel != Relationship::Blocked) || st.joining.values().any(|j| j == u) || st.opening.get(u).is_some_and(|t| t.elapsed() < STRANGER_LIFE))
+            st.is_own(&node) || st.by_node.get(&node).is_some_and(|u| st.contacts.get(u).is_some_and(|c| !c.transient && c.rec.rel != Relationship::Blocked) || st.joining.values().any(|j| j == u) || st.opening.get(u).is_some_and(|t| t.elapsed() < STRANGER_LIFE))
         };
         self.net().trust(node, yes);
     }
@@ -613,6 +707,15 @@ impl Engine {
             self.wake.notified().await;
             let (dirty, files, at_once) = {
                 let mut st = self.st.lock().await;
+                for n in std::mem::take(&mut st.hang_up) {
+                    // Retiré, ou plus dans la liste d'un correspondant : sa liaison ne sert plus à rien.
+                    if !st.by_node.contains_key(&n) {
+                        let net = self.net();
+                        net.trust(n, false);
+                        net.hang_up(&n);
+                        st.online_nodes.remove(&n);
+                    }
+                }
                 (std::mem::take(&mut st.dirty), st.wanted_files.iter().cloned().collect::<Vec<_>>(), st.settings.parallel_downloads as usize)
             };
             for uid in dirty {
@@ -623,7 +726,7 @@ impl Engine {
         }
     }
 
-    /// Lance l'acheminement pour une personne (un seul à la fois ; sinon il refera un tour).
+    /// Lance l'acheminement pour un appareil d'une personne (un seul à la fois ; sinon il refera un tour).
     fn kick(self: &Arc<Self>, uid: Uid) {
         {
             let mut f = self.flushing.lock().unwrap();
@@ -654,8 +757,8 @@ impl Engine {
         self.wait_turn(uid).await;
         let (node, durable) = {
             let mut st = self.st.lock().await;
-            let Some(node) = st.contacts.get(uid).map(|c| c.node) else {
-                st.outbox.remove(uid);
+            let Some(node) = st.dest(uid).map(|d| d.node) else {
+                st.purge_outbox(uid);
                 return Ok(());
             };
             match st.outbox.get(uid) {
@@ -664,7 +767,7 @@ impl Engine {
             }
         };
         // Clé à revérifier : tout reste ici, rien ne part vers ce nouvel appareil.
-        if self.st.lock().await.contacts.get(uid).is_some_and(|c| c.rec.key_changed) {
+        if self.st.lock().await.contacts.get(devices::uid_of(uid)).is_some_and(|c| c.rec.key_changed) {
             return Ok(());
         }
         self.trust(node).await;
@@ -672,7 +775,7 @@ impl Engine {
         if !up && durable && !self.in_backoff(uid) {
             // Une personne en ligne est presque toujours déjà reliée. Si elle a une boîte aux lettres, on ne la
             // cherche pas longtemps : le message part chez le relais avant que j'éteigne mon PC.
-            let mailbox = self.st.lock().await.contacts.get(uid).is_some_and(|c| c.rec.mailbox.is_some());
+            let mailbox = self.st.lock().await.dest(uid).is_some_and(|d| d.mailbox.is_some());
             let wait = Duration::from_secs(if !mailbox { 60 } else if self.tor_proxy.is_some() { 8 } else { 2 });
             up = match tokio::time::timeout(wait, self.reach(uid)).await {
                 Ok(up) => up,
@@ -704,11 +807,16 @@ impl Engine {
 
     async fn flush_direct(&self, uid: &str, node: NodeId) -> Res<()> {
         let (mut resets, mut retries) = (0, 0);
+        // Refusé pour l'instant : l'autre attend de comparer les mots. Il lit quand même une présentation : une
+        // carte plus récente ne doit pas attendre derrière le reste, elle dit peut-être quoi comparer.
+        let mut held: Option<HashSet<u64>> = None;
         loop {
             let (seq, frame) = {
                 let mut st = self.st.lock().await;
-                let Some(item) = st.outbox.get(uid).and_then(|q| q.iter().find(|i| i.deposited.is_none())).cloned() else { return Ok(()) };
-                if st.contacts.get(uid).is_none_or(|c| c.rec.key_changed) {
+                let Some(item) = st.outbox.get(uid).and_then(|q| q.iter().find(|i| i.deposited.is_none() && held.as_ref().is_none_or(|h| !h.contains(&i.seq) && is_hello(&i.payload)))).cloned() else {
+                    return if held.is_some() { Err("l'autre doit d'abord revérifier".into()) } else { Ok(()) };
+                };
+                if st.contacts.get(devices::uid_of(uid)).is_some_and(|c| c.rec.key_changed) || st.dest(uid).is_none_or(|d| d.node != node) {
                     return Ok(());
                 }
                 let (_, ct) = st.encrypt_for(uid, &item.payload)?;
@@ -739,7 +847,10 @@ impl Engine {
                         return Err("session refusée".into());
                     }
                 }
-                PeerReply::Later => return Err("l'autre doit d'abord revérifier".into()),
+                PeerReply::Later => {
+                    self.st.lock().await.main_refuses(uid);
+                    held.get_or_insert_default().insert(seq);
+                }
                 // Demande incompréhensible pour l'autre appli : insister ne servirait à rien.
                 _ => self.st.lock().await.sent(uid, seq, false),
             }
@@ -750,19 +861,19 @@ impl Engine {
         self.backoff.lock().unwrap().get(uid).is_some_and(|(t, _)| *t > Instant::now())
     }
 
-    /// Appareil d'une personne, après avoir rappelé au réseau comment le joindre.
+    /// Un appareil d'une personne, après avoir rappelé au réseau comment le joindre.
     async fn locate_peer(&self, uid: &str) -> Option<NodeId> {
         let (node, relays, direct) = {
             let st = self.st.lock().await;
-            let c = st.contacts.get(uid)?;
-            let mut relays = c.card.relays.clone();
+            let d = st.dest(uid)?;
+            let mut relays = d.relays;
             // Une personne sans relais à elle passe par ceux de ses contacts.
             for r in &st.relays {
                 if !relays.contains(&r.desc) {
                     relays.push(r.desc.clone());
                 }
             }
-            (c.node, relays, c.card.direct.clone())
+            (d.node, relays, d.direct)
         };
         self.net().add_peer(node, &relays, &direct).await;
         Some(node)
@@ -796,7 +907,7 @@ impl Engine {
     async fn shares_a_relay(&self, uid: &str) -> bool {
         let st = self.st.lock().await;
         let mine: Vec<_> = st.relays.iter().filter_map(|r| RelayDesc::parse(&r.desc)).collect();
-        st.contacts.get(uid).is_none_or(|c| c.card.relays.iter().filter_map(|r| RelayDesc::parse(r)).all(|d| mine.iter().any(|m| m.same(&d))))
+        st.dest(uid).is_none_or(|d| d.relays.iter().filter_map(|r| RelayDesc::parse(r)).all(|d| mine.iter().any(|m| m.same(&d))))
     }
 
     /// Les échecs d'avant ne comptent plus : on recherche tout le monde maintenant.
@@ -809,12 +920,7 @@ impl Engine {
 
     /// On veut parler à ces personnes maintenant (appel, conversation ouverte) : sans attendre.
     pub fn look_for(&self, who: &[Uid]) {
-        {
-            let mut b = self.backoff.lock().unwrap();
-            for u in who {
-                b.remove(u);
-            }
-        }
+        self.backoff.lock().unwrap().retain(|k, _| !who.iter().any(|u| u == devices::uid_of(k)));
         self.look.notify_one();
     }
 
@@ -845,7 +951,7 @@ impl Engine {
             .by_node
             .iter()
             .filter_map(|(n, u)| {
-                let (live, shown) = (net.is_connected(n), st.contacts.get(u)?.online);
+                let (live, shown) = (net.is_connected(n), if *u == st.me { st.online_nodes.contains(n) } else { st.contacts.get(u)?.up.contains(n) });
                 (live != shown).then(|| (*n, u.clone(), live))
             })
             .collect();
@@ -859,7 +965,7 @@ impl Engine {
                 self.look_for(std::slice::from_ref(&uid));
             } else {
                 st.online_nodes.remove(&node);
-                st.on_disconnected(&uid);
+                st.on_disconnected(&uid, &node);
             }
         }
     }
@@ -878,13 +984,14 @@ impl Engine {
                 let st = self.st.lock().await;
                 // Pendant qu'un appel sonne, on n'attend pas entre deux essais.
                 let called = st.voice.mine.as_ref().filter(|m| now_ms() - m.me.joined_at < 60_000).map(|m| st.recipients(&m.chan)).unwrap_or_default();
+                let own = st.own_keys();
                 (
-                    st.everyone().into_iter().filter(|u| st.contacts.get(u).is_some_and(|c| !c.online)).collect::<Vec<_>>(),
+                    st.everyone().into_iter().filter(|u| st.is_known_by(u)).flat_map(|u| st.queues(&u)).chain(own).filter(|k| !st.is_up(k)).collect::<Vec<_>>(),
                     st.outbox.keys().cloned().collect::<Vec<_>>(),
                     called,
                 )
             };
-            for uid in who.into_iter().filter(|u| called.contains(u) || !self.in_backoff(u)) {
+            for uid in who.into_iter().filter(|k| called.iter().any(|u| u == devices::uid_of(k)) || !self.in_backoff(k)) {
                 self.seek(uid);
             }
             for uid in pending {
@@ -893,7 +1000,7 @@ impl Engine {
             self.deposit_files().await;
             self.wake.notify_one();
             tokio::select! {
-                _ = tokio::time::sleep(Duration::from_secs(10)) => {}
+                _ = self.pause(Duration::from_secs(10), SWEEP_REST) => {}
                 _ = self.look.notified() => {}
             }
         }
@@ -922,7 +1029,7 @@ impl Engine {
         let mut n = 0u64;
         let (mut was_up, mut looked, mut doubt) = (false, None::<Instant>, HashSet::new());
         loop {
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            self.pause(Duration::from_secs(1), TICK_REST).await;
             n += 1;
             // Mon relais revient (PC démarré avant le réseau, coupure, sortie de veille). Un relais qui clignote
             // ne relance pas tout à chaque fois.
@@ -943,6 +1050,7 @@ impl Engine {
                 self.note_backups().await;
             }
             self.call_tick().await;
+            self.st.lock().await.own_housekeeping();
             if n % 3 == 0 {
                 self.update_conn_state().await;
             }
@@ -1033,16 +1141,17 @@ impl Engine {
             if let Some(c) = st.contacts.get_mut(&uid) {
                 c.rec.sent_rev = 0;
             }
+            st.regreet(&uid, &inv.node_id);
             st.opening.insert(uid.clone(), Instant::now());
             // La connexion s'est ouverte avant qu'on sache à qui elle mène. L'autre me connaît peut-être déjà
             // (codes essayés dans les deux sens) et ne se présentera pas de nouveau : c'est à moi de le noter.
             if st.online_nodes.contains(&inv.node_id) && st.contacts.get(&uid).is_some_and(|c| !c.online) {
-                st.on_connected(&uid);
+                st.on_connected(&uid, inv.node_id);
             }
             st.greet(&uid);
             st.invite_waiters.insert(inv.id(), tx);
             let proof = inv.request_proof(&st.identity.public());
-            st.enqueue_any(&uid, &AppPayload::InviteOpen { invite: inv.id(), proof });
+            st.enqueue_inviter(&uid, &inv, &AppPayload::InviteOpen { invite: inv.id(), proof });
             uid
         };
         let wait = Duration::from_secs(if self.tor_proxy.is_some() { 60 } else { 20 });
@@ -1145,7 +1254,7 @@ impl Engine {
             st.keep(&uid);
             st.joining.insert(server.id.clone(), uid.clone());
             let proof = inv.request_proof(&st.identity.public());
-            st.enqueue(&uid, &AppPayload::ServerJoin { invite: inv.id(), proof }, true, None);
+            st.enqueue_inviter(&uid, &inv, &AppPayload::ServerJoin { invite: inv.id(), proof });
         }
         for _ in 0..200 {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1188,6 +1297,7 @@ impl Engine {
             for n in st.voice.closing.drain(..) {
                 tokio::spawn(async move { n.shutdown().await });
             }
+            changed |= self.passage_tick(&mut st);
             if st.voice.mine.is_none() {
                 return;
             }
@@ -1237,10 +1347,61 @@ impl Engine {
         }
     }
 
+    // ------------------------------------------------------------ quitter le compte
+
+    /// Cet appareil part de lui-même. Le principal l'apprend tout de suite s'il répond, sinon par sa boîte aux
+    /// lettres ; l'effacement ici n'attend pas plus de dix secondes.
+    pub async fn leave_account(self: &Arc<Self>) -> Res<()> {
+        {
+            let mut st = self.st.lock().await;
+            if st.is_main() {
+                return Err("L'appareil principal ne peut pas quitter le compte. Pour tout effacer ici, utilise le bouton panique.".into());
+            }
+            let main = st.main_node();
+            st.tell(&main, &declined_proto::account::OwnMsg::Leave, true);
+        }
+        for _ in 0..100 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let st = self.st.lock().await;
+            let key = devices::device_addr(&st.me, &st.main_node());
+            if st.outbox.get(&key).is_none_or(|q| q.iter().all(|i| i.deposited.is_some())) {
+                break;
+            }
+        }
+        self.st.lock().await.order_erase(own::Erase::Removed)
+    }
+
+    /// Efface tout ici, sans rien ordonner aux autres : mes amis gardent nos conversations, et mes autres
+    /// appareils aussi.
+    pub async fn erase_here(self: Arc<Self>) -> Res<()> {
+        {
+            let mut st = self.st.lock().await;
+            st.voice_leave();
+            self.hub.lock().unwrap().peers.clear();
+            st.store = Store::memory()?;
+            st.capsules.clear();
+        }
+        for t in self.tasks.lock().unwrap().drain(..) {
+            t.abort();
+        }
+        let dir = self.dir.clone();
+        let wiped = tokio::task::spawn_blocking(move || crate::store::wipe_dir(&dir)).await.map_err(|e| Fail(e.to_string()))?;
+        let me = self.clone();
+        tokio::spawn(async move {
+            // Sa boîte aux lettres ne sert plus à personne.
+            if let Ok(Some(o)) = tokio::time::timeout(Duration::from_secs(1), async { me.owner.lock().await.take() }).await {
+                let _ = tokio::time::timeout(Duration::from_secs(30), o.client.delete_mailbox(o.mailbox)).await;
+            }
+            me.net().shutdown().await;
+        });
+        wiped.map_err(|_| Fail::from("Certains fichiers résistent encore : redémarre l'appareil, puis relance l'appli."))
+    }
+
     // ------------------------------------------------------------ panique
 
     /// Efface tout ici, puis fait partir les ordres d'effacement chez les autres. Les ordres
     /// sont chiffrés d'abord (quelques millisecondes) ; l'effacement local n'attend pas le réseau.
+    /// Un autre de mes appareils l'a demandé : même chose, ceux qui ne connaissent que celui-ci sont prévenus.
     pub async fn panic(self: Arc<Self>) -> Res<()> {
         let orders = {
             let mut st = self.st.lock().await;

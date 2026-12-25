@@ -9,6 +9,9 @@
   import EmptyState from "../ui/EmptyState.svelte";
   import { trapFocus } from "../../actions/trapFocus";
 
+  import { vp } from "../../state/viewport.svelte";
+  import HomeSearch from "../mobile/HomeSearch.svelte";
+
   let { onclose }: { onclose: () => void } = $props();
   let q = $state("");
   let active = $state(0);
@@ -48,6 +51,9 @@
   }
 </script>
 
+{#if vp.mobile}
+  <HomeSearch {onclose} />
+{:else}
 <div class="layer">
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -82,6 +88,7 @@
     </div>
   </div>
 </div>
+{/if}
 
 <style>
   .layer {

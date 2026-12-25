@@ -19,13 +19,31 @@ tauri-build = { version = "2", features = [] }
 declined-core = { path = "../../crates/declined-core" }
 declined-crypto = { path = "../../crates/declined-crypto" }
 declined-proto = { path = "../../crates/declined-proto" }
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri = { version = "2", features = ["image-png"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "process"] }
+base64 = "0.22"
+# Mises à jour : même client web que le réseau (déjà dans l'appli), chiffrement ring.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+semver = "1"
+# Entrée de secours du relais à travers Tor (mêmes versions que le réseau).
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
+tracing = "0.1"
+serde = { version = "1", features = ["derive"] }
+# Tor officiel en Rust : compilé dans l'appli, démarré seulement si l'option est activée.
+# Joint les .onion (avec « vanguards » et la preuve de travail anti-saturation) et passe par des ponts.
+arti-client = { version = "0.49", default-features = false, features = ["tokio", "rustls", "compression", "onion-service-client", "hs-pow-full", "pt-client", "vanguards"] }
+tor-rtcompat = { version = "0.49", default-features = false }
+
+# Windows : fenêtre, protections, affichage en jeu, partage d'écran.
+[target.'cfg(windows)'.dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
-serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "process"] }
 windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_RemoteDesktop", "Win32_System_Diagnostics_Debug", "Win32_System_StationsAndDesktops", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging", "Win32_Foundation",
     # Affichage en jeu : sa fenêtre, son dessin et la mise à l'échelle de l'écran.
     "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_HiDpi"] }
@@ -43,18 +61,10 @@ windows-core = "0.62" # demandé par `#[implement]`
 png = "0.18"
 # Affichage en jeu : les avatars (mêmes formats que le cœur).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
-base64 = "0.22"
-# Mises à jour : même client web que le réseau (déjà dans l'appli), chiffrement ring.
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-semver = "1"
-# Entrée de secours du relais à travers Tor (mêmes versions que le réseau).
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
-webpki-roots = "1"
-tracing = "0.1"
-serde = { version = "1", features = ["derive"] }
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
-# Tor officiel en Rust : compilé dans l'appli, démarré seulement si l'option est activée.
-# Joint les .onion (avec « vanguards » et la preuve de travail anti-saturation) et passe par des ponts.
-arti-client = { version = "0.49", default-features = false, features = ["tokio", "rustls", "compression", "onion-service-client", "hs-pow-full", "pt-client", "vanguards"] }
-tor-rtcompat = { version = "0.49", default-features = false }
+
+# Android : pont vers Kotlin (mêmes versions que Tauri et iroh).
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+libc = "0.2"

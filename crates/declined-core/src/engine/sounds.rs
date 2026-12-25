@@ -471,7 +471,9 @@ impl State {
     /// Les gens de mon appel dont la liaison suit le rythme.
     fn sound_peers(&self) -> Vec<Uid> {
         let mut v = self.call_peers();
-        v.retain(|u| self.outbox.get(u).is_none_or(|q| q.iter().filter(|i| !i.durable).count() < MAX_QUEUED));
+        let chan = self.voice.mine.as_ref().map(|m| m.chan.clone()).unwrap_or_default();
+        let key = |u: &Uid| self.voice.rooms.get(&chan).and_then(|r| r.get(u)).map_or_else(|| u.clone(), |p| self.queue_key(u, &p.node));
+        v.retain(|u| self.outbox.get(&key(u)).is_none_or(|q| q.iter().filter(|i| !i.durable).count() < MAX_QUEUED));
         v
     }
 

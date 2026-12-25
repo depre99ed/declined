@@ -28,7 +28,7 @@ Quand une protection coûte cher et protège peu, elle n'est pas dans le préré
 | `disguiseFiles` : tailles de fichiers masquées | bool | non | oui | oui |
 | `constantCallRate` : même débit qu'on parle ou non | bool | non | oui | oui |
 | `relayCalls` : appels par le relais (IP cachée à l'autre) | bool | non | non | oui |
-| `voiceChange` : `off` / `low` / `high` / `neutral` | texte | off | off | off (proposée dans l'appel) |
+| `voiceChange` : `off` / `very_low` / `low` / `high` / `very_high` / `report` | texte | off | off | off ; « Reportage » si la voix était déjà modifiée |
 | `torEnabled` | bool | non | non | oui |
 | `hideTor` : cacher l'usage de Tor | bool | non | oui | oui |
 | `myMessagesExpire` : mes messages s'effacent partout après (secondes) | nombre ou null | null | null | 86400 |

@@ -1,4 +1,5 @@
 // État global alimenté par le cœur (Backend) : données + événements poussés.
+import { isPhone } from "../util/platform";
 import type { Backend } from "../api/backend";
 import type * as T from "../api/types";
 import { createBackend } from "../api";
@@ -87,8 +88,16 @@ class CoreStore {
   voice = $state<Record<T.Id, T.VoiceState[]>>({});
   call = $state<T.CallSession | null>(null);
   settings = $state<T.Settings | null>(null);
+  /** Le programme de l'équipe Tor est-il dans cette copie ? Sans lui, Tor marche mais se reconnaît, quel que soit le réglage. */
+  canHideTor = $state(true);
+  hidesTor = $derived(!!this.settings?.hideTor && this.canHideTor);
   security = $state<T.SecurityStatus | null>(null);
   protection = $state<T.Protection | null>(null);
+  devices = $state<T.DeviceView[]>([]);
+  /** Ajout d'un appareil en cours, sur celui qui montre le code ou sur celui qui le lit. */
+  link = $state<T.LinkState | null>(null);
+  /** Appareil principal du compte : lui seul ajoute des amis, des serveurs et des appareils. */
+  isMain = $derived(this.devices.find((d) => d.this)?.main ?? true);
   tor = $state<T.TorStatus>({ status: "off", error: null });
   /** Tout vient d'être effacé après trop de mots de passe faux : dit une fois sur l'écran d'accueil. */
   wiped = $state(false);
@@ -144,7 +153,7 @@ class CoreStore {
   private async loadAll() {
     this.loadError = null;
     try {
-      const [me, users, dms, servers, folders, voice, settings, security, connection, protection, tor] = await Promise.all([
+      const [me, users, dms, servers, folders, voice, settings, security, connection, protection, tor, devices] = await Promise.all([
         this.backend.getMe(),
         this.backend.listUsers(),
         this.backend.listDms(),
@@ -156,6 +165,7 @@ class CoreStore {
         this.backend.getConnectionState(),
         this.backend.getProtection(),
         this.backend.torStatus(),
+        this.backend.listDevices(),
       ]);
       this.me = me;
       this.users = Object.fromEntries(users.map((u) => [u.userId, u]));
@@ -168,6 +178,8 @@ class CoreStore {
       this.connection = connection;
       this.protection = protection;
       this.tor = tor;
+      this.devices = devices;
+      this.canHideTor = await this.backend.torBridges().then((b) => b.program, () => true);
       // Compte tout neuf : aucune trace d'un usage précédent ne doit rester dans les préférences de la fenêtre.
       if (Date.now() - me.createdAt < 60_000) forgetPreferences();
       this.pruneNav();
@@ -187,6 +199,26 @@ class CoreStore {
     }
   }
 
+  /** Téléphone revenu à l'écran : la page dormait et n'a rien reçu. Tout est relu, sans repasser par un écran vide. */
+  async resync() {
+    if (!this.ready) return;
+    const shown = nav.channelId;
+    for (const id of Object.keys(this.channels)) if (id !== shown) delete this.channels[id];
+    await this.load();
+    const ch = shown ? this.channels[shown] : undefined;
+    if (shown && ch?.loaded && !ch.hasMoreAfter) await this.toPresent(shown);
+  }
+
+  /**
+   * Téléphone : la page repart de zéro. Vider les variables ne suffit pas, le moteur d'affichage garde des morceaux de ce
+   * qui était à l'écran (mesuré), et l'appli reste ouverte des jours. Pas pendant qu'on tape le mot de passe.
+   */
+  private fresh() {
+    if (this.ready || this.loading) return;
+    if ([...document.querySelectorAll("input")].some((i) => i.value)) return void setTimeout(() => this.fresh(), 5000);
+    location.reload();
+  }
+
   /** Coffre verrouillé ou effacé : plus rien de lisible ne reste en mémoire côté interface. */
   private clear() {
     this.ready = false;
@@ -195,6 +227,8 @@ class CoreStore {
     myStickers.clear();
     void this.backend.journal({ on: false }).catch(() => {}); // le journal ne survit pas au verrouillage
     this.me = null;
+    this.devices = [];
+    this.link = null;
     this.users = {};
     this.dms = [];
     this.servers = [];
@@ -270,14 +304,16 @@ class CoreStore {
 
   // ---------- Événements ----------
   handle(e: T.CoreEvent) {
-    if (this.loading && e.type !== "app.phase" && e.type !== "toast") return void this.late.push(e);
+    if (this.loading && e.type !== "app.phase" && e.type !== "toast" && e.type !== "device.link") return void this.late.push(e);
     switch (e.type) {
       case "app.phase":
         if (this.appState) this.appState.phase = e.phase;
         if (e.phase === "unlocked") void this.load();
         else {
-          if (e.phase === "locked" && this.ready) onDoor(false);
+          const shown = this.ready;
+          if (e.phase === "locked" && shown) onDoor(false);
           this.clear();
+          if (isPhone && shown) setTimeout(() => this.fresh(), document.hidden ? 0 : 1500); // le temps du son
           // Effacement d'urgence : les réglages partent aussi. Verrouillage : seule l'apparence reste.
           if (e.phase === "no_vault") this.settings = null;
           else if (this.settings) this.settings.relays = [];
@@ -364,6 +400,15 @@ class CoreStore {
         break;
       case "hidden.changed":
         void this.reloadHidden().catch((err) => ui.toast("error", errorText(err)));
+        break;
+      case "devices.changed":
+        void this.backend.listDevices().then((d) => this.ready && (this.devices = d), () => {});
+        break;
+      case "device.link":
+        this.link = e.link;
+        break;
+      case "settings.changed":
+        void this.backend.getSettings().then((s) => this.ready && (this.settings = s), () => {});
         break;
       case "security.updated":
         this.security = e.status;

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Même tracé que outils/logo.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="0.05737" android:scaleY="0.05737" android:translateX="32.400" android:translateY="32.687">
+        <path android:fillColor="@color/logo" android:fillType="evenOdd" android:pathData="M0 22C0 9.8 9.8 0 22 0H438C588 0 753 141 753 358C753 524 654 685 547 685C489 685 473 647 414 647C336 647 322 743 246 743C182 743 164 684 98 684C64 684 34 703 17 719C9 727 0 722 0 711ZM364 236a55 55 0 0 1 110 0v125a55 55 0 0 1 -110 0zM545 236a55 55 0 0 1 110 0v125a55 55 0 0 1 -110 0z" />
+    </group>
+</vector>

@@ -10,6 +10,8 @@
   import type { Channel, Server } from "../../api/types";
   import { core } from "../../state/core.svelte";
   import { nav } from "../../state/nav.svelte";
+  import { vp } from "../../state/viewport.svelte";
+  import { initials } from "../../util/avatar";
   import { ui } from "../../state/ui.svelte";
   import { tooltip } from "../../actions/tooltip";
   import { channelMenuItems } from "../../menus";
@@ -34,14 +36,15 @@
 
   function open() {
     nav.openChannel(server.id, channel.id);
+    if (vp.mobile) return; // la feuille du salon propose d'entrer
     // Comme Discord : un clic suffit pour entrer. Sans y avoir droit, l'écran du salon dit pourquoi.
     if (channel.kind === "voice" && !full && core.canIn(channel.id, "CONNECT")) call.joinChannel(channel.id);
   }
 </script>
 
 <li class="wrap" role="treeitem" aria-selected={selected}>
-  <div class="item" class:selected class:unread class:muted={channel.muted} oncontextmenu={(e) => ui.openContextMenu(e, channelMenuItems(server, channel), channel.name)} role="presentation"
-    draggable={canMove}
+  <div class="item" class:selected class:unread class:muted={channel.muted} oncontextmenu={(e) => ui.openContextMenu(e, channelMenuItems(server, channel), channel.name, { title: (channel.kind === "voice" ? "" : "#") + channel.name, image: server.icon?.url, initials: initials(server.name) })} role="presentation"
+    draggable={canMove && !vp.mobile}
     ondragstart={(e) => drag.start(e, "channel", channel.id)}
     ondragover={(e) => canMove && drag.over(e, "channel", channel.id)}
     ondrop={(e) => {
@@ -81,7 +84,7 @@
             class="vm"
             type="button"
             onclick={(e) => ((e.target as Element).closest(".live") ? call.openStream(v) : ui.openProfile(v.userId, e.currentTarget, "right", server.id))}
-            oncontextmenu={(e) => ui.openContextMenu(e, participantMenu(v, server.id), core.displayName(v.userId, server.id))}
+            oncontextmenu={(e) => ui.openContextMenu(e, participantMenu(v, server.id), core.displayName(v.userId, server.id), { title: core.displayName(v.userId, server.id), image: core.avatarUrl(v.userId, server.id), round: true })}
           >
             <Avatar src={core.avatarUrl(v.userId)} size={24} speaking={call.isSpeaking(v)} alt="" />
             <span class="vname ellipsis" class:speaking={call.isSpeaking(v)}>{core.displayName(v.userId, server.id)}</span>
@@ -118,6 +121,24 @@
 </li>
 
 <style>
+  /* Téléphone : lignes de 36 px (37 avec l'écart), sans boutons : l'appui long ouvre le menu. */
+  :global([data-mobile]) .item {
+    height: 36px;
+    margin-top: 1px;
+  }
+  :global([data-mobile]) .item.selected {
+    background: var(--bg-tab-selected);
+    color: var(--text-normal);
+  }
+  :global([data-mobile]) .item:active {
+    background: var(--bg-selected);
+  }
+  :global([data-mobile]) .pill {
+    top: 14px;
+  }
+  :global([data-mobile]) .tool {
+    display: none !important;
+  }
   .item[data-drop]::after {
     content: "";
     position: absolute;

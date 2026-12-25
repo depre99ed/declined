@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Declined</string>
+    <string name="tuile">Verrouiller Declined</string>
+    <string name="appel_entrant">Appel entrant</string>
+    <string name="repondre">Répondre</string>
+    <string name="refuser">Refuser</string>
+</resources>

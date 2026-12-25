@@ -18,20 +18,33 @@ static PROXY: OnceLock<Arc<Proxy>> = OnceLock::new();
 /// suite : ses demandes attendent que Tor soit prêt, rien ne part en direct. À rappeler sans crainte,
 /// et à chaque changement de « cacher Tor » (`hide`) : Tor redémarre alors, pas le reste du réseau.
 pub fn start(handle: &AppHandle, app: &Arc<App>, hide: bool) -> Result<(), String> {
+    static TELLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let p = open(app, dirs(handle), hide)?;
+    if !TELLING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        tauri::async_runtime::spawn(tell(handle.clone(), app.clone(), p));
+    }
+    Ok(())
+}
+
+/// Sans fenêtre à prévenir : service relancé par Android.
+#[cfg(target_os = "android")]
+pub fn start_quiet(app: &Arc<App>, hide: bool) -> Result<(), String> {
+    open(app, Dirs { data: crate::android::data_dir().join("tor"), program: crate::android::libs_dir() }, hide).map(drop)
+}
+
+fn open(app: &Arc<App>, dirs: Dirs, hide: bool) -> Result<Arc<Proxy>, String> {
     let rt = tauri::async_runtime::handle().inner().clone();
     let p = match PROXY.get() {
         Some(p) => p,
         None => {
             let p = Proxy::open(&rt).map_err(|e| format!("Port local pour Tor impossible : {e}"))?;
-            if PROXY.set(p.clone()).is_ok() {
-                rt.spawn(tell(handle.clone(), app.clone(), p));
-            }
+            let _ = PROXY.set(p);
             PROXY.get().ok_or("proxy")?
         }
     };
     app.set_tor_proxy(Some(p.url.clone()));
-    p.run(&rt, dirs(handle), hide);
-    Ok(())
+    p.run(&rt, dirs, hide);
+    Ok(p.clone())
 }
 
 /// Coupe Tor et toutes ses connexions. À appeler après l'arrêt du réseau du cœur.
@@ -44,12 +57,17 @@ pub fn stop() {
 /// Après un effacement : Tor reste le temps que les ordres partent chez les amis (ils passent par lui), puis
 /// s'arrête et ses fichiers disparaissent. Si un nouveau compte l'utilise entre-temps, il reste.
 pub fn retire(handle: AppHandle, app: Arc<App>) {
+    retire_from(crate::data_dir(&handle), app);
+}
+
+/// Même chose sans fenêtre (service d'Android).
+pub fn retire_from(data: std::path::PathBuf, app: Arc<App>) {
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(50));
         if !app.wants_tor() {
             stop();
             std::thread::sleep(std::time::Duration::from_secs(1));
-            let _ = std::fs::remove_dir_all(crate::data_dir(&handle).join("tor"));
+            let _ = std::fs::remove_dir_all(data.join("tor"));
         }
     });
 }
@@ -105,7 +123,7 @@ async fn tell(handle: AppHandle, app: Arc<App>, p: Arc<Proxy>) {
 }
 
 fn dirs(handle: &AppHandle) -> Dirs {
-    let program = std::env::current_exe().ok().and_then(|e| e.parent().map(Into::into)).unwrap_or_default();
+    let program = crate::program().ok().and_then(|e| e.parent().map(Into::into)).unwrap_or_default();
     Dirs { data: crate::data_dir(handle).join("tor"), program }
 }
 

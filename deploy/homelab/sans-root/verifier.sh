@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Contrôle le relais Declined installé par installer.sh : il tourne, il est bien enfermé, et on peut le joindre.
-# Ne modifie rien.
+# Ne modifie rien. Les adresses .onion sont essayées pour de vrai, à travers Tor : une à deux minutes.
+#   ./verifier.sh --rapide     sans cet essai
 set -uo pipefail
 BASE="$HOME/declined-relais"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
@@ -10,6 +11,7 @@ ko() { printf '  \033[31mÉCHEC\033[0m   %s\n' "$*"; ECHECS=$((ECHECS + 1)); }
 voir() { printf '  \033[33mÀ VOIR\033[0m  %s\n' "$*"; }
 lire() { sed -n "s/^$1 = \"\{0,1\}\([^\"]*\)\"\{0,1\}.*/\1/p" "$BASE/config.toml" | head -n 1; }
 actif() { systemctl --user is-active -q "$1"; }
+public() { awk -v c="$1" '/^\[/ { p = /^\[public\]/ } p && $1 == c { gsub(/^[^"]*"|".*$/, ""); print; exit }' "$BASE/config.toml"; }
 [ -f "$BASE/config.toml" ] || { echo "Aucun relais dans $BASE."; exit 1; }
 URL="$(lire public_url)"
 if [ -z "$URL" ]; then MODE=tor; elif [ -n "$(lire cert_path)" ]; then MODE=port; else MODE=tunnel; fi
@@ -67,6 +69,72 @@ if [ "$MODE" != tor ]; then
         voir "$URL ne répond pas depuis cette machine."
         echo "            Certaines box ne savent pas se rappeler elles-mêmes. Pour en être sûr, ouvre $URL"
         echo "            sur un téléphone en 4G/5G, Wi-Fi coupé. S'il ne répond pas non plus, revois la redirection."
+    fi
+fi
+
+ONION="$(lire onion)" ONION_PUBLIC="$(public onion)"
+OUVERT=non
+"$BASE/bin/declined-relay" --config "$BASE/config.toml" public status 2>/dev/null | grep -q '^Service public : OUVERT' && OUVERT=oui
+if [ -n "$ONION_PUBLIC" ]; then
+    echo "== Place des inconnus"
+    [ "$ONION_PUBLIC" != "$ONION" ] && ok "leur adresse n'est pas celle de tes amis" || ko "leur adresse est celle de tes amis"
+    if [ "$OUVERT" = oui ]; then
+        ok "ouverte"
+        actif declined-tor-public.service && ok "leur Tor" || ko "leur Tor est arrêté : systemctl --user start declined-tor-public"
+        curl -s -m 5 --unix-socket "$BASE/porte-public/public.sock" http://relais/ping -o /dev/null && ok "le relais répond à leur entrée" || ko "le relais ne répond pas à leur entrée"
+        PIDT="$(systemctl --user show declined-tor-public.service -p MainPID --value)"
+        if [ "${PIDT:-0}" -gt 0 ] && [ -d "/proc/$PIDT/root$BASE/tor" ]; then
+            [ -z "$(ls -A "/proc/$PIDT/root$BASE/porte" "/proc/$PIDT/root$BASE/tor-donnees" 2>/dev/null)" ] && ok "leur Tor ne voit ni la prise ni les clés de tes amis" || ko "leur Tor voit la prise ou les clés de tes amis"
+        else
+            ko "impossible de regarder leur Tor de l'intérieur"
+        fi
+    else
+        ok "fermée"
+    fi
+fi
+
+# Un relais « actif » dont l'adresse .onion est morte s'est déjà vu : seul un vrai passage par Tor le dit. Un troisième
+# Tor, le temps de l'essai, sans rien publier, enfermé comme les autres.
+if [ "${1:-}" != --rapide ]; then
+    echo "== Adresses .onion, essayées à travers Tor (une à deux minutes)"
+    ESSAI="$(mktemp -d "$BASE/essai-tor.XXXXXX")"
+    # Une prise Unix ; un curl d'avant la 7.84 ne sait pas s'en servir : un port de cette machine, le temps de l'essai.
+    if printf '7.84\n%s\n' "$(curl --version | awk 'NR==1 {print $2}')" | sort -CV; then
+        PRISE="unix:$ESSAI/prise" PAR="socks5h://localhost$ESSAI/prise"
+    else
+        PRISE="127.0.0.1:$((20000 + RANDOM % 20000))"; PAR="socks5h://$PRISE"
+    fi
+    finir() { systemctl --user stop declined-essai-tor.service >/dev/null 2>&1; case "$ESSAI" in "$BASE"/essai-tor.*) rm -rf "$ESSAI" ;; esac; }
+    trap finir EXIT
+    : > "$ESSAI/torrc"   # Tor refuse /dev/null : il lui faut un vrai fichier, même vide
+    systemctl --user stop declined-essai-tor.service >/dev/null 2>&1
+    if systemd-run --user -q --collect --unit=declined-essai-tor -p PrivateUsers=yes -p PrivateTmp=yes -p ProtectSystem=strict -p ProtectHome=tmpfs \
+        -p "BindReadOnlyPaths=$BASE/tor" -p "BindPaths=$ESSAI" -p NoNewPrivileges=yes -p MemoryMax=256M -p UMask=0077 -p "Environment=LD_LIBRARY_PATH=$BASE/tor" \
+        "$BASE/tor/tor" -f "$ESSAI/torrc" --defaults-torrc "$ESSAI/torrc" --DataDirectory "$ESSAI/donnees" --SocksPort "$PRISE" --Log "notice stdout"; then
+        # Un essai qui n'a pas démarré n'accuse pas l'adresse.
+        PRET=non
+        for _ in $(seq 1 60); do
+            systemctl --user is-active -q declined-essai-tor.service || break
+            journalctl --user -u declined-essai-tor.service --since "-3 min" -o cat --no-pager 2>/dev/null | grep -q 'Bootstrapped 100%' && { PRET=oui; break; }
+            sleep 1
+        done
+        entree() {
+            for _ in 1 2 3 4; do
+                [ "$(curl -s -m 40 --proxy "$PAR" "http://$1/ping" -o /dev/null -w '%{http_code}')" = 200 ] && return 0
+                sleep 5
+            done
+            return 1
+        }
+        if [ "$PRET" = non ]; then
+            voir "l'essai à travers Tor n'a pas démarré : les adresses .onion n'ont pas été essayées. Relance dans une minute."
+        else
+        entree "$ONION" && ok "adresse de tes amis joignable par Tor" || ko "adresse de tes amis injoignable par Tor. Essaie : systemctl --user restart declined-tor"
+        if [ -n "$ONION_PUBLIC" ] && [ "$OUVERT" = oui ]; then
+            entree "$ONION_PUBLIC" && ok "adresse des inconnus joignable par Tor" || ko "adresse des inconnus injoignable par Tor. Essaie : systemctl --user restart declined-tor-public"
+        fi
+        fi
+    else
+        voir "l'essai à travers Tor n'a pas pu démarrer"
     fi
 fi
 echo

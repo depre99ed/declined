@@ -15,6 +15,9 @@
   import { describePath } from "../../util/files";
   import { avatarOf, colorFor } from "../../util/avatar";
   import { Check, Palette, Pencil, Sparkles, UserRound, X } from "../../icons";
+  import { vp } from "../../state/viewport.svelte";
+  import Page from "../mobile/Page.svelte";
+  import TabStrip from "../mobile/TabStrip.svelte";
   import Button from "../ui/Button.svelte";
   import TextInput from "../ui/TextInput.svelte";
   import TextArea from "../ui/TextArea.svelte";
@@ -89,7 +92,15 @@
   const leave = () => {
     if (guard.canLeave()) onclose();
   };
-  $effect(() => pushLayer(leave));
+  $effect(() => (vp.mobile ? undefined : pushLayer(leave)));
+  /** Téléphone : la barre du bas ne vient que si l'on part sans enregistrer. */
+  let nudged = $state(false);
+  $effect(() => {
+    if (guard.nudge) nudged = true;
+  });
+  $effect(() => {
+    if (!draft.dirty) nudged = false;
+  });
 
   async function pick(k: "avatarPath" | "bannerPath") {
     const [p] = await core.backend.pickFiles({ multiple: false, images: true });
@@ -108,6 +119,88 @@
   };
 </script>
 
+{#snippet card()}
+  <div class="card" style={themeStyle(style.theme)} class:themed={!!style.theme} style:--card-bg="var(--bg-elevated)" aria-label="Aperçu du profil">
+    <ProfileEffect decor={style} />
+    <ProfileHeader seed={me.username} avatar={shown} {banner} bannerColor={v.bannerColor ?? style.theme?.[0]} status={me.status === "invisible" ? "offline" : me.status} customStatus={me.customStatus} decor={style} bannerH={vp.mobile ? 105 : 140} avatarSize={vp.mobile ? 80 : 120} />
+    <div class="cb">
+      <div class="dn"><StyledName name={v.displayName || "Sans nom"} decor={style} play="always" /></div>
+      <p class="un"><UserTag username={me.username} tag={me.tag} />{#if v.pronouns.trim()}{" · " + v.pronouns}{/if}</p>
+      {#if v.bio.trim()}
+        <div class="bio"><h2>Bio</h2><Markdown content={v.bio} /></div>
+      {/if}
+    </div>
+  </div>
+{/snippet}
+
+{#snippet body()}
+  {#if page === "look"}
+    <LookPanel name={v.displayName || me.displayName} {style} avatar={shown} onlook={(l) => ((draft.value.style.nameLook = l), l && (draft.value.style.nameStyle = null))} ontheme={(t) => (draft.value.style.theme = t)} />
+  {:else if page === "decor" && loadPicker}
+    {#await loadPicker()}
+      <div class="load"><Spinner /></div>
+    {:then m}
+      {@const DecorPicker = m.default}
+      <DecorPicker {style} {onpick} />
+    {:catch}
+      <p class="err">Impossible d'ouvrir le catalogue. {vp.mobile ? "Ferme cet écran et réessaie." : "Ferme cette fenêtre et réessaie."}</p>
+    {/await}
+  {:else}
+    <div class="form">
+      <TextInput label="Nom d'affichage" bind:value={draft.value.displayName} maxlength={32} error={nameError} autocomplete="off" />
+      <TextInput label="Pronoms" bind:value={draft.value.pronouns} maxlength={40} placeholder="Ajoute tes pronoms" autocomplete="off" />
+      <TextArea label="Bio" hint="Markdown et liens acceptés." bind:value={draft.value.bio} maxlength={190} rows={4} />
+      <div class="sep"></div>
+      <div>
+        <div class="l">Avatar</div>
+        <div class="btns">
+          <Button size="sm" onclick={() => pick("avatarPath")}>{avatar ? "Changer l'avatar" : "Choisir un avatar"}</Button>
+          {#if avatar}<Button size="sm" variant="ghost" onclick={() => (draft.value.avatarPath = null)}>Supprimer l'avatar</Button>{/if}
+        </div>
+      </div>
+      <div>
+        <div class="l">Bannière</div>
+        <p>Une image, ou à défaut une couleur unie.</p>
+        <div class="btns">
+          <Button size="sm" variant="secondary" onclick={() => pick("bannerPath")}>{banner ? "Changer l'image" : "Choisir une image"}</Button>
+          {#if banner}<Button size="sm" variant="ghost" onclick={() => (draft.value.bannerPath = null)}>Supprimer l'image</Button>{/if}
+        </div>
+      </div>
+      <div class={{ off: banner }}>
+        <div class="l">Couleur de bannière</div>
+        {#if banner}<p>Masquée par l'image.</p>{/if}
+        <div class="colors">
+          <button type="button" class="big" aria-label="Couleur personnalisée" style:background={customColor ?? v.bannerColor ?? colorFor(me.username)} onclick={() => picker?.click()}>
+            {#if customColor}<Check size={20} />{/if}<span class="pen"><Pencil size={12} /></span>
+          </button>
+          <input class="pick" type="color" bind:this={picker} value={v.bannerColor ?? "#1f3b73"} tabindex="-1" aria-hidden="true" oninput={(e) => (draft.value.bannerColor = e.currentTarget.value)} />
+          <div class="sw">
+            {#each COLORS as c (c)}
+              <button type="button" aria-label="Couleur {c}" aria-pressed={v.bannerColor === c} style:background={c} onclick={() => (draft.value.bannerColor = c)}>{#if v.bannerColor === c}<Check size={14} strokeWidth={3} />{/if}</button>
+            {/each}
+          </div>
+        </div>
+      </div>
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet action()}<button type="button" disabled={!draft.dirty || draft.saving || !!nameError} onclick={save}>Enregistrer</button>{/snippet}
+
+{#if vp.mobile}
+  <Page title="Modifier le profil" panel line={false} onclose={leave} {action}>
+    <TabStrip
+      label="Éditeur de profil"
+      bind:value={page}
+      tabs={[{ value: "info", label: "Informations" }, { value: "look", label: "Pseudo et thème" }, ...(loadPicker ? [{ value: "decor" as const, label: "Décorations" }] : [])]}
+    />
+    <div class="m-edit scroll">
+      {@render card()}
+      {@render body()}
+    </div>
+    {#if nudged}<div class="m-bar"><UnsavedBar {guard} /></div>{/if}
+  </Page>
+{:else}
 <div class="layer">
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="overlay" onclick={leave}></div>
@@ -123,77 +216,61 @@
       </div>
     </nav>
     <div class="mid scroll">
-      <div class="card" style={themeStyle(style.theme)} class:themed={!!style.theme} style:--card-bg="var(--bg-elevated)" aria-label="Aperçu du profil">
-        <ProfileEffect decor={style} />
-        <ProfileHeader seed={me.username} avatar={shown} {banner} bannerColor={v.bannerColor ?? style.theme?.[0]} status={me.status === "invisible" ? "offline" : me.status} customStatus={me.customStatus} decor={style} bannerH={140} avatarSize={120} />
-        <div class="cb">
-          <div class="dn"><StyledName name={v.displayName || "Sans nom"} decor={style} play="always" /></div>
-          <p class="un"><UserTag username={me.username} tag={me.tag} />{#if v.pronouns.trim()}{" · " + v.pronouns}{/if}</p>
-          {#if v.bio.trim()}
-            <div class="bio"><h2>Bio</h2><Markdown content={v.bio} /></div>
-          {/if}
-        </div>
-      </div>
+      {@render card()}
     </div>
     <div class="side">
       <button type="button" class="x" aria-label="Fermer" onclick={leave}><X size={18} /></button>
       <div class="scroller scroll">
-        {#if page === "look"}
-          <LookPanel name={v.displayName || me.displayName} {style} avatar={shown} onlook={(l) => ((draft.value.style.nameLook = l), l && (draft.value.style.nameStyle = null))} ontheme={(t) => (draft.value.style.theme = t)} />
-        {:else if page === "decor" && loadPicker}
-          {#await loadPicker()}
-            <div class="load"><Spinner /></div>
-          {:then m}
-            {@const DecorPicker = m.default}
-            <DecorPicker {style} {onpick} />
-          {:catch}
-            <p class="err">Impossible d'ouvrir le catalogue. Ferme cette fenêtre et réessaie.</p>
-          {/await}
-        {:else}
-          <div class="form">
-            <TextInput label="Nom d'affichage" bind:value={draft.value.displayName} maxlength={32} error={nameError} autocomplete="off" />
-            <TextInput label="Pronoms" bind:value={draft.value.pronouns} maxlength={40} placeholder="Ajoute tes pronoms" autocomplete="off" />
-            <TextArea label="Bio" hint="Markdown et liens acceptés." bind:value={draft.value.bio} maxlength={190} rows={4} />
-            <div class="sep"></div>
-            <div>
-              <div class="l">Avatar</div>
-              <div class="btns">
-                <Button size="sm" onclick={() => pick("avatarPath")}>{avatar ? "Changer l'avatar" : "Choisir un avatar"}</Button>
-                {#if avatar}<Button size="sm" variant="ghost" onclick={() => (draft.value.avatarPath = null)}>Supprimer l'avatar</Button>{/if}
-              </div>
-            </div>
-            <div>
-              <div class="l">Bannière</div>
-              <p>Une image, ou à défaut une couleur unie.</p>
-              <div class="btns">
-                <Button size="sm" variant="secondary" onclick={() => pick("bannerPath")}>{banner ? "Changer l'image" : "Choisir une image"}</Button>
-                {#if banner}<Button size="sm" variant="ghost" onclick={() => (draft.value.bannerPath = null)}>Supprimer l'image</Button>{/if}
-              </div>
-            </div>
-            <div class={{ off: banner }}>
-              <div class="l">Couleur de bannière</div>
-              {#if banner}<p>Masquée par l'image.</p>{/if}
-              <div class="colors">
-                <button type="button" class="big" aria-label="Couleur personnalisée" style:background={customColor ?? v.bannerColor ?? colorFor(me.username)} onclick={() => picker?.click()}>
-                  {#if customColor}<Check size={20} />{/if}<span class="pen"><Pencil size={12} /></span>
-                </button>
-                <input class="pick" type="color" bind:this={picker} value={v.bannerColor ?? "#1f3b73"} tabindex="-1" aria-hidden="true" oninput={(e) => (draft.value.bannerColor = e.currentTarget.value)} />
-                <div class="sw">
-                  {#each COLORS as c (c)}
-                    <button type="button" aria-label="Couleur {c}" aria-pressed={v.bannerColor === c} style:background={c} onclick={() => (draft.value.bannerColor = c)}>{#if v.bannerColor === c}<Check size={14} strokeWidth={3} />{/if}</button>
-                  {/each}
-                </div>
-              </div>
-            </div>
-          </div>
-        {/if}
+        {@render body()}
       </div>
     </div>
     <div class="bar"><UnsavedBar {guard} /></div>
   </div>
 </div>
+{/if}
 
 <style>
+  .m-edit {
+    flex: 1;
+    min-height: 0;
+    padding: 16px 16px calc(24px + var(--safe-b));
+  }
+  .m-edit:has(+ .m-bar) {
+    padding-bottom: calc(140px + var(--safe-b));
+  }
+  .m-bar {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: calc(12px + var(--safe-b));
+    z-index: 5;
+  }
+  .m-edit .card {
+    width: 100%;
+    min-height: 0;
+    margin-bottom: 24px;
+  }
+  .m-edit .cb {
+    padding: 0 16px 16px;
+  }
+  .m-edit .bio {
+    margin-top: 12px;
+  }
+  .m-edit .btns {
+    flex-wrap: wrap;
+  }
+  .m-edit .btns > :global(.btn) {
+    height: 40px;
+  }
+  .m-edit .sw {
+    flex: 1;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 8px;
+  }
+  .m-edit .sw button {
+    width: 100%;
+    height: 28px;
+  }
   .layer {
     position: fixed;
     inset: 0;

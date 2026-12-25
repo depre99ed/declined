@@ -52,7 +52,8 @@ impl Pc {
         Pc { st, dir, vault, events }
     }
     fn get(&mut self, from: &str, p: &AppPayload) {
-        let _ = self.st.handle(from, &encode(p).unwrap());
+        let via = self.st.main_of(from);
+        let _ = self.st.handle(from, via, &encode(p).unwrap());
     }
     /// Reçu par ma boîte aux lettres, qui l'avait depuis `at`.
     fn get_at(&mut self, at: i64, from: &str, p: &AppPayload) {
@@ -119,18 +120,19 @@ fn pump(pcs: &mut [&mut Pc]) {
             return;
         }
         for (from, to, b) in mail {
-            let _ = pcs.iter_mut().find(|p| p.id() == to).unwrap().st.handle(&from, &b);
+            let via = *pcs.iter().find(|p| p.id() == from).unwrap().st.device.node_id();
+            let _ = pcs.iter_mut().find(|p| p.id() == to).unwrap().st.handle(&from, via, &b);
         }
     }
 }
 
 fn meet(a: &mut Pc, b: &mut Pc) {
     let (ca, cb) = (a.st.my_card.clone(), b.st.my_card.clone());
-    a.st.learn_card(&cb, None, false).unwrap();
-    b.st.learn_card(&ca, None, false).unwrap();
+    a.st.learn_card(&cb, None, false, None).unwrap();
+    b.st.learn_card(&ca, None, false, None).unwrap();
     let (ia, ib) = (a.id(), b.id());
-    a.st.contacts.get_mut(&ib).unwrap().online = true;
-    b.st.contacts.get_mut(&ia).unwrap().online = true;
+    a.st.contacts.get_mut(&ib).unwrap().set_online(true);
+    b.st.contacts.get_mut(&ia).unwrap().set_online(true);
 }
 
 fn friends(a: &mut Pc, b: &mut Pc) -> String {
@@ -281,10 +283,12 @@ fn a_late_vote_cannot_be_antedated() {
     none(&mut b, &id);
     // Redémarrer ou recomparer les journaux n'y change rien.
     let mut a = a.reopen();
-    a.st.contacts.get_mut(&im).unwrap().online = true;
+    a.st.contacts.get_mut(&im).unwrap().set_online(true);
     a.get(&im, &late);
-    a.st.on_connected(&im);
-    m.st.on_connected(&ia);
+    let via = a.st.main_of(&im);
+    a.st.on_connected(&im, via);
+    let via = m.st.main_of(&ia);
+    m.st.on_connected(&ia, via);
     pump(&mut [&mut a, &mut b, &mut m]);
     none(&mut a, &id);
     none(&mut b, &id);
@@ -325,8 +329,10 @@ fn an_honest_vote_received_late_still_counts_everywhere() {
     b.get(&ic, &v);
     assert_eq!(a.tally(&chan, &id)[2], vec![ic]);
     assert!(b.tally(&chan, &id)[2].is_empty());
-    b.st.on_connected(&ia);
-    a.st.on_connected(&ib);
+    let via = b.st.main_of(&ia);
+    b.st.on_connected(&ia, via);
+    let via = a.st.main_of(&ib);
+    a.st.on_connected(&ib, via);
     pump(&mut [&mut a, &mut b]);
     assert_eq!(b.tally(&chan, &id), a.tally(&chan, &id));
 }
@@ -527,14 +533,16 @@ fn a_sound_reaches_everyone_and_only_the_right_people_change_the_board() {
     }
     // Absent au moment de l'ajout : il le demande en revenant.
     let ia = a.id();
-    a.st.contacts.get_mut(&c.id()).unwrap().online = false;
-    c.st.contacts.values_mut().for_each(|x| x.online = false);
+    a.st.contacts.get_mut(&c.id()).unwrap().set_online(false);
+    c.st.contacts.values_mut().for_each(|x| x.set_online(false));
     let two = add_sound(&mut a, &sid, SPRING).unwrap();
     pump(&mut [&mut a, &mut b, &mut c]);
     let audio = |c: &Pc| c.st.view_server(&sid).unwrap().sounds.into_iter().find(|s| s.id == two).unwrap().audio.is_some();
     assert!(!audio(&c));
-    a.st.on_connected(&c.id());
-    c.st.on_connected(&ia);
+    let via = a.st.main_of(&c.id());
+    a.st.on_connected(&c.id(), via);
+    let via = c.st.main_of(&ia);
+    c.st.on_connected(&ia, via);
     pump(&mut [&mut a, &mut b, &mut c]);
     assert!(audio(&c));
     for _ in 2..24 {

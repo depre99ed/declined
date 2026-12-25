@@ -2,7 +2,7 @@ English translation of [CRYPTO.md](../CRYPTO.md). The French original prevails.
 
 # Declined — encryption (`crates/declined-crypto`)
 
-Status: version 1.0.6, 2026-12-24. 67 tests pass (+ 1 slow test run separately, + the public cases in §15), `clippy -D warnings` is clean.
+Status: version 1.0.6, 2026-12-24. 73 tests pass (+ 1 slow test run separately, + the public cases in §15), `clippy -D warnings` is clean.
 **Never audited by a third party** (neither this code nor the two post-quantum building blocks it uses): see §12 and §13.
 
 ## API changes relative to the contract
@@ -87,7 +87,9 @@ Signature contexts: `app`, `app/<étiquette>`, `device-cert`, `prekey`, `device-
 - **Device** (`DeviceKeyPair`): iroh `node_id` (32) + device hybrid KEM key + signed KEM prekeys (the current one + 2 old ones kept after rotation).
 - **`DeviceCert`** (6420 bytes): `version(1) ‖ empreinte(32) ‖ node_id(32) ‖ KEM(1600) ‖ signature d'appareil(64) ‖ signature(4691)`, context `device-cert`. Binds the iroh network endpoint to the identity **in both directions**: the identity signs the device, and the device's iroh key (Ed25519) signs the identity and the KEM key. Without this second signature, someone could certify another person's device as their own. The network additionally checks that the QUIC connection really comes from this `node_id`.
 - **`PrekeyBundle`** (15 340 bytes): `version ‖ identité(2624) ‖ DeviceCert(6420) ‖ prekey_id(4) ‖ pré-clé(1600) ‖ signature(4691)`, context `prekey` over `version ‖ empreinte ‖ node_id ‖ prekey_id ‖ pré-clé`.
-- **`DeviceList`**: signed `(empreinte, version, date, certificats)` (`device-list`). Ready for multi-device; reject any version ≤ the last accepted one.
+- **Root** (`RootKeyPair`, since 1.1.0): a second hybrid signing pair, created when a device is first added, kept by the main device and in the backup file. It signs nothing but the device list.
+- **`DeviceList`**: `version(1) ‖ fingerprint(32) ‖ number(8) ‖ count(1) ‖ certificates ‖ signature`, signed by the **root** (context `device-list`, over the fingerprint, the number and `hash256("device-list/entry")` of each certificate, in order: the main device first). Five devices at most, no duplicates. Reject any number ≤ the last accepted one. Until 1.0.6 it was meant to be signed by the identity: shared with added devices, that key would have let a stolen phone put itself back on the list.
+- **Certifying a new device**: it sends a `CertRequest` (its public keys and its network key's consent); its secrets never leave it.
 - No one-time prekeys: without a server, nobody can guarantee that a prekey is handed out only once. Consequences and countermeasures in §4.4.
 
 ### Verification words
@@ -99,7 +101,21 @@ Signature contexts: `app`, `app/<étiquette>`, `device-cert`, `prekey`, `device-
 
 Why 10 words and a slow derivation: a man-in-the-middle attacker who knows both fingerprints in advance can search for two fake identities that give the same words on both sides (collision attack: square root of the space). With 8 words and a plain hash: ~2⁴⁴ attempts, a few core-years, within reach of a motivated adversary. With 10 words: ~2⁵⁵ attempts, each costing a 32 MiB Argon2id derivation: out of reach. Cost for the user: a few tens of milliseconds (order of magnitude, not precisely measured), once per friend.
 
-The device is part of the computation: if someone steals an identity and uses it from their own PC, the words displayed at the friend's are no longer the ones the real person sees. With identities alone, re-verification after a key change always succeeded. (Multi-device: plan for one comparison per device, or the signed device list.)
+The device is part of the computation: if someone steals an identity and uses it from their own PC, the words displayed at the friend's are no longer the ones the real person sees. With identities alone, re-verification after a key change always succeeded. Added devices are not part of the computation: the list signed by the root is what authorises them.
+
+### Adding a device (`link`)
+
+No new building block: an ordinary session (§4) between two **throw-away** identities.
+
+```
+QR    = "DCLA" ‖ base32(version ‖ throw-away identity fingerprint ‖ ephemeral node_id ‖ secret(32) ‖ expiry ‖ addresses ‖ checksum)
+AD    = kdf("link/ad", secret, [QR contents])            # associated data of EVERY message
+words = 3 × 11 bits of hash256("words/link"; secret ; PC fingerprint ; phone fingerprint ; handshake_id)
+```
+
+- The phone checks that the keys it receives match the QR fingerprint: nobody can answer in place of the screen. Without the secret no message opens, and the code is not used up.
+- The PC accepts **one** first message, before expiry. Someone who photographed the QR code may arrive first, but the real phone then shows no words, and the person refuses. Three words (33 bits) are enough because there is a single attempt and the thief has no words to imitate (the real phone has no session).
+- Safety therefore rests on one gesture: looking at the other screen. The interface asks for it before anything is sent.
 
 The list (`wordlist.rs`) is the one from `bitcoin/bips` (BIP-0039, MIT license), checked by its SHA-256 in the tests. It is in decomposed Unicode (NFKD: "é" = `e` + combining accent): the interface can display it as is; for any text comparison, normalize.
 
@@ -269,6 +285,7 @@ code    = "dcl1" ‖ base32-minuscule(contenu ‖ somme(4))     somme = hash256(
 - `verify_bundle`: the retrieved key bundle must be valid **and** match the code's fingerprint and `node_id`.
 - `request_proof(demandeur)` = `kdf("invite/proof", secret, [empreinte_invitant ; empreinte_demandeur ; hash256(contenu)])`: proves possession of the code, bound to the requester's identity (cannot be copied by someone else) and to the code's conditions.
 - `kdf::derive(label, ikm)`, `kdf::mac(clé, label, msg)` (HKDF-SHA-512, labels `ext/…`), `secretbox::seal/open` (XChaCha20-Poly1305, random nonce, key derived per label), `random_id()`, `ct_eq`.
+- `work`: proof of work for a relay open to everyone. `défi = kdf::mac(relay secret, "public-work", relay ‖ device ‖ time ‖ bits)`. Answer: a `nonce` such that `Argon2id(nonce, salt = défi, 16 MiB, t = 1)` starts with `bits` zeros, then a seal such that `hash256("work/seal"; défi ‖ nonce ‖ seal)` starts with 16 zeros. The seal is checked in 0.4 µs, before Argon2id (12 ms). It is not a secret, only a cost.
 
 ---
 
@@ -306,7 +323,7 @@ Known-answer vectors verified in our tests: Ed25519 (RFC 8032 §7.1), X25519 (RF
 8. **Groups**: no post-compromise security within an epoch; no transferable proof of authorship; a malicious sender can send different content to different members (as in any sender-key system).
 9. **Metadata in headers**: epoch and message numbers, size to within the padding step (1, 4, 16, 64 KiB, then steps of 32 KiB), number of recipients of a group message are in cleartext under the iroh transport (itself encrypted) and in the mailbox (to be wrapped with `secretbox`).
 10. **Clock**: leases and expiry dates depend on the local time supplied by the caller.
-11. **Multi-device**: formats ready (`DeviceCert`, `DeviceList`), synchronization between devices not designed.
+11. **Several devices**: the identity key is shared. A device stolen while unlocked can sign server operations in its owner's name, which an accomplice would relay, and can fool new contacts. What tells the main device from someone who stole the identity key is its network key, Ed25519 only: a thief who **also** had a quantum computer could get a false root pinned by a friend who has none yet.
 12. **Publishing key** kept on a connected PC, without dedicated hardware (§10); remote attestation impossible (§10).
 13. `Invite::encode()` panics if there are more than 4 relays or a URL > 255 bytes (`try_encode` for free-form input).
 
@@ -326,6 +343,13 @@ Known-answer vectors verified in our tests: Ed25519 (RFC 8032 §7.1), X25519 (RF
 | **Return to an old epoch** | Receivers accept only their exact epoch; new epochs are random (nothing can be deduced from an old one). Left to declined-core: never reinstall an older receiver, keep the group's epoch in a signed state. |
 | **Interception of an invitation** | Three barriers: (1) the key bundle must match the code's fingerprint (a network intermediary cannot substitute their own keys); (2) if the attacker replaces the whole code with their own, the **verification words** differ — a mandatory step before the friend request; (3) if they use the real code before the invitee: the proof is bound to *their* identity, the inviter sees a request from a stranger whose words match nobody's, and the legitimate invitee finds the code "already used". The code must still be treated as a secret. |
 | **Identity misbinding** (making Bob believe he is talking to Carol when it is Alice) | The signed transcript contains Bob's identity and device; the signature contains Alice's fingerprint and her device certificate; `AD_session` binds all messages to this transcript. |
+| **Getting back on the device list** with the identity key | The list is signed by the root, which a removed device never had. Tested: list signed by another root, by the identity, edited, reordered, older. |
+| **Taking the main device's place** by copying the real root and list (both public) next to a stolen certificate | Refused: the device is checked before the root. Nothing is stored, no order is followed. Found by a review, tested. |
+| **Silencing someone** with a wipe order dated far ahead | A date more than ten minutes ahead counts as "now". Tested. |
+| **Blocking a removal** with a card carrying a huge revision | Once the root is pinned, the card is believed only from the main device itself, and the list has its own number, under the root signature. Tested. |
+| **Having a false root approved through the words** (which do not cover it) | The card carrying it is refused and never stored; re-verifying keeps the real one. Tested. |
+| **Photographing the QR code** | One device accepted, different words, confirmation on the PC before anything is sent. Tested. |
+| **A session in two copies** (new device, backup file) | Neither contains one. Tested by searching the new device's vault for the secrets. |
 | **Booby-trapped public keys** | Low-order X25519 points rejected, ML-KEM keys validated, weak Ed25519 keys rejected by `verify_strict`. |
 | **Denial of service through fake messages** | Bounded cost: ≤ 2000 derivations per fake message in a session (nothing is kept); in a group the tag is checked before any work; in a call no state is created before a valid frame; Argon2 parameters bounded. |
 | **Widening a signed order** | Scope, recipient, date and identifiers are covered by the signature (lease, revocation, wipe). Tested. |

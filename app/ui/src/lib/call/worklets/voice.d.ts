@@ -1,4 +1,4 @@
-export type VoiceMode = "off" | "low" | "high" | "neutral";
+export type VoiceMode = "off" | "very_low" | "low" | "high" | "very_high" | "report";
 /** Retard ajouté, en échantillons à 48 kHz. */
 export const VOICE_LATENCY: number;
 export class VoiceShift {

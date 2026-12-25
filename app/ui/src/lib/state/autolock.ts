@@ -3,12 +3,15 @@
 // Un appel en cours suspend le compte à rebours. Un fichier en route retarde seulement le verrouillage,
 // de deux heures au plus : personne ne peut garder l'appli ouverte en envoyant un fichier au ralenti.
 import { core } from "./core.svelte";
+import { isPhone } from "../util/platform";
 
 const TRANSFER_MAX = 2 * 3_600_000;
 
 export function startAutoLock(): () => void {
   let last = Date.now();
   const touch = () => (last = Date.now());
+  // Clavier virtuel : Android ne voit pas ces frappes comme des gestes sur l'appli.
+  if (isPhone) document.addEventListener("input", touch, { capture: true, passive: true });
   // Au réveil de l'ordinateur, le premier tic voit l'écart réel et verrouille aussitôt.
   const timer = setInterval(async () => {
     const minutes = core.settings?.autoLockMinutes ?? 0;
@@ -21,8 +24,11 @@ export function startAutoLock(): () => void {
     if (moving && idle < TRANSFER_MAX) return;
     if (idle >= minutes * 60_000) {
       touch();
-      core.backend.lock().catch(() => {});
+      (isPhone ? core.backend.softLock() : core.backend.lock()).catch(() => {});
     }
   }, 5000);
-  return () => clearInterval(timer);
+  return () => {
+    clearInterval(timer);
+    document.removeEventListener("input", touch, { capture: true });
+  };
 }

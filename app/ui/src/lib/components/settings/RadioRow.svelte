@@ -18,6 +18,28 @@
 </div>
 
 <style>
+  /* Téléphone : rond de 24 px à droite. */
+  :global([data-mobile]) .group {
+    gap: 0;
+  }
+  :global([data-mobile]) label {
+    flex-direction: row-reverse;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 52px;
+    padding: 6px 0;
+  }
+  :global([data-mobile]) .dot {
+    width: 24px;
+    height: 24px;
+  }
+  :global([data-mobile]) .txt {
+    gap: 2px;
+  }
+  :global([data-mobile]) .t {
+    font-size: var(--fs-12);
+    line-height: calc(16px * var(--font-scale));
+  }
   .group {
     display: flex;
     flex-direction: column;
@@ -48,6 +70,9 @@
   input:checked + .dot {
     border: 6px solid var(--accent);
     background: var(--white);
+  }
+  :global([data-mobile]) input:checked + .dot {
+    border-width: 8px;
   }
   input:focus-visible + .dot {
     outline: 2px solid var(--accent);

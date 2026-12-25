@@ -1,5 +1,6 @@
 <!-- Données et confidentialité : mode fantôme et préréglage, puis chaque option à sa place unique (privacyOptions.ts). -->
 <script lang="ts">
+  import { vp } from "../../state/viewport.svelte";
   import { core } from "../../state/core.svelte";
   import { onboarding } from "../../state/onboarding.svelte";
   import { ui } from "../../state/ui.svelte";
@@ -59,7 +60,7 @@
         <Row label="Verrouiller maintenant" center>
           {#snippet control()}<Button variant="secondary" size="lg" onclick={() => core.backend.lock()}>Verrouiller</Button>{/snippet}
         </Row>
-        <Row label="Mot de passe de contrainte, clé USB, conversations cachées" center>
+        <Row label={vp.mobile ? "Mot de passe de contrainte, conversations cachées" : "Mot de passe de contrainte, clé USB, conversations cachées"} center>
           {#snippet control()}<Button variant="secondary" size="lg" onclick={() => goto("security", "contrainte")}>Ouvrir Sécurité</Button>{/snippet}
         </Row>
       {/if}

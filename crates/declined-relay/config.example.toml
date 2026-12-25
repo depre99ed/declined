@@ -67,6 +67,29 @@ domain = "monrelais.duckdns.org"
 # relay_client_rx_kib_per_second = 8192
 # transfer_idle_secs = 60
 
+# Relais ouvert aux inconnus, par Tor seulement (docs/RELAY.md, « Ouvrir mon relais à tous »). Éteint par défaut.
+# Tout ce qui suit est EN PLUS de [limits], qui reste réservé à toi et à tes amis.
+# Sans redémarrer : declined-relay public on | off | status
+[public]
+# enabled = false
+# Leur propre adresse, donnée par un SECOND programme Tor. Jamais celle de tes amis.
+# onion = "….onion"
+# Où le relais attend ce second Tor : une prise dans un dossier à part, que l'autre Tor ne voit pas,
+# socket = "/chemin/porte-public/public.sock"
+# ou une adresse, si les deux ne partagent pas de dossier (conteneurs).
+# bind = "127.0.0.1:8081"
+# max_mailboxes = 1000
+# disk_mib = 10240                  # pour toutes les boîtes publiques ensemble
+# mailbox_mib = 40
+# file_mib = 25
+# days = 7                          # durée de vie max d'un message
+# idle_days = 30                    # boîte jamais rouverte pendant ce temps : effacée
+# deposits_per_minute = 30          # par boîte
+# kib_per_second = 512              # par personne
+# total_kib_per_second = 2048       # pour tout le public, montant et descendant ; huit fois moins quand tes amis en ont besoin
+# connections = 300                 # en même temps, pour tout le public
+# work_bits = 7                     # calcul demandé pour une boîte ; +1 = deux fois plus long
+
 # Appareils autorisés à créer une boîte SANS code d'appairage (facultatif).
 # [[owners]]
 # node_id = "identifiant iroh de l'appareil"

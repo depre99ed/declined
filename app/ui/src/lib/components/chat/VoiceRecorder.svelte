@@ -4,6 +4,7 @@
   Rien n'est écrit sur le disque : la réécoute passe par la mémoire, jamais par un fichier temporaire.
 -->
 <script lang="ts">
+  import { vp } from "../../state/viewport.svelte";
   import { onMount } from "svelte";
   import { core, errorText } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
@@ -100,7 +101,7 @@
     if (!document.hidden) return;
     if (phase === "opening") onclose();
     else if (phase === "recording") {
-      ui.toast("info", "L'enregistrement s'est arrêté : la fenêtre n'était plus visible. Tu peux encore l'envoyer.");
+      ui.toast("info", vp.mobile ? "L'enregistrement s'est arrêté : Declined n'était plus à l'écran. Tu peux encore l'envoyer." : "L'enregistrement s'est arrêté : la fenêtre n'était plus visible. Tu peux encore l'envoyer.");
       void stop();
     }
   }

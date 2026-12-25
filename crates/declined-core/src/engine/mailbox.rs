@@ -12,10 +12,11 @@ use declined_relay::client::{Deposit, MailboxClient};
 use declined_relay::common::{net_report_config, new_blob_id, token_hash, MailboxAddr, PairingTicket};
 use iroh::{Endpoint, EndpointId, RelayMap, RelayMode};
 
+use super::devices::{device_addr, uid_of};
 use super::files::MAILBOX_FILE_LIMIT;
 use super::social::LATER;
 use super::state::*;
-use super::Engine;
+use super::{community, Engine};
 use crate::model::*;
 use crate::net::{self, Net, NetOptions, RelayDesc};
 
@@ -23,6 +24,8 @@ const ENVELOPE: &str = "mailbox-envelope";
 const ENVELOPE_MAX: usize = 3 << 20;
 /// Une clé jetable sert dix minutes, puis on en change.
 const DEPOSITOR_LIFE: Duration = Duration::from_secs(600);
+/// Relève au repos, en secondes. Un message envoyé pendant que je suis relié arrive en direct, sans attendre.
+const MAILBOX_REST: u64 = 300;
 const TOKEN_QUOTA: u64 = 2 << 30;
 const TOR_ONLY: &str = "Ce relais n'est joignable que par Tor : active d'abord Tor dans les paramètres.";
 
@@ -112,12 +115,18 @@ impl Engine {
     /// au lieu d'attendre la fin des délais.
     pub async fn network_ready(&self) {
         self.net().endpoint().network_change().await;
+        self.community_again();
         self.look_again();
     }
 
     /// Accès à mes relais pour une identité séparée : un jeton à elle, sinon il la relierait à moi.
     pub async fn relays_for_persona(&self) -> Res<Vec<RelayRec>> {
         let mut out = self.st.lock().await.relays.clone();
+        // La boîte de la communauté est à mon nom : elle relierait cette identité à moi.
+        if !out.is_empty() && out.iter().all(|r| r.is_community()) {
+            return Err("Le relais de la communauté ne sert pas aux identités séparées : pour créer un serveur sous une autre identité, il faut un relais à toi ou prêté par un ami.".into());
+        }
+        out.retain(|r| !r.is_community());
         for r in out.iter_mut().filter(|r| r.mailbox.is_some()) {
             let fresh = async {
                 let (c, mailbox) = self.owner_client().await?;
@@ -167,7 +176,7 @@ impl Engine {
             return Ok(view_relay(r, None, None));
         }
         let same = |r: &RelayRec| RelayDesc::parse(&r.desc).is_some_and(|x| x.same(&desc(String::new())));
-        if self.st.lock().await.relays.iter().filter(|r| !same(r)).count() >= 3 {
+        if self.st.lock().await.relays.iter().filter(|r| !same(r) && !r.is_community()).count() >= 3 {
             return Err("Trois relais au maximum : retires-en un d'abord.".into());
         }
         // Avant d'avoir le vrai jeton, le code d'appairage ouvre le relais. Une boîte prêtée arrive sur un relais
@@ -215,35 +224,49 @@ impl Engine {
             .ok_or_else(|| Fail::from(if expired { "Cette ligne a expiré ou a déjà servi. Relance la commande d'appairage et colle la nouvelle ligne." } else if self.tor() { "Pas de réponse du relais à travers Tor. Ta ligne n'a pas servi : vérifie que le relais est allumé, puis réessaie dans une minute." } else { "Pas de réponse du relais. Vérifie son adresse et le port 443." }))?
             .map_err(|x| Fail(format!("Le relais a refusé l'appairage ({x}). Le code ne sert qu'une fois : relance la commande d'appairage.")))?;
         let desc = desc(declined_relay::common::relay_token_to_auth_string(&p.relay_token));
+        // Une vraie boîte à moi ou prêtée : celle de la communauté a fini de servir.
+        let replaced = self.leave_community().await?;
         if temp.is_none() {
             self.net().insert_relay(&desc).await;
         }
-        let mut st = self.st.lock().await;
-        if lent && st.relays.iter().any(|r| r.mailbox.is_some()) {
+        if lent && self.st.lock().await.relays.iter().any(|r| r.mailbox.is_some()) {
             // J'ai relié mon propre relais pendant ce temps : il passe avant ce qu'on me prête.
             return Err("boîte déjà là".into());
         }
-        let d = desc.to_string();
-        st.relays.retain(|r| RelayDesc::parse(&r.desc).is_none_or(|x| !x.same(&desc)));
-        // Une seule boîte aux lettres : la plus récente.
-        for r in &mut st.relays {
-            r.mailbox = None;
-        }
-        st.store.put("no_gift", &false)?;
-        let label = if label.trim().is_empty() { "Mon relais".to_string() } else { label.trim().chars().take(40).collect() };
-        st.relays.insert(0, RelayRec { desc: d.clone(), label, mailbox: Some(MyMailbox { relay: d, node: *t.mailbox_node.as_bytes(), mailbox: p.mailbox, lent }) });
-        st.store.put("relays", &st.relays)?;
-        st.direct.clear();
-        st.refresh_card()?;
-        for u in st.everyone() {
-            st.share_mailbox(&u);
-        }
-        let v = view_relay(&st.relays[0], None, None);
-        drop(st);
-        *self.owner.lock().await = None;
-        if temp.is_some() {
+        let label: String = label.trim().chars().take(40).collect();
+        let label = if label.is_empty() || label == community::LABEL { "Mon relais".to_string() } else { label };
+        self.st.lock().await.store.put("no_gift", &false)?;
+        let v = self.adopt_box(&desc, label, *t.mailbox_node.as_bytes(), p.mailbox, lent).await?;
+        if temp.is_some() || replaced {
             self.renew_net().await?;
         }
+        Ok(v)
+    }
+
+    /// Enregistre ma nouvelle boîte et la donne à mes contacts. Une seule à la fois : la plus récente.
+    pub(crate) async fn adopt_box(&self, desc: &RelayDesc, label: String, node: [u8; 32], mailbox: [u8; 32], lent: bool) -> Res<RelayConfig> {
+        let v = {
+            let mut st = self.st.lock().await;
+            // La demande a pris du temps : entre-temps, la personne a pu relier son propre relais, ou changer d'avis.
+            if label == community::LABEL && (st.has_own_mailbox() || !st.settings.community_relay) {
+                return Err("boîte de la communauté devenue inutile".into());
+            }
+            let d = desc.to_string();
+            st.relays.retain(|r| RelayDesc::parse(&r.desc).is_none_or(|x| !x.same(desc)));
+            for r in &mut st.relays {
+                r.mailbox = None;
+            }
+            st.relays.insert(0, RelayRec { desc: d.clone(), label, mailbox: Some(MyMailbox { relay: d, node, mailbox, lent }) });
+            st.store.put("relays", &st.relays)?;
+            st.direct.clear();
+            st.refresh_card()?;
+            for u in st.everyone() {
+                st.share_mailbox(&u);
+            }
+            st.share_own_mailboxes();
+            view_relay(&st.relays[0], None, None)
+        };
+        *self.owner.lock().await = None;
         Ok(v)
     }
 
@@ -285,6 +308,7 @@ impl Engine {
             for u in st.everyone() {
                 st.share_mailbox(&u);
             }
+            st.share_own_mailboxes();
         }
         *self.owner.lock().await = None;
         self.renew_net().await?;
@@ -296,7 +320,8 @@ impl Engine {
     async fn follow_relays(self: &Arc<Self>) {
         let (mine, giver) = {
             let st = self.st.lock().await;
-            let only = |r: &&RelayRec| RelayDesc::parse(&r.desc).is_some_and(|d| d.tor_only());
+            // Celui de la communauté n'a que son adresse Tor, et n'en donnera jamais d'autre.
+            let only = |r: &&RelayRec| !r.is_community() && RelayDesc::parse(&r.desc).is_some_and(|d| d.tor_only());
             let Some(r) = st.relays.iter().find(only) else { return };
             (r.clone(), st.store.get::<(String, Uid)>("relay_from").ok().flatten())
         };
@@ -342,12 +367,7 @@ impl Engine {
         st.store.put("relays", &st.relays)?;
         st.refresh_card()?;
         if is_mine {
-            for u in st.everyone() {
-                if let Some(c) = st.contacts.get_mut(&u) {
-                    c.rec.my_token = None;
-                }
-                st.share_mailbox(&u);
-            }
+            st.renew_all_tokens();
         }
         drop(st);
         for d in gone {
@@ -440,7 +460,7 @@ impl Engine {
 
     /// Dépose la file d'attente d'une personne absente dans sa boîte aux lettres.
     pub async fn deposit(self: &Arc<Self>, uid: &str) -> Res<()> {
-        let mb = self.st.lock().await.contacts.get(uid).and_then(|c| c.rec.mailbox.clone());
+        let mb = self.st.lock().await.dest(uid).and_then(|d| d.mailbox);
         let Some(mb) = mb else { return Err("absent, sans boîte aux lettres".into()) };
         let gate = format!("mb:{uid}");
         if self.in_backoff(&gate) {
@@ -497,14 +517,15 @@ impl Engine {
             let list = st.store.list_records::<i64>("file_out").unwrap_or_default();
             list.into_iter()
                 .filter_map(|(k, at)| {
-                    let c = st.contacts.get(k.split_once('/')?.0);
+                    let key = k.split_once('/')?.0;
+                    let d = st.dest(key);
                     // Revenue en ligne, elle prend le fichier chez moi directement.
-                    let over = at < now_ms() - 14 * 86_400_000 || c.is_none_or(|c| c.online);
+                    let over = at < now_ms() - 14 * 86_400_000 || d.is_none() || st.is_up(key);
                     if over {
                         let _ = st.store.delete_record("file_out", &k);
                         return None;
                     }
-                    Some((k, c?.rec.mailbox.clone()?))
+                    Some((k, d?.mailbox?))
                 })
                 .collect()
         };
@@ -537,14 +558,23 @@ impl Engine {
             let st = self.st.lock().await;
             (st.settings.disguise_files, st.file(id).filter(|r| r.complete() && r.size <= MAILBOX_FILE_LIMIT.min((st.settings.offline_file_max_mb as u64) << 20)))
         };
+        // Écrit sur un autre de mes appareils, et pas encore arrivé ici : plus tard.
+        if rec.is_none() && self.st.lock().await.awaits_own_file(id) {
+            return Err("pas encore reçu".into());
+        }
         // Supprimé, ou trop gros pour la boîte aux lettres : il se transmettra en direct.
         let Some(rec) = rec else { return Ok(()) };
         let (total, reader) = self.sealed_reader(id, rec, pad);
         let blob = new_blob_id();
         let c = self.depositor(mb).await?;
         let d = Deposit { mailbox: mb.mailbox_id, token: deposit_token(&mb.secret), blob, total_len: total, offset: 0, ttl_secs: 0 };
-        c.deposit(&d, reader).await.map_err(e)?;
+        let sent = c.deposit(&d, reader).await;
         c.close();
+        match sent {
+            // Sa boîte ne prend pas les fichiers de cette taille : il se transmettra en direct.
+            Err(x) if x.code() == Some(ErrorCode::TooLarge) => return Ok(()),
+            r => r.map_err(e)?,
+        };
         let mut st = self.st.lock().await;
         st.enqueue(uid, &AppPayload::FileInMailbox { file: id.into(), blob, size: total }, true, None);
         Ok(())
@@ -557,7 +587,7 @@ impl Engine {
         let mut renewed: Option<Instant> = None;
         let mut followed = Instant::now();
         loop {
-            tokio::time::sleep(Duration::from_secs(wait)).await;
+            self.pause(Duration::from_secs(wait), Duration::from_secs(wait.max(MAILBOX_REST))).await;
             // Mon relais refuse un jeton d'avant, gardé par la liaison : un réseau neuf présente le bon.
             if self.net().relay_denied() && renewed.is_none_or(|t| t.elapsed() > Duration::from_secs(600)) {
                 renewed = Some(Instant::now());
@@ -569,6 +599,7 @@ impl Engine {
                 self.follow_relays().await;
                 followed = Instant::now();
             }
+            self.community_step().await;
             let gift = self.st.lock().await.gift.take();
             if let Some((from, ticket)) = gift {
                 self.accept_gift(&from, &ticket).await;
@@ -596,8 +627,12 @@ impl Engine {
 
     /// Une boîte sur le relais de quelqu'un que je connais : mes messages m'y attendront quand mon PC est éteint.
     async fn accept_gift(self: &Arc<Self>, from: &str, ticket: &str) {
-        let name = self.st.lock().await.name_of(from);
-        match self.pair_relay(ticket, &format!("Relais de {name}"), true).await {
+        let (name, mine) = {
+            let st = self.st.lock().await;
+            (st.name_of(from), from == st.me)
+        };
+        match self.pair_relay(ticket, &if mine { "Relais de mon compte".into() } else { format!("Relais de {name}") }, true).await {
+            Ok(_) if mine => {}
             Ok(_) => self.st.lock().await.toast("info", format!("{name} te prête son relais : tes messages t'y attendront, chiffrés, quand ton PC est éteint. Tu peux le retirer dans les paramètres.")),
             Err(x) => tracing::info!("boîte offerte : {x}"),
         }
@@ -608,15 +643,17 @@ impl Engine {
     async fn mailbox_gone(&self, mailbox: [u8; 32]) -> Res<()> {
         *self.owner.lock().await = None;
         let mut st = self.st.lock().await;
+        let community = st.relays.iter().any(|r| r.is_community() && r.mailbox.as_ref().is_some_and(|m| m.mailbox == mailbox));
         for r in st.relays.iter_mut().filter(|r| r.mailbox.as_ref().is_some_and(|m| m.mailbox == mailbox)) {
             r.mailbox = None;
         }
+        // Son jeton n'ouvre plus rien : une nouvelle boîte sera demandée.
+        st.relays.retain(|r| !r.is_community());
         st.store.put("relays", &st.relays)?;
-        for u in st.everyone() {
-            if let Some(c) = st.contacts.get_mut(&u) {
-                c.rec.my_token = None;
-            }
-            st.share_mailbox(&u);
+        st.renew_all_tokens();
+        if community {
+            st.toast("info", "Le relais de la communauté a effacé ta boîte aux lettres, restée trop longtemps inutilisée. Declined en demande une autre.");
+            return Ok(());
         }
         st.toast("warning", "Ta boîte aux lettres n'existe plus sur le relais. En attendant une autre, tes amis et toi devez être en ligne en même temps.");
         Ok(())
@@ -629,14 +666,20 @@ impl Engine {
         let (offer, evict, mine) = {
             let st = self.st.lock().await;
             let on = st.settings.share_relay && !st.persona;
-            let offer: Vec<(Uid, [u8; 32])> = st
-                .contacts
-                .iter()
-                .filter(|(u, c)| on && c.online && !c.transient && c.rec.mailbox.is_none() && st.gifts.get(*u).is_none_or(|g| g.0 < now_ms() - AGAIN) && st.shares_relay_with(u))
-                .map(|(u, c)| (u.clone(), c.node))
+            // Une boîte de la communauté cède la place à celle d'un ami, ou à celle de mon propre relais.
+            let open = community::relay(&self.dir).map(|r| r.onion);
+            let needs = |m: &Option<MailboxAddress>| m.as_ref().is_none_or(|m| open.as_ref().is_some_and(|o| RelayDesc::parse(&m.relay).is_some_and(|d| d.url.host_str() == Some(o))));
+            // Chacun de leurs appareils a sa boîte ; les miens aussi, même si je ne prête mon relais à personne.
+            let people = st.contacts.iter().filter(|(u, c)| on && c.online && !c.transient && st.shares_relay_with(u)).flat_map(|(u, _)| st.queues(u));
+            let own = st.other_nodes().into_iter().filter(|_| st.is_main()).map(|n| device_addr(&st.me, &n));
+            let offer: Vec<(Uid, [u8; 32])> = own
+                .chain(people)
+                .filter(|k| st.is_up(k) && st.gifts.get(k).is_none_or(|g| g.0 < now_ms() - AGAIN))
+                .filter_map(|k| st.dest(&k).filter(|d| needs(&d.mailbox)).map(|d| (k, d.node)))
                 .take(10)
                 .collect();
-            let evict: Vec<(Uid, [u8; 32])> = st.gifts.iter().filter(|(u, _)| !on || !st.shares_relay_with(u)).map(|(u, g)| (u.clone(), g.1)).collect();
+            let keep = |k: &str| if uid_of(k) == st.me { st.dest(k).is_some() } else { on && st.shares_relay_with(uid_of(k)) && st.dest(k).is_some() };
+            let evict: Vec<(Uid, [u8; 32])> = st.gifts.iter().filter(|(u, _)| !keep(u)).map(|(u, g)| (u.clone(), g.1)).collect();
             (offer, evict, st.relays.iter().find_map(|r| r.mailbox.clone()))
         };
         for (u, node) in evict {
@@ -646,7 +689,8 @@ impl Engine {
                 let _ = st.store.put("gifts", &st.gifts);
             }
         }
-        let Some(m) = mine.filter(|_| !offer.is_empty()) else { return };
+        // Une boîte prêtée, ou de la communauté, ne se prête pas.
+        let Some(m) = mine.filter(|m| !offer.is_empty() && !m.lent) else { return };
         let (Some(d), Ok(service)) = (RelayDesc::parse(&m.relay), EndpointId::from_bytes(&m.node)) else { return };
         for (u, node) in offer {
             // Refusé : cette boîte est elle-même prêtée par quelqu'un.
@@ -655,7 +699,11 @@ impl Engine {
             let mut st = self.st.lock().await;
             st.gifts.insert(u.clone(), (now_ms(), node));
             let _ = st.store.put("gifts", &st.gifts);
-            st.enqueue(&u, &AppPayload::RelayGift(ticket.to_string()), false, None);
+            if uid_of(&u) == st.me {
+                st.tell(&node, &declined_proto::account::OwnMsg::Gift(ticket.to_string()), false);
+            } else {
+                st.enqueue(&device_addr(uid_of(&u), &node), &AppPayload::RelayGift(ticket.to_string()), false, None);
+            }
         }
     }
 
@@ -686,7 +734,7 @@ impl Engine {
                 }
                 let owner = {
                     let st = self.st.lock().await;
-                    st.contacts.iter().find_map(|(u, c)| c.rec.my_token.filter(|t| token_hash(&deposit_token(t)) == b.token_hash).map(|t| (u.clone(), t)))
+                    st.tokens().into_iter().find(|(_, t)| token_hash(&deposit_token(t)) == b.token_hash)
                 };
                 let Some((owner, token)) = owner else {
                     // Jeton d'une personne retirée : on jette sans lire.
@@ -731,11 +779,12 @@ impl Engine {
         }
     }
 
-    /// `owner` : la personne à qui j'avais donné ce jeton. Elle ne peut déposer qu'en son nom.
+    /// `owner` : l'appareil à qui j'avais donné ce jeton. Il ne peut déposer qu'en son nom : un téléphone
+    /// volé ne se fait pas passer ici pour l'appareil principal.
     /// Rend `false` si ce PC n'a pas pu l'enregistrer : le relais doit le garder.
     async fn take_envelope(&self, owner: &str, env: Envelope, at: i64) -> bool {
         let mut st = self.st.lock().await;
-        if st.contacts.get(owner).is_none_or(|c| c.node != env.from_node) {
+        if st.dest(owner).is_none_or(|d| d.node != env.from_node) {
             tracing::warn!("dépôt au nom d'un autre appareil : ignoré");
             return true;
         }
@@ -763,32 +812,41 @@ impl Engine {
             // On ouvre une session neuve à côté des autres (sans rien jeter), et on n'accuse pas
             // réception : l'expéditeur renverra ce qui manque.
             if st.open_session(owner).is_ok() {
-                if let Some(c) = st.contacts.get_mut(owner) {
-                    c.rec.sent_rev = 0;
-                }
-                st.greet(owner);
+                let uid = uid_of(owner).to_string();
+                st.regreet(&uid, &env.from_node);
+                st.greet(&uid);
             }
             return true;
         }
         let _ = st.store.put_record("envelope", &id, &now_ms());
         if env.wants_ack {
-            st.enqueue(owner, &AppPayload::EnvelopeAck(vec![env.id]), true, None);
+            let to = device_addr(uid_of(owner), &env.from_node);
+            st.enqueue(&to, &AppPayload::EnvelopeAck(vec![env.id]), true, None);
         }
         true
     }
 
     /// Aligne les jetons connus du relais sur mes contacts actuels.
     async fn declare_tokens(&self, c: &MailboxClient, mailbox: [u8; 32]) -> Res<()> {
-        let want: HashSet<[u8; 32]> = {
+        // Mes appareils, puis mes amis d'abord : une petite boîte n'accepte pas forcément tout le monde.
+        let want: Vec<[u8; 32]> = {
             let st = self.st.lock().await;
-            st.everyone().iter().filter_map(|u| st.contacts.get(u)).filter_map(|c| c.rec.my_token).map(|t| token_hash(&deposit_token(&t))).collect()
+            let near: HashSet<Uid> = st.everyone().into_iter().chain([st.me.clone()]).collect();
+            let mut all: Vec<_> = st.tokens().into_iter().filter(|(k, _)| near.contains(uid_of(k))).collect();
+            all.sort_by_key(|(k, _)| uid_of(k) != st.me && st.contacts.get(uid_of(k)).is_none_or(|c| c.rec.rel != Relationship::Friend));
+            all.iter().map(|(_, t)| token_hash(&deposit_token(t))).collect()
         };
         let have: HashSet<[u8; 32]> = c.list_tokens(mailbox).await.map_err(e)?.into_iter().map(|t| t.token_hash).collect();
-        for h in want.difference(&have) {
-            c.register_token(mailbox, *h, TokenPolicy { quota_bytes: TOKEN_QUOTA, expires_at: None }).await.map_err(e)?;
-        }
-        for h in have.difference(&want) {
+        // Les anciens d'abord : ils libèrent leur place.
+        for h in have.iter().filter(|h| !want.contains(h)) {
             c.revoke_token(mailbox, *h, true).await.map_err(e)?;
+        }
+        for h in want.iter().filter(|h| !have.contains(*h)) {
+            match c.register_token(mailbox, *h, TokenPolicy { quota_bytes: TOKEN_QUOTA, expires_at: None }).await {
+                // Plus de contacts que la boîte n'en accepte : les autres écriront quand je serai en ligne.
+                Err(x) if x.code() == Some(ErrorCode::QuotaExceeded) => break,
+                r => r.map_err(e)?,
+            }
         }
         Ok(())
     }
@@ -804,6 +862,13 @@ pub fn url_of(desc: &str) -> String {
 }
 
 impl State {
+    /// Jetons de dépôt donnés : (appareil, secret).
+    fn tokens(&self) -> Vec<(String, [u8; 32])> {
+        let own = self.account.iter().flat_map(|a| &a.others).filter_map(|d| Some((device_addr(&self.me, &d.node), d.my_token?)));
+        let people = self.contacts.iter().flat_map(|(u, c)| c.rec.my_token.map(|t| (u.clone(), t)).into_iter().chain(c.peer.devices.iter().filter_map(|d| Some((device_addr(u, &d.node), d.my_token?)))));
+        people.chain(own).collect()
+    }
+
     /// Mes relais tels qu'ils sont enregistrés, sans rien demander au réseau.
     pub fn relay_list(&self) -> Vec<RelayConfig> {
         self.relays.iter().map(|r| view_relay(r, None, None)).collect()
@@ -811,5 +876,5 @@ impl State {
 }
 
 fn view_relay(r: &RelayRec, online: Option<bool>, mailbox: Option<MailboxUsage>) -> RelayConfig {
-    RelayConfig { url: url_of(&r.desc), label: r.label.clone(), is_mine: r.mailbox.is_some(), online, mailbox }
+    RelayConfig { url: url_of(&r.desc), label: r.label.clone(), is_mine: r.mailbox.is_some(), community: r.is_community(), online, mailbox }
 }

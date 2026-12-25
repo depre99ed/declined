@@ -5,9 +5,11 @@ use declined_proto::wire::*;
 use declined_proto::{decode, encode};
 
 use super::chat::PastStates;
+use super::devices::{device_addr, Shown};
 use super::state::*;
 use crate::ids;
 use crate::model::*;
+use crate::net::NodeId;
 use crate::server_state::ServerOpKind;
 
 /// Refus temporaire : l'expéditeur garde son message.
@@ -26,10 +28,6 @@ pub fn refusal(r: &InviteResult) -> &'static str {
 /// Ordre des états sur le réseau.
 const STATUS: [Status; 5] = [Status::Online, Status::Idle, Status::Dnd, Status::Invisible, Status::Offline];
 
-/// Cette personne ne sait pas encore où me laisser des messages.
-fn c_needs_mailbox(st: &State, uid: &str) -> bool {
-    st.relays.iter().any(|r| r.mailbox.is_some()) && st.contacts.get(uid).is_some_and(|c| !c.transient && c.rec.my_token.is_none())
-}
 
 impl State {
     // ------------------------------------------------------------ invitations
@@ -133,6 +131,12 @@ impl State {
         self.enqueue(uid, p, true, None);
     }
 
+    /// À l'appareil qui a fait le code : les autres appareils de cette personne ne le connaissent pas.
+    pub fn enqueue_inviter(&mut self, uid: &str, i: &Invite, p: &AppPayload) {
+        let to = if self.contacts.get(uid).is_some_and(|c| c.has_device(&i.node_id)) { device_addr(uid, &i.node_id) } else { uid.into() };
+        self.enqueue(&to, p, true, None);
+    }
+
     fn use_invite(&mut self, id: &[u8; 16], uid: &str) {
         if let Some(r) = self.invites.get_mut(id) {
             r.uses.insert(uid.into());
@@ -144,8 +148,9 @@ impl State {
     // ------------------------------------------------------------ amis
 
     pub fn words(&self, uid: &str) -> Res<Vec<String>> {
+        // Toujours les deux appareils principaux : en ajouter un ne change pas les mots.
         let (other, node) = self.contacts.get(uid).map(|c| (c.identity.clone(), c.node)).ok_or(Fail::from("personne inconnue"))?;
-        Ok(declined_crypto::words::verification_words((&self.identity.public(), self.device.node_id()), (&other, &node)).into_iter().map(String::from).collect())
+        Ok(declined_crypto::words::verification_words((&self.identity.public(), &self.main_node()), (&other, &node)).into_iter().map(String::from).collect())
     }
 
     pub fn set_rel(&mut self, uid: &str, rel: Relationship) {
@@ -172,14 +177,16 @@ impl State {
         }
         self.save_contact(uid);
         self.greet(uid);
-        self.enqueue(uid, &AppPayload::FriendRequest { invite: invite.id(), proof }, true, None);
+        self.enqueue_inviter(uid, invite, &AppPayload::FriendRequest { invite: invite.id(), proof });
         Ok(())
     }
 
     pub fn become_friends(&mut self, uid: &str) {
         self.set_rel(uid, Relationship::Friend);
         // Un ancien « je te retire », jamais accusé, ne doit pas repartir après coup.
-        self.drop_class(uid, 0);
+        for k in self.queues(uid) {
+            self.drop_class(&k, 0);
+        }
         // La conversation existe dès maintenant (fermée tant que personne n'écrit) : on peut
         // recevoir un appel ou un message sans l'avoir ouverte.
         let dm = dm_id(&self.me, uid);
@@ -197,7 +204,18 @@ impl State {
 
     // ------------------------------------------------------------ présence
 
+    /// Cet appareil ne sait pas encore où me laisser des messages.
+    fn needs_mailbox(&self, uid: &str, node: &NodeId) -> bool {
+        let token = |c: &Contact| if c.node == *node { c.rec.my_token } else { c.peer.device(node).and_then(|d| d.my_token) };
+        self.relays.iter().any(|r| r.mailbox.is_some()) && self.contacts.get(uid).is_some_and(|c| !c.transient && c.has_device(node) && token(c).is_none())
+    }
+
     pub fn send_presence(&mut self, uid: &str) {
+        self.send_presence_to(uid, uid);
+    }
+
+    /// `to` : tous ses appareils, ou un seul.
+    fn send_presence_to(&mut self, uid: &str, to: &str) {
         let hide = !self.settings.share_presence;
         // « Invisible » part comme « hors ligne » : même une appli modifiée ne voit pas la différence.
         let hide = hide || self.status == Status::Invisible;
@@ -208,7 +226,7 @@ impl State {
         // Le mode fantôme se propose à mes amis, jamais aux autres, et « Invisible » ne laisse rien paraître.
         let friend = self.contacts.get(uid).is_some_and(|c| c.rec.rel == Relationship::Friend);
         let ghost = self.settings.ghost_mode && friend && self.status != Status::Invisible;
-        self.enqueue(uid, &AppPayload::Presence { status, custom, recording, ghost }, false, None);
+        self.enqueue(to, &AppPayload::Presence { status, custom, recording, ghost }, false, None);
     }
 
     pub fn broadcast_presence(&mut self) {
@@ -217,30 +235,41 @@ impl State {
         }
     }
 
-    pub fn on_connected(&mut self, uid: &str) {
+    /// Un appareil de cette personne vient de se relier.
+    pub fn on_connected(&mut self, uid: &str, node: NodeId) {
+        if uid == self.me {
+            return self.on_own_connected(node);
+        }
         let Some(c) = self.contacts.get_mut(uid) else { return };
-        c.online = true;
+        let fresh = c.up.insert(node) && c.up.len() == 1;
+        if fresh && c.shown.is_empty() {
+            c.online = true; // sa présence suit, ce qu'on savait d'elle reste affiché en attendant
+        } else {
+            c.merge_presence();
+        }
         if c.rec.rel == Relationship::Blocked {
             return;
         }
+        let (key, to) = (self.queue_key(uid, &node), device_addr(uid, &node));
         self.greet(uid);
-        self.send_presence(uid);
+        self.send_presence_to(uid, &to);
         self.ensure_lease(uid);
-        if c_needs_mailbox(self, uid) {
+        if self.needs_mailbox(uid, &node) {
             self.share_mailbox(uid);
         }
-        self.offer_sync(uid);
-        self.ask_missing_blobs(uid);
-        self.voice_connected(uid);
+        self.offer_sync(&to);
+        self.ask_missing_blobs(&to);
+        self.voice_connected(uid, &to);
         // Les dépôts non accusés repartiront en direct si l'accusé ne vient pas.
-        self.recheck.insert(uid.into(), std::time::Instant::now());
-        self.dirty.insert(uid.into());
+        self.recheck.insert(key.clone(), std::time::Instant::now());
+        self.dirty.insert(key);
         self.wake.notify_one();
         self.emit_user(uid);
     }
 
     /// Images et sons de nos serveurs annoncés pendant que personne ne pouvait me les donner.
-    fn ask_missing_blobs(&mut self, uid: &str) {
+    fn ask_missing_blobs(&mut self, to: &str) {
+        let uid = super::devices::uid_of(to);
         let missing: std::collections::BTreeSet<AssetHash> = self
             .spaces
             .values()
@@ -251,24 +280,31 @@ impl State {
             .filter(|h| !self.assets.contains(h))
             .collect();
         if !missing.is_empty() {
-            self.enqueue(uid, &AppPayload::AssetRequest(missing.into_iter().take(64).collect()), false, None);
+            self.enqueue(to, &AppPayload::AssetRequest(missing.into_iter().take(64).collect()), false, None);
         }
     }
 
-    pub fn on_disconnected(&mut self, uid: &str) {
+    pub fn on_disconnected(&mut self, uid: &str, node: &NodeId) {
+        if uid == self.me {
+            self.own_voice_gone(node);
+            return self.emit(CoreEvent::DevicesChanged);
+        }
         let Some(c) = self.contacts.get_mut(uid) else { return };
-        c.online = false;
-        c.status = Status::Offline;
-        c.recording = false;
-        self.voice_forget(uid, None);
+        c.up.remove(node);
+        c.merge_presence();
+        self.voice_device_gone(uid, node);
         self.emit_user(uid);
     }
 
     // ------------------------------------------------------------ tri
 
-    /// Traite un message déchiffré. L'identité de `from` est prouvée par la session.
-    pub fn handle(&mut self, from: &str, bytes: &[u8]) -> Res<()> {
+    /// Traite un message déchiffré. L'identité de `from` est prouvée par la session, et l'appareil `via`
+    /// par la liaison (ou par le jeton de ma boîte aux lettres, donné à lui seul).
+    pub fn handle(&mut self, from: &str, via: NodeId, bytes: &[u8]) -> Res<()> {
         let mut p: AppPayload = decode(bytes)?;
+        if from == self.me {
+            return self.handle_own(via, p);
+        }
         let mut dated = None;
         if let AppPayload::Dated { n, what } = &p {
             let inner: AppPayload = decode(what)?;
@@ -278,21 +314,29 @@ impl State {
         if let AppPayload::Hello { card, build } = &p {
             // Se présenter ne suffit pas à devenir un contact : une inconnue le reste.
             let transient = self.contacts.get(from).is_none_or(|c| c.transient);
-            self.learn_card(card, Some(from), transient)?;
+            self.learn_card(card, Some(from), transient, Some(via))?;
             let official = super::check_build(build);
             let c = self.contacts.get_mut(from).ok_or(Fail::from("inconnu"))?;
             c.rec.official = official;
             c.rec.version = build.version.chars().filter(|c| c.is_ascii_graphic()).take(40).collect();
-            let arrived = !c.online && self.online_nodes.contains(&c.node);
+            let arrived = !c.up.contains(&via) && self.online_nodes.contains(&via);
             self.save_contact(from);
             if arrived {
-                self.on_connected(from);
+                self.on_connected(from, via);
             }
             self.emit_user(from);
+            self.contact_changed(from);
             return Ok(());
         }
         let Some(c) = self.contacts.get(from) else { return Err("inconnu".into()) };
         let (rel, transient, changed) = (c.rec.rel, c.transient, c.rec.key_changed);
+        // Un appareil que ni sa carte ni sa liste ne nomment : clé d'identité volée, ou appareil trop neuf
+        // pour moi. Rien n'est traité, même un ordre d'effacement ; s'il est légitime, il réessaiera.
+        if !c.has_device(&via) {
+            return Err(Fail(LATER.into()));
+        }
+        let main = c.node == via;
+        let back = device_addr(from, &via);
         let urgent = matches!(p, AppPayload::Wipe(_) | AppPayload::LeaseRevocation(_));
         if rel == Relationship::Blocked && !urgent {
             return Ok(());
@@ -306,26 +350,37 @@ impl State {
         if transient
             && !matches!(
                 p,
-                AppPayload::InviteOpen { .. } | AppPayload::InviteInfo { .. } | AppPayload::FriendRequest { .. } | AppPayload::ServerJoin { .. } | AppPayload::AssetRequest(_) | AppPayload::Asset(_)
+                AppPayload::InviteOpen { .. } | AppPayload::InviteInfo { .. } | AppPayload::FriendRequest { .. } | AppPayload::ServerJoin { .. } | AppPayload::AssetRequest(_) | AppPayload::Asset(_) | AppPayload::ListSeen(_)
             )
         {
             return Err("inconnu".into());
         }
         if let (Some((k, n)), Some(c)) = (dated, self.contacts.get_mut(from)) {
-            if n <= c.rec.seen_state[k as usize] {
+            // L'amitié et la durée des éphémères sont à la personne ; la boîte aux lettres, à chaque appareil.
+            let seen = match c.peer.device_mut(&via).filter(|_| k == 2 && !main) {
+                Some(d) => &mut d.seen_mailbox,
+                None => &mut c.rec.seen_state[k as usize],
+            };
+            if n <= *seen {
                 return Ok(()); // une plus récente est déjà passée
             }
-            c.rec.seen_state[k as usize] = n;
+            *seen = n;
             self.save_contact(from);
+            self.save_peer(from);
         }
         let mut cache = PastStates::new();
         match p {
-            AppPayload::Hello { .. } | AppPayload::Dated { .. } => return Err("commande".into()),
+            AppPayload::Hello { .. } | AppPayload::Dated { .. } | AppPayload::Own(_) => return Err("commande".into()),
+            AppPayload::Device(h) => self.on_device(from, via, h)?,
+            AppPayload::ListSeen(v) if main => self.on_list_seen(from, v),
+            AppPayload::ListSeen(_) => {}
+            // Seul mon appareil principal fait des codes, donc lui seul sait lesquels valent : un appareil ajouté se
+            // tait, sinon son « code inconnu » arriverait avant la vraie réponse.
+            AppPayload::InviteOpen { .. } | AppPayload::ServerJoin { .. } if !self.is_main() => {}
+            AppPayload::FriendRequest { .. } if !self.is_main() && rel != Relationship::Friend => {}
             AppPayload::InviteOpen { invite, proof } => {
                 // Qui ouvre un code n'a peut-être que mes clés, même si je m'étais déjà présenté : je recommence.
-                if let Some(c) = self.contacts.get_mut(from) {
-                    c.rec.sent_rev = 0;
-                }
+                self.regreet(from, &via);
                 self.on_invite_open(from, invite, proof)
             }
             AppPayload::InviteInfo { invite, result } => {
@@ -377,23 +432,26 @@ impl State {
                 let known = t.parse::<declined_relay::common::PairingTicket>().is_ok_and(|t| {
                     self.contacts.get(from).is_some_and(|c| c.card.relays.iter().any(|r| crate::net::RelayDesc::parse(r).is_some_and(|d| d.same(&crate::net::RelayDesc { url: t.relay_url.clone(), token: None, onion: t.onion.clone() }))))
                 });
-                if t.len() < 1_000 && known && !refused && (rel == Relationship::Friend || self.relays.iter().any(|r| t.contains(&super::mailbox::url_of(&r.desc)))) && self.relays.iter().all(|r| r.mailbox.is_none()) && self.shares_relay_with(from) {
+                if t.len() < 1_000 && known && !refused && (rel == Relationship::Friend || self.relays.iter().any(|r| t.contains(&super::mailbox::url_of(&r.desc)))) && !self.has_own_mailbox() && self.shares_relay_with(from) {
                     self.gift = Some((from.into(), t));
                 }
             }
             AppPayload::Mailbox(a) => {
                 if let Some(c) = self.contacts.get_mut(from) {
-                    c.rec.mailbox = a;
+                    match c.peer.device_mut(&via).filter(|_| !main) {
+                        Some(d) => d.mailbox = a,
+                        None => c.rec.mailbox = a,
+                    }
                 }
                 self.save_contact(from);
+                self.save_peer(from);
             }
             AppPayload::Presence { status, custom, recording, ghost } => {
                 let custom = custom.and_then(|b| decode::<CustomStatus>(&b).ok()).filter(|c| c.text.chars().count() <= 128 && ids::clean_text(&c.text));
-                if let Some(c) = self.contacts.get_mut(from) {
-                    c.status = STATUS.get(status as usize).copied().unwrap_or(Status::Offline);
-                    c.custom = custom;
-                    c.recording = recording;
-                    c.ghost = ghost;
+                if let Some(c) = self.contacts.get_mut(from).filter(|c| c.up.contains(&via)) {
+                    let status = STATUS.get(status as usize).copied().unwrap_or(Status::Offline);
+                    c.shown.insert(via, Shown { status, custom, recording, ghost });
+                    c.merge_presence();
                 }
                 self.emit_user(from);
             }
@@ -409,7 +467,7 @@ impl State {
                 self.check_scope(from, &scope)?;
                 self.on_opened(from, &scope, &msg);
             }
-            AppPayload::EnvelopeAck(ids) => self.envelope_acked(from, &ids),
+            AppPayload::EnvelopeAck(ids) => self.envelope_acked(&self.queue_key(from, &via), &ids),
             AppPayload::DmOps { scope, ops } => {
                 self.accept_dm_scope(from, &scope)?;
                 self.check_scope(from, &scope)?;
@@ -441,12 +499,12 @@ impl State {
                     .filter_map(|u| self.card_to_share(u))
                     .collect();
                 if !cards.is_empty() && self.within_quota(from, cards.len() * 40_000) {
-                    self.enqueue(from, &AppPayload::Cards { server, cards }, false, None);
+                    self.enqueue(&back, &AppPayload::Cards { server, cards }, false, None);
                 }
             }
             AppPayload::ServerJoin { invite, proof } => self.on_server_join(from, invite, proof),
-            AppPayload::SyncDigest { scope, digest } => self.on_digest(from, scope, digest),
-            AppPayload::SyncHave { scope, days } => self.on_have(from, scope, days),
+            AppPayload::SyncDigest { scope, digest } => self.on_digest(&back, scope, digest),
+            AppPayload::SyncHave { scope, days } => self.on_have(&back, scope, days),
             AppPayload::AssetRequest(hashes) => {
                 for h in hashes.iter().take(64) {
                     let stored = self.store.get_record::<Vec<u8>>("asset", &hex::encode(h)).ok().flatten();
@@ -455,14 +513,13 @@ impl State {
                         break;
                     }
                     // Un inconnu n'est « en ligne » pour nous qu'une fois présenté.
-                    self.enqueue(from, &AppPayload::Asset(b), transient, None);
+                    self.enqueue(&back, &AppPayload::Asset(b), transient, None);
                 }
             }
             AppPayload::Asset(bytes) => {
                 let h = *blake3::hash(&bytes).as_bytes();
-                if !self.sound_arrived(from, &h, &bytes) && self.wants_asset(&h) {
-                    self.add_asset(&bytes)?;
-                    self.asset_arrived(&h);
+                if !self.sound_arrived(from, &h, &bytes) {
+                    self.take_asset(&bytes)?;
                 }
             }
             AppPayload::LeaseGrant(b) => {
@@ -477,7 +534,7 @@ impl State {
                 let w: WipeOrder = decode(&b)?;
                 self.on_wipe(from, &w)?;
             }
-            AppPayload::Voice { scope, msg } => self.on_voice(from, scope, msg),
+            AppPayload::Voice { scope, msg } => self.on_voice(from, via, scope, msg),
             AppPayload::FileInMailbox { file, blob, size } => self.on_file_in_mailbox(from, &file, blob, size),
         }
         Ok(())
@@ -511,7 +568,17 @@ impl State {
         self.greet(from);
         self.welcome(from, &sid);
         self.send_presence(from); // sinon chacun voit l'autre hors ligne jusqu'à la prochaine connexion
-        self.voice_connected(from);
+        self.voice_connected(from, from);
+    }
+
+    /// Range une image attendue.
+    pub(super) fn take_asset(&mut self, bytes: &[u8]) -> Res<()> {
+        let h = *blake3::hash(bytes).as_bytes();
+        if self.wants_asset(&h) {
+            self.add_asset(bytes)?;
+            self.asset_arrived(&h);
+        }
+        Ok(())
     }
 
     fn wants_asset(&self, h: &AssetHash) -> bool {
@@ -520,6 +587,7 @@ impl State {
         }
         let hx = hex::encode(h);
         self.preview_assets.contains(h)
+            || self.account.is_some() && profile_assets(&self.profile).contains(h)
             || self.contacts.values().any(|c| profile_assets(&c.card.profile).contains(h))
             || self.spaces.values().any(|s| s.log.state().blobs().any(|b| *b == hx))
     }
@@ -529,6 +597,9 @@ impl State {
         let users: Vec<_> = self.contacts.iter().filter(|(_, c)| profile_assets(&c.card.profile).contains(h)).map(|(u, _)| u.clone()).collect();
         for u in users {
             self.emit_user(&u);
+        }
+        if profile_assets(&self.profile).contains(h) {
+            self.emit_me();
         }
         let spaces: Vec<_> = self
             .spaces
@@ -546,7 +617,8 @@ impl State {
     /// Ma propre boîte, vue comme un de mes contacts la voit (pour y déposer de fausses enveloppes).
     pub fn my_mailbox(&self) -> Option<MailboxAddress> {
         let m = self.relays.iter().find_map(|r| r.mailbox.clone())?;
-        let secret = self.contacts.values().find_map(|c| c.rec.my_token)?;
+        let own = self.account.iter().flat_map(|a| &a.others).find_map(|d| d.my_token);
+        let secret = self.contacts.values().find_map(|c| c.rec.my_token).or(own)?;
         Some(MailboxAddress { relay: m.relay, relay_node_id: m.node, mailbox_id: m.mailbox, secret })
     }
 
@@ -555,18 +627,58 @@ impl State {
         self.contacts.get(uid).is_some_and(|c| c.rec.rel == Relationship::Friend || c.rec.rel != Relationship::Blocked && self.spaces.values().any(|s| s.log.state().members.contains_key(uid)))
     }
 
-    /// Donne (ou retire) à une personne l'adresse de ma boîte aux lettres, avec un jeton à elle.
+    /// Ma boîte a disparu, ou change : les jetons d'avant ne valent plus rien. Chacun l'apprend, mes appareils compris.
+    pub fn renew_all_tokens(&mut self) {
+        for u in self.everyone() {
+            self.forget_tokens(&u);
+            self.share_mailbox(&u);
+        }
+        self.share_own_mailboxes();
+    }
+
+    /// Donne (ou retire) à une personne l'adresse de ma boîte aux lettres. Chacun de ses appareils a son
+    /// propre jeton : il prouve de quel appareil vient un dépôt.
     pub fn share_mailbox(&mut self, uid: &str) {
-        let addr = match self.relays.iter().find_map(|r| r.mailbox.clone()) {
-            None => None,
-            Some(m) => {
-                let Some(c) = self.contacts.get_mut(uid) else { return };
-                let token = *c.rec.my_token.get_or_insert_with(declined_relay::common::new_token);
-                Some(MailboxAddress { relay: m.relay, relay_node_id: m.node, mailbox_id: m.mailbox, secret: token })
-            }
+        if !self.is_known_by(uid) {
+            return; // il ne connaît que l'appareil principal, qui a sa propre boîte
+        }
+        let mine = self.relays.iter().find_map(|r| r.mailbox.clone());
+        let Some(c) = self.contacts.get_mut(uid) else { return };
+        let main = c.node;
+        let mut out = Vec::new();
+        let addr = |slot: &mut Option<[u8; 32]>| {
+            mine.as_ref().map(|m| {
+                let secret = *slot.get_or_insert_with(declined_relay::common::new_token);
+                MailboxAddress { relay: m.relay.clone(), relay_node_id: m.node, mailbox_id: m.mailbox, secret }
+            })
         };
+        out.push((main, addr(&mut c.rec.my_token)));
+        for d in c.peer.devices.iter_mut().filter(|d| d.hello.is_some()) {
+            out.push((d.node, addr(&mut d.my_token)));
+        }
         self.save_contact(uid);
+        self.save_peer(uid);
         self.tokens_dirty = true;
-        self.enqueue(uid, &AppPayload::Mailbox(addr), true, None);
+        for (n, a) in out {
+            self.enqueue(&device_addr(uid, &n), &AppPayload::Mailbox(a), true, None);
+        }
+    }
+
+    /// Reprend tous les jetons donnés à cette personne.
+    pub fn forget_tokens(&mut self, uid: &str) {
+        if let Some(c) = self.contacts.get_mut(uid) {
+            c.rec.my_token = None;
+            c.peer.devices.iter_mut().for_each(|d| d.my_token = None);
+        }
+        self.save_contact(uid);
+        self.save_peer(uid);
+        self.tokens_dirty = true;
+    }
+
+    /// Vide toutes les files d'une personne.
+    pub fn forget_queues(&mut self, uid: &str) {
+        for k in self.outbox.keys().filter(|k| super::devices::uid_of(k) == uid).cloned().collect::<Vec<_>>() {
+            self.purge_outbox(&k);
+        }
     }
 }

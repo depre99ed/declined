@@ -4,6 +4,7 @@
   import { core, errorText } from "../../state/core.svelte";
   import { myStickers } from "../../state/myStickers.svelte";
   import { tooltip } from "../../actions/tooltip";
+  import { vp } from "../../state/viewport.svelte";
   import { fold } from "../../util/composeText";
   import { Plus, Search, X } from "../../icons";
   import Spinner from "../ui/Spinner.svelte";
@@ -19,7 +20,7 @@
 
   onMount(() => {
     if (!persona) myStickers.load().catch((e) => (error = errorText(e)));
-    void tick().then(() => input?.focus({ preventScroll: true }));
+    void tick().then(() => !vp.mobile && input?.focus({ preventScroll: true }));
   });
 
   // Sous une identité séparée : ni les miens, ni ceux des autres serveurs, qui relieraient les deux.
@@ -91,6 +92,26 @@
 </div>
 
 <style>
+  :global([data-mobile]) .picker {
+    flex: 1;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: none;
+  }
+  :global([data-mobile]) .picker .head {
+    padding: 0 8px 4px;
+    border: 0;
+  }
+  :global([data-mobile]) .picker .search {
+    flex-direction: row-reverse;
+  }
+  :global([data-mobile]) .picker .grid {
+    padding: 0 8px calc(8px + var(--safe-b));
+  }
   .picker {
     width: 432px;
     height: 444px;

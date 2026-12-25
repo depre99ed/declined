@@ -1,5 +1,6 @@
 <!-- Visionneuse d'images (plein écran, flèches pour naviguer, Échap pour fermer). -->
 <script lang="ts">
+  import { vp } from "../../state/viewport.svelte";
   import type { Attachment } from "../../api/types";
   import { core } from "../../state/core.svelte";
   import { fileSize } from "../../util/format";
@@ -42,7 +43,7 @@
   <div class="bg" onclick={onclose}></div>
   {#if video}
     {#if broken === cur.id}
-      <p class="broken" role="alert">Ce PC ne sait pas lire cette vidéo. Télécharge-la pour l'ouvrir ailleurs.</p>
+      <p class="broken" role="alert">{vp.mobile ? "Ce téléphone" : "Ce PC"} ne sait pas lire cette vidéo. Télécharge-la pour l'ouvrir ailleurs.</p>
     {:else}
       {#key cur.id}
         <!-- svelte-ignore a11y_media_has_caption -->

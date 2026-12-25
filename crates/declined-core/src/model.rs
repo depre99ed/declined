@@ -900,6 +900,9 @@ pub struct CallSession {
     /// Le film en cours dans l'appel.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub film: Option<FilmView>,
+    /// Passage demandé à ma box pour cet appel : off, asking, open, shared ou refused.
+    #[serde(default)]
+    pub passage: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -955,6 +958,8 @@ pub struct RelayConfig {
     pub url: String,
     pub label: String,
     pub is_mine: bool,
+    /// Ma petite boîte sur le relais de la communauté.
+    pub community: bool,
     pub online: Option<bool>,
     pub mailbox: Option<MailboxUsage>,
 }
@@ -1051,6 +1056,10 @@ pub struct Settings {
     pub autostart: bool,
     /// Offrir une boîte aux lettres sur mon relais à mes amis et aux membres de mes serveurs.
     pub share_relay: bool,
+    /// Une boîte sur le relais de la communauté, tant que je n'en ai pas une à moi ou prêtée. Passe par Tor.
+    pub community_relay: bool,
+    /// Demander à ma box de laisser entrer les appels directs, le temps de chaque appel.
+    pub open_port: bool,
     /// Volume de la table de sons (0 : coupée).
     pub soundboard_volume: f32,
     /// Emojis utilisés récemment : ici, donc chiffrés, plutôt que dans le stockage du moteur d'affichage.
@@ -1138,7 +1147,7 @@ impl Default for Settings {
             voice_change: "off".into(),
             hide_tor: true,
             my_messages_expire: None,
-            lock_with_windows: true,
+            lock_with_windows: !cfg!(target_os = "android"), // un téléphone verrouillé doit encore recevoir
             discreet_notifications: false,
             clipboard_guard: true,
             remote_control_alert: true,
@@ -1146,8 +1155,10 @@ impl Default for Settings {
             call_volumes: serde_json::json!({}),
             launch_sound: true,
             close_to_tray: true,
-            autostart: false,
+            autostart: cfg!(target_os = "android"),
             share_relay: true,
+            community_relay: false,
+            open_port: false,
             soundboard_volume: 0.7,
             recent_emojis: Vec::new(),
             screen_previews: false,
@@ -1225,6 +1236,49 @@ pub struct SecurityStatus {
     pub remote_control: Vec<String>,
 }
 
+/// Un de mes appareils.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceView {
+    pub id: Id,
+    /// Vide : jamais nommé.
+    pub name: String,
+    pub main: bool,
+    /// Celui-ci.
+    pub this: bool,
+    pub online: bool,
+    pub last_seen: Option<Millis>,
+    /// Ajouté, mais il ne s'est pas encore présenté.
+    pub pending: bool,
+    /// Cet appareil ne fait plus partie du compte : plus rien ne part d'ici ni n'arrive.
+    pub detached: bool,
+}
+
+/// QR code à montrer, et le même contenu en texte.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkCodeView {
+    pub code: String,
+    /// Côté du carré, en modules, et ses modules noirs ligne par ligne (« 1 » ou « 0 »).
+    pub size: u32,
+    pub modules: String,
+    pub expires_at: Millis,
+}
+
+/// Ajout d'un appareil en cours.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkState {
+    /// « waiting » (personne n'a lu le code), « confirm » (mots à comparer), « sending », « done » ou « failed ».
+    pub phase: String,
+    /// Nom de l'autre appareil.
+    pub name: String,
+    pub words: Vec<String>,
+    /// De 0 à 1 pendant l'envoi.
+    pub progress: f32,
+    pub error: Option<String>,
+}
+
 /// Événements poussés vers l'interface (canal Tauri "core-event").
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type")]
@@ -1276,6 +1330,15 @@ pub enum CoreEvent {
     Toast { level: String, text: String },
     #[serde(rename = "connection")]
     Connection { state: &'static str },
+    /// Mes appareils : ajouté, retiré, connecté… L'interface relit la liste.
+    #[serde(rename = "devices.changed")]
+    DevicesChanged,
+    /// Où en est l'ajout d'un appareil, ici ou sur celui qui l'ajoute.
+    #[serde(rename = "device.link")]
+    DeviceLink { link: Option<LinkState> },
+    /// Des réglages communs ont été changés sur un autre de mes appareils.
+    #[serde(rename = "settings.changed")]
+    SettingsChanged,
     /// Pour la coque seulement : notification Windows.
     #[serde(rename = "notify", rename_all = "camelCase")]
     Notify { title: String, body: String, channel_id: Id },

@@ -190,6 +190,15 @@ pub enum RequestV1 {
     /// Owner: the addresses this relay goes by today. Asked to the relay itself, so that nobody else can send its
     /// users elsewhere. Answer: [`ResponseV1::Addresses`].
     Addresses { mailbox: MailboxId },
+
+    /// Anyone, on a relay opened to the public: what to work on before [`RequestV1::PublicOpen`]. Older relays
+    /// answer `BadRequest`; a relay that is not (or no longer) public answers `Unavailable`.
+    /// Answer: [`ResponseV1::Challenge`].
+    PublicChallenge,
+    /// Anyone: open a small public mailbox, against the proof of work asked by the challenge with the same `issued`
+    /// and `bits`. One per device: it replaces the previous one. It can neither lend nor invite.
+    /// Answer: [`ResponseV1::Paired`].
+    PublicOpen { issued: u64, bits: u8, nonce: u64, seal: u64 },
 }
 
 /// Policy of a capability token, set by the owner.
@@ -249,6 +258,8 @@ pub enum ResponseV1 {
     PairingCode { code: String },
     /// Answer to `Addresses`: ordinary (or onion-only) address, and onion name if there is one besides.
     Addresses { url: String, onion: Option<String> },
+    /// Answer to `PublicChallenge` (see `declined_crypto::work`). Good for ten minutes, for this device only.
+    Challenge { challenge: [u8; 32], issued: u64, bits: u8 },
 }
 
 /// Why a request failed.

@@ -1,22 +1,38 @@
 <!-- Créer un serveur (capture 37) : modèle, puis nom et icône ; ou rejoindre avec un code et des mots de vérification. -->
+<script module lang="ts">
+  import { vp } from "../../state/viewport.svelte";
+  import { Gamepad, Heart, BookOpen, GraduationCap } from "../../icons";
+  export type Tpl = "own" | "gaming" | "friends" | "study" | "club";
+  export const MODELS: { id: Tpl; label: string; icon: typeof Gamepad; text: string }[] = [
+    { id: "gaming", label: "Jeux", icon: Gamepad, text: "Un quartier général pour s'organiser, se parler et partager ses parties." },
+    { id: "friends", label: "Amis", icon: Heart, text: "Un espace privé pour toi et tes proches, sans thème imposé." },
+    { id: "study", label: "Groupe d'étude", icon: BookOpen, text: "Des salons pour les cours, les questions et les révisions." },
+    { id: "club", label: "Club ou association", icon: GraduationCap, text: "Annonces, réunions et discussions au même endroit." },
+  ];
+</script>
+
 <script lang="ts">
   import { untrack } from "svelte";
   import { core, errorText } from "../../state/core.svelte";
   import { nav } from "../../state/nav.svelte";
   import { ui } from "../../state/ui.svelte";
   import { describePath } from "../../util/files";
-  import { ChevronRight, Hash, Gamepad, Heart, BookOpen, GraduationCap, Camera } from "../../icons";
+  import { ChevronRight, Hash, Camera } from "../../icons";
   import Modal from "../ui/Modal.svelte";
   import Button from "../ui/Button.svelte";
   import TextInput from "../ui/TextInput.svelte";
   import VerifyModal from "../verify/VerifyModal.svelte";
+  import Notice from "../ui/Notice.svelte";
   import IdentityFields from "../privacy/IdentityFields.svelte";
   import { IdentityDraft } from "../../privacy/identity.svelte";
 
-  let { onclose }: { onclose: () => void } = $props();
-  type Tpl = "own" | "gaming" | "friends" | "study" | "club";
-  let step = $state<"template" | "custom" | "join">("template");
-  let template = $state<Tpl>("own");
+  let { step: first = "template", template: chosen = "own", onclose }: { step?: "template" | "custom" | "join"; template?: Tpl; onclose: () => void } = $props();
+  // svelte-ignore state_referenced_locally
+  let step = $state(first);
+  // svelte-ignore state_referenced_locally
+  let template = $state<Tpl>(chosen);
+  /** Retour à la première étape, ou fermeture si l'on est entré directement ici. */
+  const back = () => (first === "template" ? (step = "template") : onclose());
   let name = $state(`Serveur de ${core.me?.displayName ?? ""}`.trim());
   let icon = $state<string | null>(null);
   let code = $state("");
@@ -37,12 +53,6 @@
     });
   });
 
-  const models: { id: Tpl; label: string; icon: typeof Hash }[] = [
-    { id: "gaming", label: "Jeux", icon: Gamepad },
-    { id: "friends", label: "Amis", icon: Heart },
-    { id: "study", label: "Groupe d'étude", icon: BookOpen },
-    { id: "club", label: "Club ou association", icon: GraduationCap },
-  ];
   const preview = $derived(icon ? (describePath(icon).previewUrl ?? icon) : null);
 
   function choose(t: Tpl) {
@@ -78,11 +88,11 @@
 </script>
 
 {#if step === "template"}
-  <Modal title="Crée ton serveur" subtitle="Un serveur regroupe des salons pour un même groupe de personnes. Il vit sur les PC de ses membres." center {onclose}>
+  <Modal title="Crée ton serveur" subtitle={vp.mobile ? "Un serveur regroupe des salons pour un même groupe de personnes. Il vit sur les appareils de ses membres." : "Un serveur regroupe des salons pour un même groupe de personnes. Il vit sur les PC de ses membres."} center {onclose}>
     <div class="list">
       <button type="button" class="m" onclick={() => choose("own")}><Hash size={22} /><span>Créer le mien</span><ChevronRight size={20} /></button>
       <h3>Commencer à partir d'un modèle</h3>
-      {#each models as m (m.id)}
+      {#each MODELS as m (m.id)}
         <button type="button" class="m" onclick={() => choose(m.id)}><m.icon size={22} /><span>{m.label}</span><ChevronRight size={20} /></button>
       {/each}
     </div>
@@ -111,7 +121,7 @@
       <IdentityFields draft={identity} disabled={busy} />
     </form>
     {#snippet footer()}
-      <Button variant="ghost" size="lg" onclick={() => (step = "template")}>Retour</Button>
+      <Button variant="ghost" size="lg" onclick={back}>Retour</Button>
       <span class="grow"></span>
       <Button type="submit" form="create-server" size="lg" loading={busy} disabled={!name.trim()}>Créer</Button>
     {/snippet}
@@ -119,13 +129,14 @@
 {:else}
   <Modal title="Rejoindre un serveur" subtitle="Colle le code qu'on t'a donné. Tu compareras ensuite des mots de vérification avec la personne qui t'invite." center {onclose}>
     <form id="join-server" onsubmit={join}>
+      {#if !core.isMain}<Notice>Rejoins ce serveur depuis ton appareil principal : c'est lui que l'autre personne vérifie avec les mots. Il apparaîtra ici aussitôt.</Notice>{/if}
       <TextInput label="Code d'invitation" bind:value={code} placeholder="dcl1…" spellcheck="false" autocomplete="off" data-autofocus />
       <IdentityFields draft={identity} />
     </form>
     {#snippet footer()}
-      <Button variant="ghost" size="lg" onclick={() => (step = "template")}>Retour</Button>
+      <Button variant="ghost" size="lg" onclick={back}>Retour</Button>
       <span class="grow"></span>
-      <Button type="submit" form="join-server" size="lg" disabled={!code.trim()}>Continuer</Button>
+      <Button type="submit" form="join-server" size="lg" disabled={!code.trim() || !core.isMain}>Continuer</Button>
     {/snippet}
   </Modal>
 {/if}

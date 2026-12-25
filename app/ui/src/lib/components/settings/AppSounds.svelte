@@ -1,5 +1,6 @@
 <!-- Sons de l'appli : écouter, remplacer par un fichier à soi, revenir au nôtre. -->
 <script lang="ts">
+  import { words } from "../../util/words";
   import type { CueName } from "../../api/types";
   import { core, errorText } from "../../state/core.svelte";
   import { cues } from "../../state/cues.svelte";
@@ -67,12 +68,12 @@
     e.currentTarget.value = "";
   }}
 />
-<p class="lead">Remplace n'importe quel son par un fichier à toi : MP3, WAV, OGG, FLAC ou M4A. Toi seul entends tes sons, et ils restent chiffrés sur ton PC.</p>
+<p class="lead">Remplace n'importe quel son par un fichier à toi : MP3, WAV, OGG, FLAC ou M4A. Toi seul entends tes sons, et ils restent chiffrés sur {words.yours}.</p>
 {#each GROUPS as g (g.title)}
   <h3>{g.title}</h3>
   <ul>
     {#each g.list as [id, label] (id)}
-      <li>
+      <li class="cue">
         <button type="button" class="ic" aria-label={playing === id ? `Arrêter ${label}` : `Écouter ${label}`} use:tooltip={playing === id ? "Arrêter" : "Écouter"} onclick={() => listen(id)}>
           {#if playing === id}<Pause size={18} />{:else}<Play size={18} />{/if}
         </button>

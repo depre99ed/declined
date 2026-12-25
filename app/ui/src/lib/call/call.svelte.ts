@@ -11,6 +11,7 @@ import type { NoiseMode } from "./denoise";
 import { MediaEngine, type Link } from "./engine";
 import { hexId, hexToBytes, type VideoKind } from "./frame";
 import { sounds } from "./sounds";
+import { isPhone } from "../util/platform";
 
 const NOTICE_KEY = "declined.callIpNotice2"; // 2 : vaut aussi avec Tor, depuis que les appels peuvent passer en direct
 const RING_MS = 45_000;
@@ -93,6 +94,9 @@ class CallStore {
   /** Avertissements fermés pendant cet appel (CallNotices). */
   closedNotices = $state<string[]>([]);
 
+  /** Téléphone : sorties possibles du son (écouteur, haut-parleur, casque, Bluetooth). */
+  routes = $state.raw<T.AudioRoute[]>([]);
+
   engine: MediaEngine | null = null;
   /** Volumes choisis pendant qu'un curseur bouge ; sinon, ceux des réglages. */
   private edited = $state.raw<Volumes | null>(null);
@@ -161,6 +165,8 @@ class CallStore {
     if (this.isIn(id) || this.joining) return;
     this.withNotice(async () => {
       this.joining = id;
+      // Avant d'entrer : Android ne laisse le micro ouvert en arrière-plan que s'il est déjà autorisé.
+      if (isPhone) await core.backend.phoneAsk({ what: "microphone" }).catch(() => {});
       this.closedNotices = [];
       if (this.incoming?.dmId === id) this.clearIncoming(); // rejoint par un autre bouton que « Répondre »
       try {
@@ -275,6 +281,7 @@ class CallStore {
     this.pushVolumes();
     this.ready = true;
     void this.useShare();
+    if (isPhone) void this.refreshRoutes();
     void devices.refresh(); // les noms des appareils ne sont lisibles qu'après l'autorisation
     sounds.play("join");
     const stream = this.wantStream;
@@ -284,6 +291,20 @@ class CallStore {
       this.wantCamera = false;
       void this.toggleCamera();
     }
+  }
+
+  // ---------- Sortie du son (téléphone) ----------
+  async refreshRoutes() {
+    this.routes = await core.backend.phoneRoutes().catch(() => []);
+  }
+
+  async setRoute(id: number) {
+    try {
+      await core.backend.phoneRoute({ id });
+    } catch (e) {
+      ui.toast("error", errorText(e));
+    }
+    await this.refreshRoutes();
   }
 
   // ---------- Participants ----------
@@ -646,7 +667,8 @@ class CallStore {
   ringIncoming(dmId: T.Id, fromUserId: T.Id) {
     if (this.isIn(dmId)) return;
     this.incoming = { dmId, fromUserId };
-    if (core.me?.status !== "dnd") sounds.ring("incoming");
+    // Téléphone, appli derrière une autre : c'est Android qui sonne.
+    if (core.me?.status !== "dnd" && !(isPhone && document.hidden)) sounds.ring("incoming");
     if (this.ringTimer) clearTimeout(this.ringTimer);
     this.ringTimer = setTimeout(() => this.clearIncoming(), RING_MS);
   }

@@ -9,6 +9,7 @@
   import { core } from "../../state/core.svelte";
   import { nav } from "../../state/nav.svelte";
   import { ui } from "../../state/ui.svelte";
+  import { vp } from "../../state/viewport.svelte";
   import { tooltip } from "../../actions/tooltip";
   import { messageTimestamp, timeOnly, fullDate, callDuration, remaining } from "../../util/format";
   import { userMenuItems } from "../../menus";
@@ -45,7 +46,7 @@
   const replyAuthor = $derived(m.replyTo ? core.displayName(m.replyTo.authorId, ctx.serverId) : "");
   const replyColor = $derived(m.replyTo ? core.roleColor(ctx.serverId, m.replyTo.authorId) : null);
   const thread = $derived(m.threadId ? core.threads[m.threadId] : undefined);
-  const showBar = $derived((hovered || reached || ctx.pinnedHover === m.id) && !editing && m.kind === "default");
+  const showBar = $derived(!vp.mobile && (hovered || reached || ctx.pinnedHover === m.id) && !editing && m.kind === "default");
   const canReact = $derived(ctx.can("ADD_REACTIONS"));
   const receipts = $derived(isLastMine && core.settings?.sendReadReceipts ? m.readBy.filter((id) => !core.isMe(id)) : []);
 
@@ -65,7 +66,7 @@
     ui.openProfile(m.authorId, e.currentTarget as Element, "right", ctx.serverId);
   }
   function authorMenu(e: MouseEvent) {
-    ui.openContextMenu(e, userMenuItems(m.authorId, { serverId: ctx.serverId, onMention: () => ctx.composer?.insert(`<@${m.authorId}> `) }), name);
+    ui.openContextMenu(e, userMenuItems(m.authorId, { serverId: ctx.serverId, onMention: () => ctx.composer?.insert(`<@${m.authorId}> `) }), name, { title: name, image: core.avatarUrl(m.authorId, ctx.serverId), round: true });
   }
   function openPicker(anchor?: HTMLElement) {
     const a = anchor ?? el;
@@ -74,7 +75,7 @@
   function menu(e: MouseEvent) {
     if ((e.target as Element).closest("a, .mention, img.ce")) return;
     ctx.pinnedHover = m.id;
-    ui.openContextMenu(e, messageMenu(m, ctx, () => openPicker()), "Options du message");
+    ui.openContextMenu(e, messageMenu(m, ctx, () => openPicker()), "Options du message", null);
   }
   function jumpReply() {
     if (m.replyTo && !m.replyTo.deleted) nav.jumpTo(m.channelId, m.replyTo.messageId);
@@ -318,6 +319,33 @@
   }
   .msg.editing {
     background: var(--bg-hover);
+  }
+
+  /* Téléphone : avatar à 12 px du bord, texte à 64 px. */
+  :global([data-mobile]) .msg {
+    padding: 2px 16px 2px 64px;
+    outline: none;
+  }
+  :global([data-mobile][data-compact="true"]) .msg:not(.system) {
+    padding-left: 64px;
+  }
+  :global([data-mobile][data-compact="true"]) .msg .ctime {
+    width: 50px;
+  }
+  :global([data-mobile]) .avatar {
+    left: 12px;
+  }
+  :global([data-mobile]) .side-time {
+    display: none;
+  }
+  :global([data-mobile]) .sicon {
+    left: 23px;
+  }
+  :global([data-mobile]) .stext {
+    line-height: calc(20px * var(--font-scale));
+  }
+  :global([data-mobile]) .fail button {
+    min-height: 44px;
   }
 
   .reply {

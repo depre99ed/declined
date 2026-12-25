@@ -36,7 +36,8 @@ impl Pc {
         self.st.me.clone()
     }
     fn get(&mut self, from: &str, p: &AppPayload) {
-        let _ = self.st.handle(from, &encode(p).unwrap());
+        let via = self.st.main_of(from);
+        let _ = self.st.handle(from, via, &encode(p).unwrap());
     }
 }
 
@@ -57,18 +58,19 @@ fn pump(pcs: &mut [&mut Pc]) {
             return;
         }
         for (from, to, b) in mail {
-            let _ = pcs.iter_mut().find(|p| p.id() == to).unwrap().st.handle(&from, &b);
+            let via = *pcs.iter().find(|p| p.id() == from).unwrap().st.device.node_id();
+            let _ = pcs.iter_mut().find(|p| p.id() == to).unwrap().st.handle(&from, via, &b);
         }
     }
 }
 
 fn meet(a: &mut Pc, b: &mut Pc) {
     let (ca, cb) = (a.st.my_card.clone(), b.st.my_card.clone());
-    a.st.learn_card(&cb, None, false).unwrap();
-    b.st.learn_card(&ca, None, false).unwrap();
+    a.st.learn_card(&cb, None, false, None).unwrap();
+    b.st.learn_card(&ca, None, false, None).unwrap();
     let (ia, ib) = (a.id(), b.id());
-    a.st.contacts.get_mut(&ib).unwrap().online = true;
-    b.st.contacts.get_mut(&ia).unwrap().online = true;
+    a.st.contacts.get_mut(&ib).unwrap().set_online(true);
+    b.st.contacts.get_mut(&ia).unwrap().set_online(true);
 }
 
 /// Un serveur d'`owner` avec les autres dedans : (serveur, salon texte, salon vocal).

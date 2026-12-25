@@ -56,8 +56,8 @@ pub fn is_sticker(b: &[u8]) -> bool {
 /// Fichier choisi ou collé, réécrit en autocollant.
 pub fn load(src: Result<PathBuf, Vec<u8>>) -> Res<Vec<u8>> {
     let b = match src {
-        Ok(p) if std::fs::metadata(&p)?.len() > MAX_SOURCE => return Err("Cette image est trop lourde : 8 Mo au plus.".into()),
-        Ok(p) => std::fs::read(p)?,
+        Ok(p) if crate::disk::len(&p)? > MAX_SOURCE => return Err("Cette image est trop lourde : 8 Mo au plus.".into()),
+        Ok(p) => crate::disk::read(&p)?,
         Err(b) => b,
     };
     clean(&b)

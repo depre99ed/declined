@@ -1,5 +1,6 @@
 <!-- Solidité estimée sur ce PC : quatre segments, un mot, un conseil. -->
 <script lang="ts">
+  import { words } from "../../util/words";
   import { strength } from "../../util/password";
   let { password }: { password: string } = $props();
   const s = $derived(strength(password));
@@ -11,7 +12,7 @@
     {#each [1, 2, 3, 4] as i (i)}<span class:on={!!password && s.level >= i - (s.level === 0 && i === 1 ? 1 : 0)}></span>{/each}
   </div>
   <p>
-    {#if password}<strong>{s.label}</strong>{#if s.advice}{" · " + s.advice}{/if}{:else}Estimation faite sur ce PC.{/if}
+    {#if password}<strong>{s.label}</strong>{#if s.advice}{" · " + s.advice}{/if}{:else}Estimation faite sur {words.here}.{/if}
   </p>
 </div>
 

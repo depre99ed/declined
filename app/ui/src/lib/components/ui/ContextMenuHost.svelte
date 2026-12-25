@@ -2,6 +2,8 @@
 <script lang="ts">
   import { ui } from "../../state/ui.svelte";
   import Menu from "./Menu.svelte";
+  import MenuSheet from "../mobile/MenuSheet.svelte";
+  import { vp } from "../../state/viewport.svelte";
 
   // Menu refermé : le clavier revient là où il était.
   $effect.pre(() => {
@@ -20,6 +22,7 @@
   });
   $effect(() => {
     const down = (e: MouseEvent) => {
+      if (vp.mobile) return; // la feuille a son voile
       const t = e.target as Element;
       if (t.closest?.("[data-menu-layer]")) return;
       const button = e.button === 0 ? (t.closest?.("button,[role=button]") ?? null) : null;
@@ -43,7 +46,7 @@
   });
 
   $effect(() => {
-    if (!ui.contextMenu) return;
+    if (!ui.contextMenu || vp.mobile) return; // téléphone : le clavier qui se replie change la taille
     const close = () => ui.closeContextMenu();
     window.addEventListener("resize", close);
     window.addEventListener("blur", close);
@@ -57,7 +60,11 @@
 {#if ui.contextMenu}
   {#key ui.contextMenu}
     <div data-menu-layer>
+      {#if vp.mobile}
+        <MenuSheet items={ui.contextMenu.items} label={ui.contextMenu.label} head={ui.contextMenu.head} onclose={() => ui.closeContextMenu()} />
+      {:else}
       <Menu items={ui.contextMenu.items} label={ui.contextMenu.label} x={ui.contextMenu.x} y={ui.contextMenu.y} onclose={() => ui.closeContextMenu()} />
+      {/if}
     </div>
   {/key}
 {/if}

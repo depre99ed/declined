@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { isPhone } from "../../util/platform";
+  import { words } from "../../util/words";
+  import { vp } from "../../state/viewport.svelte";
   import Notice from "../ui/Notice.svelte";
   import { core } from "../../state/core.svelte";
   import Button from "../ui/Button.svelte";
@@ -33,7 +36,7 @@
     const list = (await navigator.mediaDevices?.enumerateDevices().catch(() => [])) ?? [];
     const pick = (kind: string, name: string): Opt[] => {
       const own = list.filter((d) => d.kind === kind && d.deviceId && d.deviceId !== "default" && d.deviceId !== "communications");
-      return [{ value: null, label: "Par défaut (Windows)" }, ...own.map((d, i) => ({ value: d.deviceId, label: d.label || `${name} ${i + 1}` }))];
+      return [{ value: null, label: words.defaultDevice }, ...own.map((d, i) => ({ value: d.deviceId, label: d.label || `${name} ${i + 1}` }))];
     };
     inputs = pick("audioinput", "Micro");
     outputs = pick("audiooutput", "Sortie");
@@ -65,7 +68,7 @@
       cam = await navigator.mediaDevices.getUserMedia({ video: { deviceId: s.videoDeviceId ? { exact: s.videoDeviceId } : undefined, width: 1280, height: 720 } });
       void loadDevices();
     } catch (e) {
-      camError = (e as DOMException).name === "NotAllowedError" ? "Windows refuse l'accès à la caméra. Vérifie Paramètres, Confidentialité, Caméra." : "Aucune caméra disponible.";
+      camError = (e as DOMException).name === "NotAllowedError" ? (vp.mobile ? "Android refuse l'accès à la caméra. Autorise-la dans les réglages du téléphone, à la page de Declined." : "Windows refuse l'accès à la caméra. Vérifie Paramètres, Confidentialité, Caméra.") : "Aucune caméra disponible.";
     }
   }
   function stopCam() {
@@ -94,12 +97,12 @@
   </div>
 </Section>
 
-<Section id="sons" title="Mes sons" text="Ta table de sons personnelle, jouable dans tout appel : privé, groupe ou salon vocal. Elle reste sur ton PC ; les autres reçoivent un son seulement quand tu le joues avec eux. Une identité séparée n'y a pas accès.">
+<Section id="sons" title="Mes sons" text="Ta table de sons personnelle, jouable dans tout appel : privé, groupe ou salon vocal. Elle reste sur {words.yours} ; les autres reçoivent un son seulement quand tu le joues avec eux. Une identité séparée n'y a pas accès.">
   <MySounds />
 </Section>
 
 <Section id="traitement" title="Traitement du son">
-  <Row label="Suppression du bruit" text="Retire ce qui n'est pas ta voix. Tout se passe sur ton PC." stack>
+  <Row label="Suppression du bruit" text="Retire ce qui n'est pas ta voix. Tout se passe sur {words.yours}." stack>
     {#snippet control()}
       <RadioRow
         label="Suppression du bruit"
@@ -115,15 +118,18 @@
   </Row>
 </Section>
 
+{#if !(vp.mobile || isPhone)}
 <Section id="partage" title="Micro partagé" text="Fais entendre la voix d'une personne de ton appel dans un autre appel (Discord, un jeu), avec son accord. Ton micro y part aussi, à travers un câble audio virtuel.">
   <MicShare {outputs} />
 </Section>
+{/if}
 
 <Section id="prive" title="Confidentialité des appels" text={calls.text}>
   {#each calls.options as o (o.key)}<OptionRow option={o} />{/each}
 </Section>
 
-<Section id="mode" title="Mode de saisie">
+{#if !(vp.mobile || isPhone) || s.pushToTalk}
+<Section id="mode" title="Mode de saisie" text={vp.mobile ? "Appuyer pour parler demande une touche de clavier. Sans clavier, choisis la détection de la voix." : undefined}>
   <RadioRow
     label="Mode de saisie"
     value={s.pushToTalk}
@@ -140,6 +146,7 @@
     </Row>
   {/if}
 </Section>
+{/if}
 
 <Section id="camera" title="Caméra">
   <div class="f half">

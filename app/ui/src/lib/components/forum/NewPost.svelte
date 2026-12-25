@@ -93,6 +93,17 @@
 </form>
 
 <style>
+  :global([data-mobile]) .actions {
+    flex-wrap: wrap;
+  }
+  :global([data-mobile]) .actions > :global(.btn) {
+    flex: 1;
+    height: 44px;
+  }
+  :global([data-mobile]) .attach {
+    flex: 1 0 100%;
+    min-height: 44px;
+  }
   .new {
     display: flex;
     flex-direction: column;

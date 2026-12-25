@@ -109,6 +109,27 @@ impl Store {
         Ok(Store { conn, sealer: std::sync::Arc::new(Blank), dir: std::env::temp_dir().join("declined-vide"), depth: Default::default(), failed: Default::default(), #[cfg(test)] broken: Default::default() })
     }
 
+    /// Essais : octets en clair d'une valeur, pour y chercher ce qui ne devrait pas y être.
+    #[cfg(test)]
+    pub fn raw(&self, key: &str) -> Option<Vec<u8>> {
+        let s: Vec<u8> = self.conn.query_row("SELECT v FROM kv WHERE k = ?1", [key], |r| r.get(0)).optional().unwrap()?;
+        self.sealer.open("kv", key.as_bytes(), &s)
+    }
+
+    /// Essais : octets en clair de tous les enregistrements d'un genre.
+    #[cfg(test)]
+    pub fn raw_records(&self, kind: &str) -> Vec<Vec<u8>> {
+        let mut stmt = self.conn.prepare("SELECT v FROM records WHERE kind = ?1").unwrap();
+        let rows: Vec<Vec<u8>> = stmt.query_map([kind], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        rows.iter()
+            .map(|raw| {
+                let (i, s) = Self::split(raw).unwrap();
+                let id: String = self.unseal("record-id", kind, i).unwrap();
+                self.sealer.open("record", format!("{kind}/{id}").as_bytes(), s).unwrap()
+            })
+            .collect()
+    }
+
     pub fn dir(&self) -> &Path {
         &self.dir
     }

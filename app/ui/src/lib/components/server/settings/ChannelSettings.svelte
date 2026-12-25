@@ -2,7 +2,10 @@
 <script lang="ts">
   import { core } from "../../../state/core.svelte";
   import { ui } from "../../../state/ui.svelte";
-  import { Info, ShieldIcon, Trash2 } from "../../../icons";
+  import { Info, Pin, ShieldIcon, Trash2, UserPlus } from "../../../icons";
+  import { vp } from "../../../state/viewport.svelte";
+  import ChannelDetails from "../../mobile/ChannelDetails.svelte";
+  import ServerInviteModal from "../ServerInviteModal.svelte";
   import FullSettings from "../../ui/FullSettings.svelte";
   import ConfirmModal from "../../ui/ConfirmModal.svelte";
   import ChannelOverview from "./ChannelOverview.svelte";
@@ -24,18 +27,28 @@
     });
   const groups = $derived([
     {
-      title: `${channel?.kind === "voice" ? "" : "# "}${channel?.name ?? ""}`,
+      title: vp.mobile ? undefined : `${channel?.kind === "voice" ? "" : "# "}${channel?.name ?? ""}`,
       items: [
         { id: "overview" as const, label: "Vue d'ensemble", icon: Info },
         ...(server && core.can(server.id, "MANAGE_ROLES") ? [{ id: "permissions" as const, label: "Permissions", icon: ShieldIcon }] : []),
       ],
     },
+    ...(vp.mobile && channel && server
+      ? [
+          {
+            items: [
+              ...(channel.kind === "text" && !channel.forum ? [{ label: "Messages épinglés", icon: Pin, action: () => void ui.openModal(ChannelDetails, { channelId, tab: "pins" }) }] : []),
+              ...(core.can(server.id, "CREATE_INVITE") ? [{ label: "Inviter dans le salon", icon: UserPlus, action: () => void ui.openModal(ServerInviteModal, { server, channelId }) }] : []),
+            ],
+          },
+        ]
+      : []),
     { items: [{ label: "Supprimer le salon", icon: Trash2, danger: true, action: remove }] },
   ]);
 </script>
 
 {#if channel && server}
-  <FullSettings label="Paramètres du salon {channel.name}" {groups} bind:page {onclose}>
+  <FullSettings label={vp.mobile ? "Paramètres du salon" : `Paramètres du salon ${channel.name}`} {groups} bind:page root="overview" {onclose}>
     {#if page === "overview"}
       <ChannelOverview {channel} />
     {:else}

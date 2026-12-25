@@ -136,7 +136,7 @@ le reste de ta maison (PC, NAS, caméras, interface de la box). Voici les murs q
    Même compromis, il reste coincé.
 7. **Chiffrement TLS automatique** (Let's Encrypt), renouvelé tout seul. Le protocole de relais
    exigé est la version 3 (qui empêche de rejouer une authentification d'un relais à un autre).
-8. **Pas d'UPnP** : ni le relais ni l'appli n'ouvrent de ports sur ta box à ton insu.
+8. **Pas d'UPnP à ton insu** : le relais n'ouvre jamais de port sur ta box. L'appli ne le demande que si tu l'as choisi (« Ouvrir un passage sur ma box pendant les appels »), et seulement pendant un appel direct.
 
 En mode `onion`, il n'y a plus de port du tout. C'est la box qui bloque tout ce qui vient d'Internet, et le
 programme Tor appelle vers l'extérieur :

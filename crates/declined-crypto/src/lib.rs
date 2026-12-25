@@ -22,6 +22,8 @@
 //! | Bail, révocation, ordre d'effacement | [`lease`] |
 //! | Versions officielles | [`release`] |
 //! | Codes d'invitation | [`invite`] |
+//! | Ajout d'un appareil par QR code | [`link`] |
+//! | Preuve de travail (relais ouvert à tous) | [`work`] |
 //! | Dérivation / MAC / boîte scellée génériques | [`kdf`], [`secretbox`] |
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -35,6 +37,7 @@ pub mod invite;
 pub mod kdf;
 pub mod kem;
 pub mod lease;
+pub mod link;
 pub mod order;
 mod prim;
 pub mod release;
@@ -44,15 +47,17 @@ pub mod sig;
 pub mod vault;
 pub mod wordlist;
 pub mod words;
+pub mod work;
 
 pub use call::{CallKey, FrameCrypter};
 pub use error::{CryptoError, Result};
 pub use file::{CHUNK_SIZE, FileDecryptor, FileEncryptor, FileKey};
 pub use group::{GroupReceiver, GroupSender, SenderKeyDistribution};
-pub use identity::{DeviceCert, DeviceKeyPair, DeviceList, Fingerprint, IdentityKeyPair, IdentityPublic, PrekeyBundle};
+pub use identity::{CertRequest, DeviceCert, DeviceKeyPair, DeviceList, Fingerprint, IdentityKeyPair, IdentityPublic, MAX_DEVICES, PendingDevice, PrekeyBundle, RootKeyPair, RootPublic};
 pub use invite::{Invite, InviteTarget};
 pub use kem::{KemPublic, KemSecret};
 pub use lease::{LeaseGrant, LeaseKey, LeaseRevocation, WipeOrder, WipeScope};
+pub use link::{Link, LinkCode, LinkHost};
 pub use prim::{Secret, ct_eq, random_id};
 pub use session::Session;
 pub use sig::HybridSignature;

@@ -1,12 +1,13 @@
 <!-- Commandes de l'appel (capture 5) : micro et caméra avec leurs menus, partage, options, raccrocher. -->
 <script lang="ts">
+  import { isPhone } from "../../util/platform";
   import { core } from "../../state/core.svelte";
   import { ui, type MenuItem } from "../../state/ui.svelte";
   import { call } from "../../call/call.svelte";
   import { cameraMenu, menuAbove, micMenu, screenMenu } from "../../call/callMenus";
   import { openVoiceSettings } from "../../call/openSettings";
   import { tooltip } from "../../actions/tooltip";
-  import { Mic, MicOff, Video, VideoOff, ChevronDown, MonitorUp, Ellipsis, Phone, HeadphoneOff, Headphones, Drum, Clapperboard } from "../../icons";
+  import { Bluetooth, Ear, Volume2, Mic, MicOff, Video, VideoOff, ChevronDown, MonitorUp, Ellipsis, Phone, HeadphoneOff, Headphones, Drum, Clapperboard } from "../../icons";
   import SoundboardButton from "./SoundboardButton.svelte";
   import MicShareButton from "./MicShareButton.svelte";
   import CinemaModal from "./CinemaModal.svelte";
@@ -38,11 +39,16 @@
       "Cinéma",
     );
   }
+  const ROUTES = { speaker: Volume2, earpiece: Ear, headset: Headphones, bluetooth: Bluetooth };
+  $effect(() => {
+    if (isPhone && call.ready) void call.refreshRoutes();
+  });
   const more = (e: MouseEvent) =>
     above(
       e,
       [
         { label: ui.deafened ? "Réactiver le son" : "Couper le son", icon: ui.deafened ? HeadphoneOff : Headphones, onclick: () => call.toggleDeafen() },
+        ...(call.routes.length ? [{ kind: "separator" as const }, ...call.routes.map((r) => ({ label: r.name, icon: ROUTES[r.kind], checked: r.current, radio: true, onclick: () => void call.setRoute(r.id) }))] : []),
         { kind: "separator" },
         { label: "Réglages voix et vidéo", onclick: openVoiceSettings },
       ],
@@ -62,7 +68,9 @@
     <button class="chev" type="button" aria-label="Options de la caméra" use:tooltip={"Options de la caméra"} data-menu-trigger onclick={(e) => above(e, cameraMenu(openVoiceSettings), "Options de la caméra")}><ChevronDown size={16} /></button>
   </div>
   <div class="group">
-    <button class="btn" class:active={!!call.screen} type="button" disabled={!canVideo} aria-pressed={!!call.screen} aria-label={shareLabel} use:tooltip={shareLabel} data-menu-trigger onclick={(e) => (call.screen ? above(e, screenMenu(share), "Partage d'écran") : share())}><MonitorUp size={20} /></button>
+    {#if !isPhone}
+      <button class="btn" class:active={!!call.screen} type="button" disabled={!canVideo} aria-pressed={!!call.screen} aria-label={shareLabel} use:tooltip={shareLabel} data-menu-trigger onclick={(e) => (call.screen ? above(e, screenMenu(share), "Partage d'écran") : share())}><MonitorUp size={20} /></button>
+    {/if}
     <SoundboardButton side="top" class="btn"><Drum size={20} /></SoundboardButton>
     <button class="btn" class:active={!!film} type="button" aria-label={filmLabel} use:tooltip={filmLabel} data-menu-trigger onclick={cinemaMenu}><Clapperboard size={20} /></button>
     <button class="btn" type="button" aria-label="Autres options" use:tooltip={"Autres options"} data-menu-trigger onclick={more}><Ellipsis size={20} /></button>

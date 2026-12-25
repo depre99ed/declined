@@ -17,13 +17,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use declined_crypto::CallKey;
+use declined_proto::account::OwnMsg;
 use declined_proto::wire::*;
 use declined_proto::{decode, encode, ALPN_CALL};
 use iroh::endpoint::Connection;
 
 pub use media::Hub;
 
-use super::{callplus::CallExtra, state::*, Engine};
+use super::{callplus::CallExtra, devices::device_addr, state::*, Engine};
 use crate::channel_log::MsgOpKind;
 use crate::model::*;
 use crate::net::{self, Inbound, Net, NetOptions, RelayDesc};
@@ -38,6 +39,8 @@ pub struct Peer {
     pub server_mute: bool,
     /// Cette personne cache son adresse : où la joindre.
     pub via: Option<CallVia>,
+    /// Celui de ses appareils qui est dans l'appel. Une personne n'y est que d'un seul à la fois.
+    pub node: [u8; 32],
 }
 
 /// Mon chemin pour un appel, quand je cache mon adresse.
@@ -57,7 +60,7 @@ pub struct Mine {
     /// J'ai lancé cet appel privé : c'est mon appli qui écrit « a commencé un appel ».
     pub caller: bool,
     pub ever: BTreeSet<Uid>,
-    /// Personnes chez qui ça a déjà sonné.
+    /// Appareils chez qui ça a déjà sonné.
     pub rung: BTreeSet<Uid>,
     /// Prévenus : leur version ne joue pas mes sons.
     pub deaf_to_mine: BTreeSet<Uid>,
@@ -79,6 +82,8 @@ pub struct Voice {
     pub route: Option<Route>,
     /// À fermer (voir call_tick).
     pub closing: Vec<Net>,
+    /// Passage demandé à ma box (voir `passage`).
+    pub passage: &'static str,
     /// Dernier son joué par chacun.
     /// Sons encore permis à chacun, et depuis quand ce compte est juste.
     pub sounds_at: BTreeMap<Uid, (f32, Instant)>,
@@ -93,7 +98,17 @@ pub struct Voice {
 impl State {
     pub(super) fn voice_send(&mut self, to: &str, chan: &str, space: &str, msg: VoiceMsg) {
         let scope = Scope { space: space.into(), chan: chan.into() };
-        self.enqueue(to, &AppPayload::Voice { scope, msg }, false, None);
+        // Ce qui n'a de sens que dans l'appel ne va qu'à l'appareil qui y est ; le reste, à tous.
+        let to = match msg {
+            VoiceMsg::Key { .. } | VoiceMsg::Sound { .. } => self.call_addr(to, chan),
+            _ => to.into(),
+        };
+        self.enqueue(&to, &AppPayload::Voice { scope, msg }, false, None);
+    }
+
+    /// L'appareil par lequel cette personne est dans l'appel.
+    pub(super) fn call_addr(&self, uid: &str, chan: &str) -> String {
+        self.voice.rooms.get(chan).and_then(|r| r.get(uid)).map_or_else(|| uid.into(), |p| device_addr(uid, &p.node))
     }
 
     fn my_state_msg(&self) -> Option<(String, String, VoiceMsg)> {
@@ -119,6 +134,9 @@ impl State {
         let p = self.voice.mine.as_ref().expect("présent").me.clone();
         self.voice.rooms.entry(chan.clone()).or_default().insert(self.me.clone(), p);
         self.emit_voice(&chan);
+        if let Some((scope, msg)) = self.own_voice_state() {
+            self.tell_all(&OwnMsg::Voice { scope, msg }, false);
+        }
     }
 
     fn send_key(&mut self, to: &[Uid]) {
@@ -186,6 +204,9 @@ impl State {
         if let Some(d) = self.dms.get(&space) {
             let p = d.peer.clone();
             self.can_talk(&p)?;
+            if !self.is_known_by(&p) {
+                return Err(MAIN_ONLY.into());
+            }
         }
         if self.spaces.get(&space).is_some_and(|s| s.log.state().timeout_until(&self.me, now_ms()).is_some()) {
             return Err("Tu es exclu temporairement : tu ne peux pas rejoindre de salon vocal.".into());
@@ -203,10 +224,13 @@ impl State {
         }
         self.voice_leave();
         self.voice.ringing.remove(chan);
+        self.tell_all(&OwnMsg::CallTaken { chan: chan.into() }, false);
+        // Plus récent que ma présence sur un autre appareil, même si nos horloges diffèrent : c'est elle qui cède.
+        let before = self.voice.rooms.values().filter_map(|r| r.get(&self.me)).map(|p| p.joined_at + 1).max().unwrap_or(0);
         self.voice.mine = Some(Mine {
             chan: chan.into(),
             space: space.clone(),
-            me: Peer { joined_at: now_ms(), video, via: next.as_ref().map(|r| r.via.clone()), ..Default::default() },
+            me: Peer { joined_at: now_ms().max(before), node: *self.device.node_id(), video, via: next.as_ref().map(|r| r.via.clone()), ..Default::default() },
             key: CallKey::generate(0),
             caller,
             ever: [self.me.clone()].into(),
@@ -231,7 +255,9 @@ impl State {
             m.ever.extend(others);
         }
         for u in self.recipients(chan) {
-            self.ring(&u);
+            for k in self.queues(&u) {
+                self.ring(&u, &k);
+            }
         }
         self.wake.notify_one();
         self.emit_call();
@@ -239,16 +265,28 @@ impl State {
         self.view_call().ok_or("appel".into())
     }
 
-    /// Fait sonner chez une personne, une seule fois. Si elle n'est pas encore joignable (elle ou moi
+    /// Fait sonner sur un appareil d'une personne, une seule fois. Si elle n'est pas encore joignable (elle ou moi
     /// venons d'ouvrir l'appli), ça sonnera à sa connexion, pendant la première minute de l'appel.
-    fn ring(&mut self, uid: &str) {
-        let online = self.contacts.get(uid).is_some_and(|c| c.online);
+    fn ring(&mut self, uid: &str, key: &str) {
+        let online = self.is_up(key);
         let Some(m) = &mut self.voice.mine else { return };
-        if !m.caller || !online || now_ms() - m.me.joined_at > 60_000 || !m.rung.insert(uid.into()) {
+        // Elle est déjà là, d'un autre appareil : ça ne sonne plus nulle part chez elle.
+        if !m.caller || !online || now_ms() - m.me.joined_at > 60_000 || m.ever.contains(uid) || m.declined.contains(uid) || !m.rung.insert(key.into()) {
             return;
         }
         let (chan, space, video) = (m.chan.clone(), m.space.clone(), m.me.video);
-        self.voice_send(uid, &chan, &space, VoiceMsg::Ring { video });
+        self.voice_send(&match super::devices::node_of(key) { Some(_) => key.to_string(), None => self.contacts.get(uid).map_or(uid.into(), |c| device_addr(uid, &c.node)) }, &chan, &space, VoiceMsg::Ring { video });
+    }
+
+    /// Refuse l'appel qui sonne dans cette conversation, s'il y en a un.
+    pub fn voice_decline(&mut self, dm: &str) -> Res<()> {
+        if let Some(u) = self.voice.ringing.remove(dm) {
+            let scope = self.scope(dm)?;
+            self.enqueue(&u, &AppPayload::Voice { scope, msg: VoiceMsg::Decline }, false, None);
+            // Mes autres appareils se taisent aussi.
+            self.tell_all(&declined_proto::account::OwnMsg::CallTaken { chan: dm.into() }, false);
+        }
+        Ok(())
     }
 
     pub fn voice_leave(&mut self) {
@@ -259,6 +297,10 @@ impl State {
         }
         for u in self.recipients(&m.chan) {
             self.voice_send(&u, &m.chan, &m.space, VoiceMsg::Leave);
+        }
+        if self.account.is_some() {
+            let scope = Scope { space: m.space.clone(), chan: m.chan.clone() };
+            self.tell_all(&OwnMsg::Voice { scope, msg: VoiceMsg::Leave }, false);
         }
         self.voice.hub.lock().unwrap().close();
         self.voice.closing.extend(self.voice.route.take().and_then(|r| r.net));
@@ -359,17 +401,20 @@ impl State {
         }
     }
 
-    pub fn on_voice(&mut self, from: &str, scope: Scope, msg: VoiceMsg) {
+    pub fn on_voice(&mut self, from: &str, node: [u8; 32], scope: Scope, msg: VoiceMsg) {
         let chan = scope.chan.as_str();
         if self.check_scope(from, &scope).is_err() || !self.grants(from, chan).has(Permission::Connect) {
             return;
         }
         let space = scope.space.clone();
         let same = self.voice.mine.as_ref().is_some_and(|m| m.chan == chan);
+        // L'appareil par lequel elle y est déjà.
+        let there = self.voice.rooms.get(chan).and_then(|r| r.get(from)).map(|p| (p.node, p.joined_at));
         match msg {
             VoiceMsg::Ring { video: _ } => {
                 let friend = self.contacts.get(from).is_some_and(|c| c.rec.rel == Relationship::Friend);
-                if space.starts_with('s') || same || (space.starts_with('d') && !friend) || self.status == Status::Dnd {
+                let elsewhere = self.voice.rooms.get(chan).is_some_and(|r| r.contains_key(&self.me));
+                if space.starts_with('s') || same || elsewhere || (space.starts_with('d') && !friend) || self.status == Status::Dnd {
                     return;
                 }
                 self.voice.ringing.insert(chan.into(), from.into());
@@ -395,6 +440,10 @@ impl State {
                 if via.as_ref().is_some_and(|v| self.by_node.get(&v.node).is_some_and(|u| u != from) || v.node == *self.device.node_id() || v.relays.is_empty() || v.relays.len() > 3 || v.relays.iter().any(|r| r.len() > 400)) {
                     return;
                 }
+                // Elle vient de changer d'appareil : ce que dit encore l'ancien ne compte plus.
+                if there.is_some_and(|(n, t)| n != node && joined_at < t && self.is_up(&device_addr(from, &n))) {
+                    return;
+                }
                 // Une personne n'est que dans un salon à la fois.
                 let elsewhere: Vec<String> = self.voice.rooms.iter().filter(|(c, r)| c.as_str() != chan && r.contains_key(from)).map(|(c, _)| c.clone()).collect();
                 for c in elsewhere {
@@ -402,11 +451,11 @@ impl State {
                 }
                 self.voice_doubt.remove(from);
                 // Même salon, autre arrivée : son appli s'est arrêtée net et revient. Il lui faut une nouvelle clé.
-                if self.voice.rooms.get(chan).and_then(|r| r.get(from)).is_some_and(|p| p.joined_at != joined_at) {
+                if self.voice.rooms.get(chan).and_then(|r| r.get(from)).is_some_and(|p| p.joined_at != joined_at || p.node != node) {
                     self.peer_left(from, chan);
                 }
                 let room = self.voice.rooms.entry(chan.into()).or_default();
-                let old = room.insert(from.into(), Peer { joined_at, mute, deaf, video, streaming, server_mute: false, via });
+                let old = room.insert(from.into(), Peer { joined_at, mute, deaf, video, streaming, server_mute: false, via, node });
                 if let (Some(o), Some(p)) = (&old, room.get_mut(from)) {
                     p.server_mute = o.server_mute;
                 }
@@ -441,10 +490,12 @@ impl State {
                     self.voice.ringing.remove(chan);
                     self.emit(CoreEvent::CallIncoming { dm_id: chan.into(), from_user_id: String::new() });
                 }
-                self.peer_left(from, chan);
+                if there.is_some_and(|t| t.0 == node) {
+                    self.peer_left(from, chan);
+                }
             }
             VoiceMsg::Key { key } => {
-                if !same {
+                if !same || there.is_some_and(|t| t.0 != node) {
                     return;
                 }
                 let Ok(key) = decode::<CallKey>(&key) else { return };
@@ -482,6 +533,71 @@ impl State {
         self.emit_voice(chan);
     }
 
+    /// Un appareil d'une personne s'est déconnecté.
+    pub(super) fn voice_device_gone(&mut self, uid: &str, node: &[u8; 32]) {
+        let rooms: Vec<String> = self.voice.rooms.iter().filter(|(_, r)| r.get(uid).is_some_and(|p| p.node == *node)).map(|(c, _)| c.clone()).collect();
+        for c in rooms {
+            self.peer_left(uid, &c);
+        }
+        if self.contacts.get(uid).is_none_or(|c| !c.online) {
+            self.voice.ringing.retain(|_, u| u != uid);
+        }
+    }
+
+    // ------------------------------------------------------------ mes autres appareils
+
+    pub(super) fn own_voice_state(&self) -> Option<(Scope, VoiceMsg)> {
+        self.account.as_ref()?;
+        self.my_state_msg().map(|(chan, space, m)| (Scope { space, chan }, m))
+    }
+
+    /// Je suis (ou je ne suis plus) dans un appel sur un autre de mes appareils.
+    pub(super) fn on_own_voice(&mut self, via: [u8; 32], scope: Scope, msg: VoiceMsg) {
+        let chan = scope.chan.as_str();
+        if self.locate(chan).is_none_or(|(s, _)| s != scope.space) {
+            return;
+        }
+        match msg {
+            VoiceMsg::State { joined_at, mute, deaf, video, streaming, via: relay } => {
+                match self.voice.mine.as_ref().map(|m| m.me.joined_at) {
+                    Some(mine) if (mine, self.device.node_id()) >= (joined_at, &via) => return, // c'est l'autre qui va partir
+                    Some(_) => {
+                        self.voice_leave();
+                        self.toast("info", "Ton appel continue sur un autre de tes appareils.");
+                    }
+                    None => {}
+                }
+                self.own_voice_gone(&via);
+                self.voice.rooms.entry(chan.into()).or_default().insert(self.me.clone(), Peer { joined_at, mute, deaf, video, streaming, server_mute: false, via: relay, node: via });
+                self.stop_ringing(chan);
+                self.emit_voice(chan);
+            }
+            VoiceMsg::Leave => self.own_voice_gone(&via),
+            _ => {}
+        }
+    }
+
+    pub(super) fn own_voice_gone(&mut self, node: &[u8; 32]) {
+        let me = self.me.clone();
+        let rooms: Vec<String> = self.voice.rooms.iter().filter(|(_, r)| r.get(&me).is_some_and(|p| p.node == *node)).map(|(c, _)| c.clone()).collect();
+        for c in rooms {
+            if let Some(r) = self.voice.rooms.get_mut(&c) {
+                r.remove(&me);
+                if r.is_empty() {
+                    self.voice.rooms.remove(&c);
+                }
+            }
+            self.emit_voice(&c);
+        }
+    }
+
+    /// Répondu ou refusé ailleurs.
+    pub(super) fn stop_ringing(&mut self, chan: &str) {
+        if self.voice.ringing.remove(chan).is_some() {
+            self.emit(CoreEvent::CallIncoming { dm_id: chan.into(), from_user_id: String::new() });
+        }
+    }
+
     /// Quelqu'un s'est déconnecté, ou a quitté un serveur.
     pub fn voice_forget(&mut self, uid: &str, space: Option<&str>) {
         let rooms: Vec<String> = self.voice.rooms.iter().filter(|(_, r)| r.contains_key(uid)).map(|(c, _)| c.clone()).collect();
@@ -494,11 +610,14 @@ impl State {
     }
 
     /// Une personne se connecte : lui dire si je suis dans un vocal qu'elle voit.
-    pub fn voice_connected(&mut self, uid: &str) {
+    /// `to` : l'appareil qui vient d'arriver, ou tous.
+    pub fn voice_connected(&mut self, uid: &str, to: &str) {
         let Some((chan, space, msg)) = self.my_state_msg() else { return };
         if self.recipients(&chan).iter().any(|u| u == uid) {
-            self.voice_send(uid, &chan, &space, msg);
-            self.ring(uid);
+            self.voice_send(to, &chan, &space, msg);
+            for k in self.queues(to) {
+                self.ring(uid, &k);
+            }
         }
     }
 
@@ -553,6 +672,7 @@ impl State {
             whisper: m.extra.whisper.iter().cloned().collect(),
             mic: m.extra.mic_view(),
             film: m.extra.film_view(),
+            passage: if self.voice.passage.is_empty() { "off" } else { self.voice.passage }.into(),
         })
     }
 
@@ -565,6 +685,7 @@ impl State {
     }
 }
 
+const MAIN_ONLY: &str = "Cette personne a une version de Declined qui ne connaît pas encore tes autres appareils. Appelle-la depuis ton appareil principal.";
 const NO_RELAY: &str = "Pour cacher ton adresse IP pendant un appel, il faut un relais. Ajoute-en un dans Paramètres, Relais et réseau.";
 
 impl Engine {
@@ -623,7 +744,13 @@ impl Engine {
     }
 
     pub(super) async fn dial_call(&self, uid: &str, via: Option<CallVia>) -> Res<Connection> {
-        let Some(v) = via else { return self.dial(uid, ALPN_CALL).await };
+        let Some(v) = via else {
+            let to = {
+                let st = self.st.lock().await;
+                st.voice.mine.as_ref().map_or_else(|| uid.to_string(), |m| st.call_addr(uid, &m.chan))
+            };
+            return self.dial(&to, ALPN_CALL).await;
+        };
         let urls = |l: &[String]| l.iter().filter_map(|r| Some(RelayDesc::parse(r)?.url)).collect::<Vec<_>>();
         // Même relais que moi : par mon appareil éphémère. Sinon par ma connexion habituelle (Tor compris).
         let mut relays = v.relays.clone();

@@ -1,4 +1,5 @@
 <!--
+  Sur téléphone : un sommaire en cartes, puis une page par rubrique.
   Paramètres plein écran (captures 24 à 30) : navigation de 238 px alignée à droite, contenu de 660 px,
   bouton rond ESC à 40 px du contenu, barre des modifications en attente en bas.
 -->
@@ -10,6 +11,10 @@
   import { X } from "../../icons";
   import WindowControls from "../layout/WindowControls.svelte";
   import UnsavedBar from "./UnsavedBar.svelte";
+  import { vp } from "../../state/viewport.svelte";
+  import Page from "../mobile/Page.svelte";
+  import type { SettingGroup, SettingItem } from "../mobile/settingsItem";
+  import SettingsList from "../mobile/SettingsList.svelte";
 
   type NavItem = { id: P; label: string; icon?: Component<any> } | { action: () => void; label: string; icon?: Component<any>; danger?: boolean };
   let {
@@ -20,6 +25,10 @@
     bare = false,
     onclose,
     children,
+    head,
+    direct = false,
+    onup,
+    root,
   }: {
     label: string;
     groups: { title?: string; items: NavItem[] }[];
@@ -30,6 +39,14 @@
     bare?: boolean;
     onclose: () => void;
     children: Snippet;
+    /** Téléphone : au-dessus du sommaire (icône et nom du serveur). */
+    head?: Snippet;
+    /** Téléphone : ouvre tout de suite la page demandée, sans le sommaire. */
+    direct?: boolean;
+    /** Téléphone : retour depuis une page qui a ses propres niveaux ; `true` si elle l'a pris. */
+    onup?: () => boolean;
+    /** Téléphone : page montrée au-dessus du sommaire au lieu d'y figurer (nom et sujet d'un salon). */
+    root?: P;
   } = $props();
 
   const guard = new Guard();
@@ -37,12 +54,60 @@
   const leave = () => {
     if (guard.canLeave()) onclose();
   };
-  $effect(() => pushLayer(leave));
+  $effect(() => (vp.mobile ? undefined : pushLayer(leave)));
+  // ---------- Téléphone ----------
+  // svelte-ignore state_referenced_locally
+  let inside = $state(!root && (direct || groups.flatMap((g) => g.items).filter((it) => "id" in it).length === 1));
+  const title = $derived(groups.flatMap((g) => g.items).find((it) => "id" in it && it.id === page)?.label ?? label);
+  const mobileGroups = $derived<SettingGroup[]>(
+    groups.map((g, i) => ({
+      title: head && i === 0 ? "Paramètres" : g.title,
+      items: g.items.filter((it) => !root || !("id" in it) || it.id !== root).map((it): SettingItem => ("id" in it ? { label: it.label, icon: it.icon, onclick: () => void ((page = it.id), (inside = true)) } : { label: it.label, icon: it.icon, danger: it.danger, onclick: () => void (guard.canLeave() && it.action()) })),
+    })).filter((g) => g.items.length),
+  );
+  function up() {
+    if (!guard.canLeave() || onup?.()) return;
+    if (direct || groups.flatMap((g) => g.items).filter((it) => "id" in it).length === 1) onclose();
+    else {
+      inside = false;
+      if (root) page = root;
+    }
+  }
+  /** « Enregistrer » est en haut ; la barre du bas ne vient que si l'on part sans l'avoir fait. */
+  let nudged = $state(false);
+  $effect(() => {
+    if (guard.nudge) nudged = true;
+  });
+  $effect(() => {
+    if (!guard.pending?.dirty) nudged = false;
+  });
   function go(id: P) {
     if (id !== page && guard.canLeave()) page = id;
   }
 </script>
 
+{#snippet action()}
+  {#if guard.pending}<button type="button" disabled={!guard.pending.dirty || guard.pending.saving || !!guard.pending.blocked} onclick={() => guard.pending?.save()}>Enregistrer</button>{/if}
+{/snippet}
+
+{#if vp.mobile}
+  <Page title={label} icon={root ? "back" : "close"} line={!root} wide={!root} panel={!!root} up={!root} onclose={leave} {action}>
+    <div class={["m-list scroll m-settings", { root }]} data-page={root}>
+      {@render head?.()}
+      {#if root && !inside}{@render children()}<div class="gap"></div>{/if}
+      <SettingsList groups={mobileGroups} />
+    </div>
+    {#if nudged && !inside}<div class="m-bar"><UnsavedBar {guard} /></div>{/if}
+  </Page>
+  {#if inside}
+    <Page {title} wide={!root} line={!root} panel={!!root} onclose={up} {action}>
+      {#key page}
+        {#if bare}<div class="m-bare" data-page={page}>{@render children()}</div>{:else}<div class={["m-list scroll m-settings", { root }]} data-page={page}>{@render children()}</div>{/if}
+      {/key}
+      {#if nudged}<div class="m-bar"><UnsavedBar {guard} /></div>{/if}
+    </Page>
+  {/if}
+{:else}
 <div class="full" role="dialog" aria-modal="true" aria-label={label} use:trapFocus>
   <header><WindowControls /></header>
   <nav class="side scroll-thin" aria-label={label}>
@@ -82,8 +147,44 @@
     <div class={["bar", { bare }]}><UnsavedBar {guard} /></div>
   </div>
 </div>
+{/if}
 
 <style>
+  .m-list {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    padding: 16px 12px calc(24px + var(--safe-b));
+    --m-card: var(--m-page-card);
+    --m-line: #28282a;
+  }
+  .m-list:has(+ .m-bar > :global(*)) {
+    padding-bottom: calc(140px + var(--safe-b));
+  }
+  .m-list > :global(.m-title:first-child) {
+    padding-top: 0;
+  }
+  .m-list.root {
+    padding-top: 4px;
+    --m-card: #151517;
+    --m-line: #2f2f32;
+  }
+  .gap {
+    height: 24px;
+  }
+  .m-bare {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    --m-card: var(--m-page-card);
+  }
+  .m-bar {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: calc(12px + var(--safe-b));
+    z-index: 5;
+  }
   .full {
     position: fixed;
     inset: 0;

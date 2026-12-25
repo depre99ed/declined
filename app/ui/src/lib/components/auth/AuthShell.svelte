@@ -1,6 +1,8 @@
 <!-- Cadre plein écran du premier lancement et du verrouillage : barre de fenêtre, colonne centrée. -->
 <script lang="ts">
+  import { here } from "../../util/platform";
   import type { Snippet } from "svelte";
+  import { vp } from "../../state/viewport.svelte";
   import WindowControls from "../layout/WindowControls.svelte";
   import Logo from "../layout/Logo.svelte";
   import { ArrowLeft } from "../../icons";
@@ -16,7 +18,7 @@
 </script>
 
 <div class="shell">
-  <header><WindowControls /></header>
+  {#if !vp.mobile}<header><WindowControls /></header>{/if}
   <div class="scroller scroll" bind:this={scroller}>
     {#key title}
       <main class={{ top }} style:width="{width}px" {@attach focusField}>
@@ -26,7 +28,7 @@
           <span class="logo"><Logo size={40} /></span>
         {/if}
         <h1>{title}</h1>
-        {#if text}<p class="lead">{text}</p>{/if}
+        {#if text}<p class="lead">{here(text)}</p>{/if}
         {@render children()}
       </main>
     {/key}
@@ -34,6 +36,20 @@
 </div>
 
 <style>
+  :global([data-mobile]) .shell {
+    padding-top: var(--safe-t);
+  }
+  :global([data-mobile]) .scroller {
+    padding: 24px 16px calc(24px + var(--safe-b));
+  }
+  :global([data-mobile]) main :global(.btn.lg) {
+    height: 48px;
+    border-radius: var(--m-r);
+  }
+  :global([data-mobile]) .back {
+    min-height: 44px;
+    margin: -12px 0 12px;
+  }
   .shell {
     height: 100%;
     display: flex;

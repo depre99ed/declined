@@ -3,7 +3,8 @@
   import Nameplate from "../../decor/Nameplate.svelte";
   import StyledName from "../../decor/StyledName.svelte";
   import { styleOf } from "../../decor/style.svelte";
-  import type { Server, Member } from "../../api/types";
+  import type { Server } from "../../api/types";
+  import { memberGroups } from "./memberGroups";
   import { core } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
   import { tooltip } from "../../actions/tooltip";
@@ -16,26 +17,7 @@
 
   let { server, memberIds }: { server: Server; memberIds?: string[] } = $props();
 
-  const groups = $derived.by(() => {
-    const members = memberIds ? server.members.filter((m) => memberIds.includes(m.userId)) : server.members;
-    const hoisted = server.roles.filter((r) => r.hoist && r.id !== server.id).sort((a, b) => b.position - a.position);
-    const out: { id: string; title: string; members: Member[]; offline?: boolean }[] = hoisted.map((r) => ({ id: r.id, title: r.name, members: [] }));
-    const online: Member[] = [];
-    const offline: Member[] = [];
-    for (const m of members) {
-      if (core.status(m.userId) === "offline") {
-        offline.push(m);
-        continue;
-      }
-      const top = hoisted.find((r) => m.roleIds.includes(r.id));
-      if (top) out.find((g) => g.id === top.id)!.members.push(m);
-      else online.push(m);
-    }
-    const byName = (a: Member, b: Member) => core.displayName(a.userId, server.id).localeCompare(core.displayName(b.userId, server.id), "fr");
-    out.push({ id: "online", title: "En ligne", members: online });
-    out.push({ id: "offline", title: "Hors ligne", members: offline, offline: true });
-    return out.filter((g) => g.members.length).map((g) => ({ ...g, members: g.members.sort(byName) }));
-  });
+  const groups = $derived(memberGroups(server, memberIds));
 </script>
 
 <aside class="members scroll-thin" aria-label="Membres">

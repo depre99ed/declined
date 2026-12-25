@@ -1,5 +1,6 @@
 <!-- « Mes autocollants » : ajouter, renommer, supprimer. -->
 <script lang="ts">
+  import { words } from "../../util/words";
   import { onMount } from "svelte";
   import type { MySticker } from "../../api/types";
   import { core, errorText } from "../../state/core.svelte";
@@ -31,7 +32,7 @@
   const remove = (s: MySticker) =>
     ui.openModal(ConfirmModal, {
       title: `Supprimer « ${s.name} »`,
-      text: "Cet autocollant est effacé de ce PC. Ceux déjà envoyés restent dans les conversations.",
+      text: `Cet autocollant est effacé de ${words.here}. Ceux déjà envoyés restent dans les conversations.`,
       confirm: "Supprimer",
       danger: true,
       onconfirm: () => myStickers.remove(s.id),

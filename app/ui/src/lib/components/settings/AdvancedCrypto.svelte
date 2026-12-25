@@ -1,5 +1,6 @@
 <!-- Ce que l'appli utilise vraiment (docs/THREAT-MODEL.md), et qui voit quoi. -->
 <script lang="ts">
+  import { words } from "../../util/words";
   import { core } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
   import { copyText } from "../../util/clipboard";
@@ -10,7 +11,7 @@
     ["Contenu", "XChaCha20-Poly1305, une clé par message"],
     ["Renouvellement", "Les clés avancent à chaque message et changent à chaque réponse"],
     ["Mots de vérification", "SHA3 et Argon2id"],
-    ["Coffre de ce PC", core.security?.vaultParams ?? "Argon2id"],
+    [`Coffre de ${words.here}`, core.security?.vaultParams ?? "Argon2id"],
   ]);
   const SEES: [string, string][] = [
     ["Ton fournisseur d'accès", "Que tu es connecté, à quelles adresses et combien d'octets. Jamais le contenu."],

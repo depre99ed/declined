@@ -1,5 +1,6 @@
 <!-- Thèmes de couleur : quelques-uns tout faits, et le sien (deux couleurs, angle, intensité). -->
 <script lang="ts">
+  import { words } from "../../util/words";
   import type { ColorTheme } from "../../api/types";
   import { core } from "../../state/core.svelte";
   import { PRESET_THEMES, swatch, valid } from "../../util/appTheme";
@@ -44,7 +45,7 @@
       <span>Intensité</span>
       {#key current.strength}<Slider label="Intensité des couleurs" value={current.strength} min={0} max={100} step={5} format={(v) => `${v} %`} onchange={(v) => change({ strength: v })} />{/key}
     </div>
-    <p>L'intensité est limitée d'elle-même pour que le texte reste lisible. Ces couleurs ne sont visibles que sur ton PC.</p>
+    <p>L'intensité est limitée d'elle-même pour que le texte reste lisible. Ces couleurs ne sont visibles que sur {words.yours}.</p>
   </div>
 {/if}
 

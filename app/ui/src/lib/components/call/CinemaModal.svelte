@@ -1,5 +1,6 @@
 <!-- Choisir le film : une vidéo du PC (essayée ici avant l'envoi) ou une vidéo déjà dans la conversation. -->
 <script lang="ts">
+  import { vp } from "../../state/viewport.svelte";
   import { onMount } from "svelte";
   import type * as T from "../../api/types";
   import { core, errorText } from "../../state/core.svelte";
@@ -78,7 +79,7 @@
 
 <Modal title="Cinéma" subtitle="Tout le monde dans l'appel lit la même vidéo, au même moment." size="md" {onclose}>
   <div class="content">
-    <div><Button onclick={fromPc} disabled={!!busy}>Choisir une vidéo sur mon PC</Button></div>
+    <div><Button onclick={fromPc} disabled={!!busy}>{vp.mobile ? "Choisir une vidéo sur mon téléphone" : "Choisir une vidéo sur mon PC"}</Button></div>
     {#if error}<Notice tone="warning">{error}</Notice>{/if}
     {#if busy}<p class="busy" role="status"><Spinner /> {busy}</p>{/if}
     <h3>Déjà dans la conversation</h3>

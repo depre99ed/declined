@@ -1,8 +1,11 @@
 <script lang="ts">
+  import { vp } from "../../state/viewport.svelte";
   import { core } from "../../state/core.svelte";
   import Toggle from "../ui/Toggle.svelte";
   import Section from "./Section.svelte";
   import Row from "./Row.svelte";
+  import PhoneBackground from "./PhoneBackground.svelte";
+  import { isPhone } from "../../util/platform";
   import Button from "../ui/Button.svelte";
   import AppSounds from "./AppSounds.svelte";
   import { getGoto } from "./settingsNav";
@@ -11,8 +14,8 @@
 </script>
 
 <Section id="notifications" title="Notifications">
-  <Row label="Notifications sur le bureau" text="Pour les messages privés et les mentions. Le statut Ne pas déranger les coupe.">
-    {#snippet control()}<Toggle label="Notifications sur le bureau" checked={s.desktopNotifications} onchange={(v) => core.setSettings({ desktopNotifications: v })} />{/snippet}
+  <Row label={vp.mobile ? "Notifications" : "Notifications sur le bureau"} text="Pour les messages privés et les mentions. Le statut Ne pas déranger les coupe.">
+    {#snippet control()}<Toggle label={vp.mobile ? "Notifications" : "Notifications sur le bureau"} checked={s.desktopNotifications} onchange={(v) => core.setSettings({ desktopNotifications: v })} />{/snippet}
   </Row>
   <Row label="Sons" text="Message privé ou mention, appel entrant, arrivée et départ en vocal.">
     {#snippet control()}<Toggle label="Sons" checked={s.notificationSounds} onchange={(v) => core.setSettings({ notificationSounds: v })} />{/snippet}
@@ -27,6 +30,7 @@
 
 <Section id="sons" title="Sons de l'appli"><AppSounds /></Section>
 
+{#if isPhone}<PhoneBackground />{:else if !vp.mobile}
 <Section id="fond" title="En arrière-plan">
   <Row label="Rester ouverte quand je ferme la fenêtre" text={s.ghostMode ? "En mode fantôme, fermer la fenêtre verrouille et arrête l'appli." : "L'appli reste près de l'horloge et reçoit toujours messages et appels. Clic droit sur son icône pour quitter."}>
     {#snippet control()}<Toggle label="Rester ouverte quand je ferme la fenêtre" checked={s.closeToTray && !s.ghostMode} disabled={s.ghostMode} onchange={(v) => core.setSettings({ closeToTray: v })} />{/snippet}
@@ -35,3 +39,4 @@
     {#snippet control()}<Toggle label="Démarrer avec Windows" checked={s.autostart} onchange={(v) => core.setSettings({ autostart: v })} />{/snippet}
   </Row>
 </Section>
+{/if}

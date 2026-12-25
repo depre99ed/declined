@@ -14,6 +14,12 @@ const PAIRING_HASH_CONTEXT: &str = "declined/relay/1 pairing-code-hash";
 /// Prefix of a pairing ticket string.
 pub const TICKET_PREFIX: &str = "declined-relais:";
 
+/// Prefix of a public relay line string.
+pub const PUBLIC_PREFIX: &str = "declined-public:";
+/// Relay access "token" of someone who has no mailbox yet. Not a secret: it only opens the small, slow and short
+/// waiting room of a public relay, just long enough to ask for a mailbox.
+pub const PUBLIC_ENTRY: &str = "declinedpublic1";
+
 /// Alphabet of pairing codes (Crockford base32: no I, L, O, U).
 const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// Number of significant characters in a pairing code (12 x 5 bits = 60 bits).
@@ -216,6 +222,33 @@ impl std::str::FromStr for PairingTicket {
     }
 }
 
+/// A relay opened to everybody: its onion address (never an ordinary one) and its mailbox service.
+///
+/// String form: `declined-public:<onion>#<mailbox endpoint id, z-base-32>`. Printed by `declined-relay public status`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicRelay {
+    pub onion: String,
+    pub mailbox_node: iroh::EndpointId,
+}
+
+impl std::fmt::Display for PublicRelay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{PUBLIC_PREFIX}{}#{}", self.onion, self.mailbox_node.to_z32())
+    }
+}
+
+impl std::str::FromStr for PublicRelay {
+    type Err = &'static str;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let rest = s.trim().strip_prefix(PUBLIC_PREFIX).ok_or("préfixe manquant")?;
+        let (onion, node) = rest.split_once('#').ok_or("identifiant manquant")?;
+        if !is_onion(onion) {
+            return Err("seule une adresse .onion est acceptée");
+        }
+        Ok(Self { onion: onion.into(), mailbox_node: iroh::EndpointId::from_z32(node).map_err(|_| "identifiant invalide")? })
+    }
+}
+
 /// Network-probe settings for Declined endpoints: HTTPS latency probes to the configured relays
 /// stay on (without them a relay-only endpoint never picks a home relay), the captive-portal
 /// check (plain HTTP on port 80) is off.
@@ -271,6 +304,16 @@ mod tests {
             };
             let s = t.to_string();
             assert_eq!(s.parse::<PairingTicket>().unwrap(), t);
+        }
+    }
+
+    #[test]
+    fn a_public_line_never_holds_an_ordinary_address() {
+        let p = PublicRelay { onion: "a".repeat(56) + ".onion", mailbox_node: iroh::SecretKey::from_bytes(&[7; 32]).public() };
+        assert_eq!(p.to_string().parse::<PublicRelay>().unwrap(), p);
+        let node = p.mailbox_node.to_z32();
+        for bad in [format!("{PUBLIC_PREFIX}relais.example.org#{node}"), format!("{PUBLIC_PREFIX}https://relais.example.org#{node}"), format!("{PUBLIC_PREFIX}{}", p.onion), String::new()] {
+            assert!(bad.parse::<PublicRelay>().is_err(), "{bad}");
         }
     }
 

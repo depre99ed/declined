@@ -361,27 +361,57 @@ function formantOf(x: Float32Array, f0: number) {
   return (h + (0.5 * (a - c)) / (a - 2 * b + c)) * f0;
 }
 
-test("voix modifiée : hauteur et timbre changés séparément, 30 ms au plus", () => {
-  assert.ok(VOICE_LATENCY / 48 <= 30);
+test("voix modifiée : deux crans nets de chaque côté", () => {
+  assert.ok(VOICE_LATENCY / 48 <= 40);
   const x = vowel(120, 850, 48000);
   const near = (v: number, want: number, tol: number, what: string) => assert.ok(Math.abs(v / want - 1) < tol, `${what} : ${v} au lieu de ${want}`);
-  near(pitchOf(shift(x, "low")), 96, 0.04, "grave");
-  near(pitchOf(shift(x, "high")), 156, 0.04, "aiguë");
-  near(formantOf(shift(x, "low"), 96), 850 * 0.87, 0.06, "timbre grave");
-  near(formantOf(shift(x, "high"), 156), 850 * 1.15, 0.06, "timbre aigu");
-  // Neutre : deux voix éloignées se retrouvent à la même hauteur.
-  const [man, woman] = [105, 215].map((f) => pitchOf(shift(vowel(f, 850, 96000), "neutral").subarray(40000)));
-  assert.ok(Math.abs(man / woman - 1) < 0.08, `${man} et ${woman}`);
+  for (const [mode, p, f] of [["very_low", 0.63, 0.78], ["low", 0.8, 0.9], ["high", 1.28, 1.12], ["very_high", 1.68, 1.28]] as const) {
+    near(pitchOf(shift(x, mode)), 120 * p, 0.04, `hauteur ${mode}`);
+    near(formantOf(shift(x, mode), 120 * p), 850 * f, 0.07, `timbre ${mode}`);
+  }
+});
+
+const rms = (z: Float32Array) => Math.sqrt(z.reduce((s, v) => s + v * v, 0) / z.length);
+/** Écart type relatif entre deux sons : 0 s'ils sont identiques. */
+const gap = (a: Float32Array, b: Float32Array) => rms(a.map((v, i) => v - b[i])) / rms(a);
+
+test("reportage : la hauteur émise ne suit pas la tienne", () => {
+  const [a, b] = [100, 230].map((f) => shift(vowel(f, 850, 96000), "report"));
+  for (const y of [a, b]) assert.ok(Math.abs(pitchOf(y.subarray(24000)) / 125 - 1) < 0.06, `${pitchOf(y.subarray(24000))} Hz`);
+});
+
+test("voix modifiée : « neutre » d'avant et valeur inconnue donnent « Reportage »", () => {
+  const x = vowel(130, 850, 48000);
+  for (const mode of ["neutral", "n'importe quoi"]) assert.equal(gap(shift(x, mode as VoiceMode), shift(x, "report")), 0, mode);
+});
+
+test("voix modifiée : un changement de mode ne laisse rien passer de la voix claire", () => {
+  const x = vowel(130, 850, 144000);
+  const modes = ["very_low", "low", "report", "high", "very_high", "report", "low"] as const;
+  const v = new VoiceShift("high", () => 0.5);
+  const out = new Float32Array(128);
+  for (let i = 0, m = 0; i + 128 <= x.length; i += 128) {
+    if (i % 19200 === 0) {
+      v.setMode(modes[m++ % modes.length]);
+      // Le bloc qui suit un changement est muet (mémoire vide).
+      v.process(x.subarray(i, i + 128), out);
+      assert.ok(out.every((s) => s === 0));
+    } else v.process(x.subarray(i, i + 128), out);
+    // Aucun bloc ne ressemble à la voix d'origine, retard compris.
+    if (i > VOICE_LATENCY && rms(out) > 0.01) assert.ok(gap(x.subarray(i - VOICE_LATENCY, i - VOICE_LATENCY + 128), out) > 0.25, `bloc ${i}`);
+  }
 });
 
 test("voix modifiée : silence, bruit et sons extrêmes sans valeur folle", () => {
-  for (const mode of ["low", "high", "neutral"] as const) {
+  for (const mode of ["very_low", "low", "high", "very_high", "report"] as const) {
     assert.ok(shift(new Float32Array(48000), mode).every((v) => v === 0));
     const noise = Float32Array.from({ length: 48000 }, () => Math.random() * 0.4 - 0.2);
     const y = shift(noise, mode);
-    const rms = (z: Float32Array) => Math.sqrt(z.reduce((s, v) => s + v * v, 0) / z.length);
     assert.ok(rms(y) > 0.4 * rms(noise) && rms(y) < 1.3 * rms(noise), `${mode} ${rms(y)} ${rms(noise)}`);
     assert.ok(shift(vowel(40, 300, 48000), mode).every((v) => Number.isFinite(v) && Math.abs(v) < 4));
+    const broken = vowel(120, 850, 48000);
+    broken[30000] = NaN;
+    assert.ok(shift(broken, mode).every((v) => Number.isFinite(v)));
   }
 });
 

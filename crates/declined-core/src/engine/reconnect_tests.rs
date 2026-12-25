@@ -146,7 +146,7 @@ async fn a_wrong_absence_corrects_itself() {
         let mut st = e.st.lock().await;
         let node = st.contacts[&b.id].node;
         st.online_nodes.remove(&node);
-        st.on_disconnected(&b.id);
+        st.on_disconnected(&b.id, &node);
     }
     assert!(!see_each_other(&a, &b).await);
     eprintln!("absence fausse : {:.1} s", time_to_meet(&a, &b, 15).await);
@@ -205,6 +205,19 @@ async fn a_spy_on_the_wire_and_on_the_disks_reads_nothing() {
         st.file(&id).is_some_and(|f| f.complete())
     })
     .await;
+    // Un téléphone rejoint le compte d'Alice, par le relais : tout son compte passe par là.
+    // Il garde les choix d'Alice : Tor et adresse cachée. Sans son propre « Tor », il ne se connecterait pas.
+    let cp = Cable::new().await;
+    let phone = Pc::bare().await;
+    phone.app.set_tor_proxy(Some(cp.1.clone()));
+    let phone = super::devices_tests::link_on(&a, phone, "Pixel").await;
+    until("le téléphone a tout", || async { phone.texts(&dm).await.iter().any(|t| t == text) }).await;
+    let keys: Vec<Vec<u8>> = {
+        let (e, p) = (a.app.engine().unwrap(), phone.app.engine().unwrap());
+        let st = e.st.lock().await;
+        let (id, root) = (st.identity.to_secret_bytes(), st.account.as_ref().unwrap().root.as_ref().unwrap().to_secret_bytes());
+        [id.expose().chunks(32), root.expose().chunks(32), e.device_secret.chunks(32), p.device_secret.chunks(32)].into_iter().flatten().map(<[u8]>::to_vec).collect()
+    };
     // Un appel, avec une « voix » reconnaissable.
     a.call("startDmCall", json!({ "dmId": dm, "video": false })).await;
     until("ça sonne", || async { b.saw(|e| e["type"] == "call.incoming") }).await;
@@ -235,16 +248,17 @@ async fn a_spy_on_the_wire_and_on_the_disks_reads_nothing() {
     b.say(&dm, "et celui-ci attend: moulin deux").await;
     until("déposé sur le relais", || async { disk().len() > before + 500 }).await;
     b.call("lock", json!({})).await;
+    phone.call("lock", json!({})).await;
 
     let wire = seen();
-    let mut places = vec![("câble", wire)];
-    for (n, d) in [("disque du relais", r.run.service.data_dir().to_path_buf()), ("disque d'Alice", a.dir.path().into()), ("disque de Bob", b.dir.path().into())] {
+    let mut places = vec![("câble", wire), ("câble du téléphone", cp.2.lock().unwrap().clone())];
+    for (n, d) in [("disque du relais", r.run.service.data_dir().to_path_buf()), ("disque d'Alice", a.dir.path().into()), ("disque de Bob", b.dir.path().into()), ("disque du téléphone", phone.dir.path().into())] {
         places.push((n, walk(&d).iter().filter_map(|f| std::fs::read(f).ok()).flatten().collect()));
     }
     for (n, bytes) in &places {
         eprintln!("{n} : {} octets fouillés", bytes.len());
         assert!(bytes.len() > 1000, "{n} : rien à fouiller, l'essai ne prouve rien");
-        for secret in [text.as_bytes(), b"moulin deux", name.as_bytes(), &body[..27], &voice[..13], b"alice", b"ALICE", PW.as_bytes()] {
+        for secret in [text.as_bytes(), b"moulin deux", name.as_bytes(), &body[..27], &voice[..13], b"alice", b"ALICE", b"Pixel", PW.as_bytes()].into_iter().chain(keys.iter().map(Vec::as_slice)) {
             assert!(!holds(bytes, secret), "{n} : « {} » en clair", String::from_utf8_lossy(secret));
         }
     }

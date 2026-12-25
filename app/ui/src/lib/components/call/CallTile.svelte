@@ -13,6 +13,7 @@
   import { styleOf } from "../../decor/style.svelte";
   import { core } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
+  import { vp } from "../../state/viewport.svelte";
   import { call, type Tile } from "../../call/call.svelte";
   import { showFull, tileMenu } from "../../call/callMenus";
   import { openVoiceSettings } from "../../call/openSettings";
@@ -25,7 +26,7 @@
   import Slider from "../ui/Slider.svelte";
   import ScreenShareModal from "./ScreenShareModal.svelte";
 
-  let { tile, width, height, large = false, onopen }: { tile: Tile; width: number; height: number; large?: boolean; /** Vignette flottante : un clic ramène à l'appel. */ onopen?: () => void } = $props();
+  let { tile, width, height, large = false, avatarSize, onopen }: { tile: Tile; width: number; height: number; large?: boolean; avatarSize?: number; /** Vignette flottante : un clic ramène à l'appel. */ onopen?: () => void } = $props();
 
   const s = $derived(tile.state);
   const userId = $derived(s.userId);
@@ -41,7 +42,7 @@
   const deaf = $derived(s.selfDeaf || s.serverDeaf);
   const small = $derived(width < 240);
   const tiny = $derived(width < 150);
-  const avatar = $derived(tiny ? 24 : small ? 40 : large ? 120 : width < 360 ? 56 : 80);
+  const avatar = $derived(avatarSize ? avatarSize : vp.mobile ? (tiny ? 40 : small ? 56 : 80) : tiny ? 24 : small ? 40 : large ? 120 : width < 360 ? 56 : 80);
 
   /** Ma vidéo vient directement de l'appareil ; celle des autres, du moteur, tant que la vignette existe. */
   const wanted = $derived(isScreen ? me || call.watching.has(userId) : s.video && !call.hidden.has(userId));

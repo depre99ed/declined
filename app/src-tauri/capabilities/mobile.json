@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "mobile",
+  "platforms": ["android"],
+  "description": "Fenêtre principale sur téléphone : uniquement le cœur de l'appli.",
+  "windows": ["main"],
+  "permissions": ["core:event:default", "core:app:default", "core:window:default"]
+}

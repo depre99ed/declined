@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { words } from "../../util/words";
   import { ui } from "../../state/ui.svelte";
   import Modal from "../ui/Modal.svelte";
   import Button from "../ui/Button.svelte";
@@ -10,7 +11,7 @@
   }
 </script>
 
-<Modal title="Créer un fichier de secours" subtitle="Range-le ailleurs que sur ce PC : clé USB, disque externe, autre machine." size="md" {onclose}>
+<Modal title="Créer un fichier de secours" subtitle="Range-le ailleurs que sur {words.here} : clé USB, disque externe, autre machine." size="md" {onclose}>
   <BackupForm ondone={done}>
     {#snippet secondary()}<Button variant="secondary" size="lg" onclick={onclose}>Annuler</Button>{/snippet}
   </BackupForm>

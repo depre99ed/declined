@@ -1,6 +1,7 @@
 // Navigation (où suis-je ?) + préférences d'affichage des panneaux, avec historique précédent/suivant.
 import type * as T from "../api/types";
 import { core } from "./core.svelte";
+import { onBack, vp } from "./viewport.svelte";
 
 export type Route =
   | { view: "friends" }
@@ -29,6 +30,16 @@ function loadPrefs(): LayoutPrefs {
 
 class NavStore {
   route = $state<Route>({ view: "friends" });
+  /** Téléphone : la conversation (ou la page) couvre l'accueil. */
+  opened = $state(false);
+  /** Téléphone : l'écran d'appel est affiché (sinon, une vignette flottante). */
+  callOpen = $state(false);
+  /** Téléphone : la liste montre « Serveurs » (créer ou rejoindre). */
+  adding = $state(false);
+  /** Téléphone : salon vocal qu'on regarde avant d'y entrer. */
+  voicePeek = $state<T.Id | null>(null);
+  /** Téléphone : salon d'où l'on a ouvert ce fil ; le geste de retour y ramène. */
+  private threadFrom: { serverId: T.Id; channelId: T.Id; threadId: T.Id } | null = null;
   friendsTab = $state<FriendsTab>("online");
   prefs = $state<LayoutPrefs>(loadPrefs());
   /** Fil ouvert dans le panneau latéral, par salon parent. */
@@ -54,7 +65,10 @@ class NavStore {
     return JSON.stringify(a) === JSON.stringify(b);
   }
 
-  go(r: Route, record = true) {
+  /** `open` : sur téléphone, affiche aussitôt ce lieu par-dessus la liste. */
+  go(r: Route, record = true, open = true) {
+    this.opened = open;
+    this.adding = false;
     if (this.same(r, this.route)) return;
     if (record) {
       this.back.push(this.route);
@@ -78,7 +92,7 @@ class NavStore {
     this.back = this.back.filter(keep);
     this.forward = this.forward.filter(keep);
     if (!keep(this.lastHome)) this.lastHome = { view: "friends" };
-    if (!keep(this.route)) this.go({ view: "friends" }, false);
+    if (!keep(this.route)) this.go({ view: "friends" }, false, false);
     // « Précédent » ne ramène pas à l'endroit où l'on est déjà.
     while (this.back.length && this.same(this.back[this.back.length - 1], this.route)) this.back.pop();
     this.canBack = this.back.length > 0;
@@ -107,7 +121,31 @@ class NavStore {
   }
 
   home() {
-    this.go(this.lastHome);
+    this.go(this.lastHome, true, false);
+  }
+
+  /** Geste de retour, sans feuille ni page ouverte : du fil à son salon, puis à la liste. */
+  leave(): boolean {
+    if (!this.opened) return false;
+    const t = this.threadFrom;
+    this.threadFrom = null;
+    if (this.openThread) this.openThread = null;
+    else if (t && this.route.view === "server" && this.route.channelId === t.threadId) this.openChannel(t.serverId, t.channelId);
+    else this.opened = false;
+    return true;
+  }
+
+  /** Fil d'un salon : à côté sur PC, en pleine page sur téléphone. */
+  showThread(id: T.Id) {
+    const th = core.threads[id];
+    const s = th && core.serverOfChannel(th.parentChannelId);
+    if (!vp.mobile || !th || !s || core.channel(th.parentChannelId)?.forum) {
+      this.openThread = id;
+      return;
+    }
+    const from = this.opened && this.channelId === th.parentChannelId;
+    this.openChannel(s.id, id);
+    this.threadFrom = from ? { serverId: s.id, channelId: th.parentChannelId, threadId: id } : null;
   }
 
   /** Salons textuels visibles, dans l'ordre de la colonne. */
@@ -121,7 +159,7 @@ class NavStore {
     const remembered = this.lastChannel[serverId];
     const first = this.textChannels(s)[0];
     const channelId = remembered && s.channels.some((c) => c.id === remembered) ? remembered : (first?.id ?? null);
-    this.go({ view: "server", serverId, channelId }, record);
+    this.go({ view: "server", serverId, channelId }, record, !vp.mobile);
   }
 
   /** Le salon affiché n'existe plus, ou je ne le vois plus : au premier salon visible, et l'historique l'oublie. */
@@ -162,6 +200,13 @@ class NavStore {
   }
 
   openChannel(serverId: T.Id, channelId: T.Id) {
+    if (vp.mobile && core.channel(channelId)?.kind === "voice") {
+      // Au doigt, on regarde qui est là avant d'entrer.
+      if (this.serverId !== serverId) this.openServer(serverId);
+      if (core.call?.channelId === channelId) this.callOpen = true;
+      else this.voicePeek = channelId;
+      return;
+    }
     this.go({ view: "server", serverId, channelId });
   }
 
@@ -182,6 +227,7 @@ class NavStore {
 
   /** Salon/MP actuellement affiché dans la colonne principale. */
   get channelId(): T.Id | null {
+    if (vp.mobile && !this.opened) return null; // la liste seule est à l'écran
     if (this.route.view === "server") return this.route.channelId;
     if (this.route.view === "dm") return this.route.dmId;
     return null;
@@ -190,7 +236,7 @@ class NavStore {
   jumpTo(channelId: T.Id, messageId: T.Id) {
     const th = core.threads[channelId];
     if (th) {
-      this.openThread = th.id;
+      this.showThread(th.id);
     } else if (core.dm(channelId)) {
       this.openDm(channelId);
     } else {
@@ -205,3 +251,4 @@ class NavStore {
 }
 
 export const nav = new NavStore();
+onBack(() => nav.leave());

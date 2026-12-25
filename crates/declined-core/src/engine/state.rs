@@ -7,12 +7,14 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use declined_crypto::{DeviceKeyPair, Fingerprint, HybridSignature, IdentityKeyPair, IdentityPublic, LeaseGrant, LeaseKey, PrekeyBundle, Session};
+use declined_proto::account::AccountExtra;
 use declined_proto::extra::CardExtra;
 use declined_proto::wire::*;
 use declined_proto::{decode, encode};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, oneshot, Notify};
 
+use super::devices::{device_addr, node_of, uid_of, PeerRec, Shown};
 use super::voice::Voice;
 use crate::ids;
 use crate::channel_log::{ChannelLog, Grants};
@@ -108,6 +110,11 @@ pub struct Contact {
     /// Inconnu de passage (invitation en cours) : jamais écrit sur le disque.
     pub transient: bool,
     pub seen: Instant,
+    /// Ses autres appareils, et la racine qui les autorise.
+    pub peer: PeerRec,
+    /// Ses appareils reliés en ce moment, et ce que chacun montre.
+    pub up: BTreeSet<NodeId>,
+    pub shown: BTreeMap<NodeId, Shown>,
 }
 
 impl Contact {
@@ -127,6 +134,9 @@ impl Contact {
             ghost: false,
             transient: false,
             seen: Instant::now(),
+            peer: PeerRec::default(),
+            up: BTreeSet::new(),
+            shown: BTreeMap::new(),
         })
     }
 }
@@ -420,6 +430,17 @@ pub struct State {
     pub mute_until: BTreeMap<String, i64>,
     /// Demandes d'ami refusées, avec le code présenté : il ne me relancera pas.
     pub declined: HashSet<([u8; 16], Uid)>,
+    /// Mes autres appareils. Absent tant que je n'en ai jamais ajouté : rien ne change alors.
+    pub account: Option<super::own::Account>,
+    /// Liaisons à fermer : appareils retirés.
+    pub hang_up: Vec<NodeId>,
+    /// Ce coffre doit disparaître (appareil retiré, ou panique depuis un autre de mes appareils).
+    pub erase: Option<super::own::Erase>,
+    /// Réveille la coque quand `erase` est posé.
+    pub erased: Arc<Notify>,
+    /// Essais : se conduit comme une 1.0.6, qui ne lit pas la suite d'une carte.
+    #[cfg(test)]
+    pub as_1_0_6: bool,
 }
 
 impl State {
@@ -447,6 +468,18 @@ impl State {
     /// Reconstruit et signe ma carte (profil, clés, relais) ; elle repart à tous mes contacts.
     pub fn refresh_card(&mut self) -> Res<()> {
         self.card_rev = self.card_rev.max(now_ms() as u64) + 1;
+        self.refresh_hello()?;
+        if !self.is_main() {
+            // La carte du compte est celle de l'appareil principal, seul à l'écrire : deux auteurs se
+            // disputeraient son numéro de révision et ses pré-clés.
+            self.store.put("profile", &self.profile)?;
+            self.store.put("profile_extra", &self.my_extra)?;
+            self.store.put("card", &(self.card_rev, &self.my_card))?;
+            for uid in self.everyone() {
+                self.greet(&uid);
+            }
+            return Ok(());
+        }
         let card = Card {
             revision: self.card_rev,
             profile: self.profile.clone(),
@@ -456,8 +489,13 @@ impl State {
             direct: self.direct.iter().filter(|r| r.len() <= 400).take(4).cloned().collect(),
         };
         let mut body = encode(&card)?;
-        if self.my_extra != CardExtra::default() {
+        // Le compte vient après le style : celui-ci est alors toujours écrit, même vide.
+        let account = self.account.as_ref().map(|a| AccountExtra { root: a.root_public.clone(), list: a.announced.clone() });
+        if self.my_extra != CardExtra::default() || account.is_some() {
             body.extend(declined_proto::extra::tail(&self.my_extra));
+        }
+        if let Some(a) = account {
+            body.extend(declined_proto::extra::tail(&a));
         }
         let sig = self.identity.sign_with_context(CARD_CONTEXT, &body).as_bytes().to_vec();
         self.my_card = Signed { body, sig };
@@ -487,16 +525,46 @@ impl State {
         s.into_iter().collect()
     }
 
-    /// Envoie ma carte et ma preuve de version si la personne n'a pas la dernière.
+    /// Envoie ma carte et ma preuve de version à ceux de ses appareils qui n'ont pas la dernière.
     pub fn greet(&mut self, uid: &str) {
-        let Some(c) = self.contacts.get_mut(uid) else { return };
-        if c.rec.sent_rev >= self.card_rev {
+        let Some(c) = self.contacts.get(uid) else { return };
+        // Mes appareils ajoutés ne se présentent qu'à qui les attend : ailleurs, ils passeraient pour une clé volée.
+        if !self.is_main() && !self.is_known_by(uid) {
             return;
         }
-        c.rec.sent_rev = self.card_rev;
+        let (rev, main) = (self.card_rev, c.node);
+        let late: Vec<NodeId> = std::iter::once((main, c.rec.sent_rev)).chain(c.peer.devices.iter().filter(|d| d.hello.is_some()).map(|d| (d.node, d.sent_rev))).filter(|d| d.1 < rev).map(|d| d.0).collect();
+        if late.is_empty() {
+            return;
+        }
+        let p = match (self.is_main(), self.account.as_ref().and_then(|a| a.hello.clone())) {
+            (true, _) => AppPayload::Hello { card: self.my_card.clone(), build: self.build.clone() },
+            (false, Some(h)) => AppPayload::Device(h),
+            (false, None) => return,
+        };
+        for n in late {
+            if let Some(c) = self.contacts.get_mut(uid) {
+                if n == main {
+                    c.rec.sent_rev = rev;
+                } else if let Some(d) = c.peer.device_mut(&n) {
+                    d.sent_rev = rev;
+                }
+            }
+            self.enqueue(&device_addr(uid, &n), &p, true, None);
+        }
         self.save_contact(uid);
-        let p = AppPayload::Hello { card: self.my_card.clone(), build: self.build.clone() };
-        self.enqueue(uid, &p, true, None);
+        self.save_peer(uid);
+    }
+
+    /// Il faudra se représenter à cette personne (elle a pu tout oublier).
+    pub fn regreet(&mut self, uid: &str, node: &NodeId) {
+        if let Some(c) = self.contacts.get_mut(uid) {
+            if c.node == *node {
+                c.rec.sent_rev = 0;
+            } else if let Some(d) = c.peer.device_mut(node) {
+                d.sent_rev = 0;
+            }
+        }
     }
 
     // ------------------------------------------------------------ contacts
@@ -527,7 +595,12 @@ impl State {
     }
 
     /// Range une carte signée. Vérifie la signature et la révision. Renvoie la personne.
-    pub fn learn_card(&mut self, signed: &Signed, expect: Option<&str>, transient: bool) -> Res<Uid> {
+    ///
+    /// `via` : l'appareil qui me l'a présentée lui-même ; `None` si quelqu'un d'autre la transmet. Une
+    /// fois la racine d'une personne épinglée, sa carte n'est crue que de son appareil principal : qui n'a
+    /// que sa clé d'identité pourrait sinon en publier une au numéro énorme, et plus aucune vraie carte
+    /// (donc plus aucun retrait d'appareil) ne passerait.
+    pub fn learn_card(&mut self, signed: &Signed, expect: Option<&str>, transient: bool, via: Option<NodeId>) -> Res<Uid> {
         let card: Card = decode(&signed.body)?;
         let bundle = PrekeyBundle::from_bytes(&card.bundle)?;
         let uid = bundle.identity.fingerprint().to_hex();
@@ -544,20 +617,55 @@ impl State {
         if self.by_node.get(&bundle.cert.node_id).is_some_and(|u| *u != uid) {
             return Err("appareil déjà connu sous une autre identité".into());
         }
-        if let Some(c) = self.contacts.get(&uid) {
-            if card.revision <= c.card.revision {
-                return Ok(uid);
-            }
+        if via.is_some_and(|n| n != bundle.cert.node_id) {
+            return Err("carte d'un autre appareil".into());
+        }
+        let account = super::devices::account_of(signed);
+        #[cfg(test)]
+        let account = account.filter(|_| !self.as_1_0_6);
+        // Une carte arrivée par quelqu'un d'autre a pu être forgée avec un numéro énorme : celle que l'appareil
+        // principal présente lui-même la remplace, quel que soit son numéro.
+        let stale = self.contacts.get(&uid).is_some_and(|c| card.revision <= c.card.revision && !(c.peer.relayed && via == Some(c.node) && card.revision != c.card.revision));
+        if stale && account.is_none() {
+            return Ok(uid);
         }
         if signed.sig.is_empty() {
             // Compte effacé : rien que ses clés, qui se prouvent seules (l'identifiant est leur
             // empreinte, le certificat est signé). Aucun autre contenu n'est cru sans signature.
-            let blank = card.revision == 0 && card.relays.is_empty() && card.direct.is_empty() && encode(&card.profile)? == encode(&erased_profile())?;
+            let blank = card.revision == 0 && account.is_none() && card.relays.is_empty() && card.direct.is_empty() && encode(&card.profile)? == encode(&erased_profile())?;
             if !blank {
                 return Err("carte non signée".into());
             }
         } else {
             bundle.identity.verify_with_context(CARD_CONTEXT, &signed.body, &HybridSignature::from_bytes(&signed.sig)?)?;
+        }
+        if let Some(c) = self.contacts.get(&uid) {
+            let pinned = c.peer.pin.as_ref().map(|p| p.root.clone());
+            let main = c.node == bundle.cert.node_id;
+            if let Some(root) = pinned {
+                // L'appareil d'abord, la racine ensuite : la racine et la liste sont publiques, un voleur les recopie
+                // telles quelles à côté de SON certificat. Un autre appareil principal que celui que je connais n'est
+                // donc jamais cru, quoi que dise la suite de la carte ; la vraie reste, et rien n'est à revérifier.
+                if !main {
+                    return self.identity_misused(&uid);
+                }
+                match &account {
+                    Some(a) if a.root == root => self.update_account(&uid, a, via)?,
+                    // Une autre racine : seul son appareil principal en personne peut la proposer (restauration d'un
+                    // vieux fichier de secours), et elle attendra les mots.
+                    Some(_) if via.is_none() => return self.identity_misused(&uid),
+                    _ => {}
+                }
+                if stale || via.is_none() {
+                    return Ok(uid);
+                }
+            } else if stale {
+                if let Some(a) = &account {
+                    self.note_origin(&uid, via);
+                    self.pin_account(&uid, a, via)?;
+                }
+                return Ok(uid);
+            }
         }
         bundle.verify()?;
         check_profile(&card.profile)?;
@@ -587,8 +695,16 @@ impl State {
         if let Some(o) = &old {
             let before = PrekeyBundle::from_bytes(&o.card.bundle)?;
             // Même identité mais autre appareil : restauration d'une sauvegarde… ou vol de clé.
-            if before.cert != bundle.cert && o.card.revision > 0 && !o.transient {
+            let changed = before.cert != bundle.cert;
+            if changed && o.card.revision > 0 && !o.transient {
                 rec.key_changed = true;
+            }
+            let other_root = o.peer.pin.as_ref().is_some_and(|p| account.as_ref().is_some_and(|a| a.root != p.root));
+            rec.key_changed |= other_root;
+            if changed {
+                // Il a oublié mes appareils avec ses anciennes clés : il faudra se représenter.
+                self.forget_met(&o.node);
+                rec.sent_rev = 0;
             }
             self.by_node.remove(&o.node);
         }
@@ -596,6 +712,11 @@ impl State {
         if let Some(o) = old {
             (c.online, c.status, c.custom, c.recording) = (o.online, o.status, o.custom, o.recording);
             c.transient = o.transient && transient;
+            (c.peer, c.up, c.shown) = (o.peer, o.up, o.shown);
+            if o.node != c.node {
+                c.up.remove(&o.node);
+                c.merge_presence();
+            }
         } else {
             c.transient = transient;
         }
@@ -603,11 +724,44 @@ impl State {
         let wanted: Vec<_> = profile_assets(&c.card.profile).into_iter().filter(|h| !self.assets.contains(h)).collect();
         self.contacts.insert(uid.clone(), c);
         self.save_contact(&uid);
+        self.note_origin(&uid, via);
+        if let Some(a) = &account {
+            // Une liste refusée ne fait pas perdre la carte : on ne parlera qu'à l'appareil principal.
+            if let Err(e) = self.pin_account(&uid, a, via) {
+                tracing::warn!("appareils refusés : {e}");
+            }
+        }
         if !wanted.is_empty() && !transient {
             self.enqueue(&uid, &AppPayload::AssetRequest(wanted), true, None);
         }
         self.emit_user(&uid);
+        self.contact_changed(&uid);
         Ok(uid)
+    }
+
+    /// Retient si la carte rangée vient de l'appareil principal en personne ou de quelqu'un d'autre.
+    fn note_origin(&mut self, uid: &str, via: Option<NodeId>) {
+        let Some(c) = self.contacts.get_mut(uid) else { return };
+        let relayed = via != Some(c.node);
+        if c.peer.relayed != relayed {
+            c.peer.relayed = relayed;
+            self.save_peer(uid);
+        }
+    }
+
+    /// Quelqu'un se sert de son identité depuis un appareil que sa racine n'autorise pas. Je connais déjà le vrai
+    /// par sa clé réseau et sa racine : on alerte, sans bloquer. Bloquer donnerait au voleur le moyen de couper
+    /// la conversation autant de fois qu'il veut, et comparer les mots n'apprendrait rien (ils sont justes).
+    fn identity_misused(&mut self, uid: &str) -> Res<Uid> {
+        const AGAIN: std::time::Duration = std::time::Duration::from_secs(3600);
+        let k = (uid.to_string(), "identité volée".to_string());
+        // Une conversation cachée ne se trahit pas par son nom.
+        if !self.is_hidden(&dm_id(&self.me, uid)) && self.asked.get(&k).is_none_or(|t| t.elapsed() > AGAIN) {
+            self.asked.insert(k, Instant::now());
+            let name = self.name_of(uid);
+            self.toast("warning", format!("Quelqu'un utilise l'identité de {name} sur un appareil que {name} n'a pas autorisé. Rien n'est passé. Préviens {name} : un de ses appareils a peut-être été volé."));
+        }
+        Err("racine ou appareil principal inattendu".into())
     }
 
     /// Oublie les inconnus de passage trop anciens (et, si besoin, le plus ancien).
@@ -619,8 +773,11 @@ impl State {
         for (i, (t, u)) in v.into_iter().enumerate() {
             if i < extra || t.elapsed() > STRANGER_LIFE {
                 if let Some(c) = self.contacts.remove(&u) {
-                    self.by_node.remove(&c.node);
-                    self.sessions.remove(&c.node);
+                    for n in c.nodes() {
+                        self.by_node.remove(&n);
+                        self.sessions.remove(&n);
+                        self.outbox.remove(&device_addr(&u, &n));
+                    }
                 }
                 self.outbox.remove(&u);
             }
@@ -669,9 +826,11 @@ impl State {
             c.transient = false;
         }
         self.save_contact(uid);
-        if let Some(n) = self.contacts.get(uid).map(|c| c.node) {
+        self.save_peer(uid);
+        for n in self.contacts.get(uid).map(|c| c.nodes().collect::<Vec<_>>()).unwrap_or_default() {
             let _ = self.save_sessions(&n);
         }
+        self.contact_changed(uid);
         let wanted: Vec<_> = self
             .contacts
             .get(uid)
@@ -716,7 +875,7 @@ impl State {
 
     fn save_sessions(&self, node: &NodeId) -> Res<()> {
         // Rien d'un inconnu de passage n'est écrit sur le disque.
-        if self.by_node.get(node).and_then(|u| self.contacts.get(u)).is_none_or(|c| c.transient) {
+        if !self.is_own(node) && self.by_node.get(node).and_then(|u| self.contacts.get(u)).is_none_or(|c| c.transient) {
             return Ok(());
         }
         if let Some(b) = self.sessions.get(node) {
@@ -730,16 +889,15 @@ impl State {
     }
 
     /// Ouvre une session neuve À CÔTÉ des anciennes : ce qui est encore en route avec elles
-    /// reste lisible.
-    pub fn open_session(&mut self, uid: &str) -> Res<()> {
-        let c = self.contacts.get(uid).ok_or(Fail::from("personne inconnue"))?;
-        let node = c.node;
-        let bundle = PrekeyBundle::from_bytes(&c.card.bundle)?;
-        if bundle.identity.fingerprint().to_hex() != uid {
+    /// reste lisible. `key` : une file d'envoi, donc un appareil précis.
+    pub fn open_session(&mut self, key: &str) -> Res<()> {
+        let d = self.dest(key).ok_or(Fail::from("personne inconnue"))?;
+        let bundle = PrekeyBundle::from_bytes(&d.bundle)?;
+        if bundle.identity.fingerprint().to_hex() != d.uid || bundle.cert.node_id != d.node {
             return Err("identité inattendue".into());
         }
         let s = Session::initiate(&self.identity, &self.device, &bundle)?;
-        let b = self.load_sessions(node);
+        let b = self.load_sessions(d.node);
         b.list.push(s);
         if b.list.len() > MAX_SESSIONS {
             b.list.remove(0);
@@ -747,19 +905,19 @@ impl State {
         Ok(())
     }
 
-    /// Chiffre pour l'appareil d'une personne. L'état est écrit sur le disque AVANT de rendre
+    /// Chiffre pour un appareil d'une personne. L'état est écrit sur le disque AVANT de rendre
     /// le chiffré (sinon une coupure ferait réutiliser une clé).
-    pub fn encrypt_for(&mut self, uid: &str, payload: &[u8]) -> Res<(NodeId, Vec<u8>)> {
-        let node = self.contacts.get(uid).ok_or(Fail::from("personne inconnue"))?.node;
+    pub fn encrypt_for(&mut self, key: &str, payload: &[u8]) -> Res<(NodeId, Vec<u8>)> {
+        let d = self.dest(key).ok_or(Fail::from("personne inconnue"))?;
         // La session doit être avec CETTE personne, pas seulement avec cet appareil.
-        let ok = self.load_sessions(node).list.last().is_some_and(|s| s.peer_identity().fingerprint().to_hex() == uid);
+        let ok = self.load_sessions(d.node).list.last().is_some_and(|s| s.peer_identity().fingerprint().to_hex() == d.uid);
         if !ok {
-            self.open_session(uid)?;
+            self.open_session(key)?;
         }
-        let b = self.load_sessions(node);
+        let b = self.load_sessions(d.node);
         let ct = b.list.last_mut().ok_or(Fail::from("session"))?.encrypt(payload, PAIR_AD)?;
-        self.save_sessions(&node)?;
-        Ok((node, ct))
+        self.save_sessions(&d.node)?;
+        Ok((d.node, ct))
     }
 
     /// Déchiffre ce qui vient de l'appareil `node`. `Err` : il faut une nouvelle session.
@@ -818,34 +976,64 @@ impl State {
     // ------------------------------------------------------------ file d'envoi
 
     /// Dépose un message pour quelqu'un. `durable` : gardé jusqu'à remise (sinon, n'a de sens
-    /// que si la personne est connectée maintenant).
-    pub fn enqueue(&mut self, uid: &str, p: &AppPayload, durable: bool, track: Option<(String, String)>) {
-        self.enqueue_with(uid, p, durable, track, Vec::new());
+    /// que si la personne est connectée maintenant). `to` : une personne, donc chacun de ses appareils,
+    /// ou l'un d'eux seulement (`device_addr`).
+    pub fn enqueue(&mut self, to: &str, p: &AppPayload, durable: bool, track: Option<(String, String)>) {
+        self.enqueue_with(to, p, durable, track, Vec::new());
     }
 
-    pub fn enqueue_with(&mut self, uid: &str, p: &AppPayload, durable: bool, track: Option<(String, String)>, refs: Vec<String>) {
+    pub fn enqueue_with(&mut self, to: &str, p: &AppPayload, durable: bool, track: Option<(String, String)>, refs: Vec<String>) {
+        let uid = uid_of(to);
         if uid == self.me {
+            // À moi, seulement un appareil précis, avec le message que l'appelant a choisi pour lui.
+            if let Some(d) = node_of(to).filter(|n| self.is_own(n)) {
+                self.push_item(&device_addr(uid, &d), p, None, durable, track, refs);
+            }
             return;
         }
         let Some(c) = self.contacts.get(uid) else { return };
         if c.rec.rel == Relationship::Blocked && !matches!(p, AppPayload::Wipe(_) | AppPayload::LeaseRevocation(_)) {
             return;
         }
-        if !durable && (!c.online || c.rec.key_changed) {
+        if !durable && c.rec.key_changed {
             return;
         }
-        let transient = c.transient;
+        if !self.is_main() {
+            // Un appareil ajouté n'écrit qu'à ceux qui le connaissent ; pour les autres, l'appareil principal s'en charge.
+            let ok = if node_of(to).is_some() { self.is_known_by(uid) } else { self.reaches(uid) };
+            if !ok {
+                if durable {
+                    self.send_through_main(&[uid.to_string()], p, track, refs);
+                }
+                return;
+            }
+        }
+        let keys = self.queues(to);
+        if !durable && !keys.iter().any(|k| self.is_up(k)) {
+            return;
+        }
         let class = state_class(p);
         let mut dated = None;
-        if let (Some(k), Ok(what)) = (class, encode(p)) {
-            self.drop_class(uid, k);
+        if let (Some(_), Ok(what)) = (class, encode(p)) {
+            let tick = if self.account.is_some() { self.tick() } else { now_ms() as u64 };
             if let Some(c) = self.contacts.get_mut(uid) {
-                c.rec.sent_state = c.rec.sent_state.max(now_ms() as u64) + 1;
+                c.rec.sent_state = c.rec.sent_state.max(tick) + 1;
                 dated = Some(AppPayload::Dated { n: c.rec.sent_state, what });
             }
             self.save_contact(uid);
         }
-        let p = dated.as_ref().unwrap_or(p);
+        for k in keys {
+            if let Some(class) = class {
+                self.drop_class(&k, class);
+            }
+            if durable || self.is_up(&k) {
+                self.push_item(&k, dated.as_ref().unwrap_or(p), class, durable, track.clone(), refs.clone());
+            }
+        }
+    }
+
+    /// `key` : la file d'un appareil.
+    pub(super) fn push_item(&mut self, key: &str, p: &AppPayload, class: Option<u8>, durable: bool, track: Option<(String, String)>, refs: Vec<String>) {
         let payload = match encode(p) {
             Ok(b) if b.len() <= MAX_PAYLOAD => Arc::new(b),
             Ok(b) => return tracing::error!("message trop gros ({} octets)", b.len()),
@@ -854,11 +1042,12 @@ impl State {
         self.out_seq += 1;
         let urgent = matches!(p, AppPayload::Voice { .. } | AppPayload::Wipe(_) | AppPayload::LeaseRevocation(_));
         let item = OutItem { seq: self.out_seq, durable, payload, track, refs, deposited: None, class, urgent };
+        let transient = self.contacts.get(uid_of(key)).is_some_and(|c| c.transient);
         if durable && !transient {
-            self.save_out(uid, &item);
+            self.save_out(key, &item);
         }
-        self.outbox.entry(uid.into()).or_default().push_back(item);
-        self.dirty.insert(uid.into());
+        self.outbox.entry(key.into()).or_default().push_back(item);
+        self.dirty.insert(key.into());
         self.wake.notify_one();
     }
 
@@ -887,6 +1076,14 @@ impl State {
         }
         if item.durable {
             let _ = self.store.delete_record("outbox", &format!("{uid}/{seq:016x}"));
+        }
+        if delivered {
+            self.after_delivery(uid, &item.payload);
+        }
+        // Remis à un autre de MES appareils : parti, mais pas encore chez la personne.
+        if let (Some((chan, msg)), true) = (&item.track, delivered && uid_of(uid) == self.me) {
+            self.set_delivery(chan, msg, DeliveryState::Sent);
+            return;
         }
         if let (Some((chan, msg)), true) = (item.track, delivered) {
             // Pour que la coche soit encore juste au prochain lancement. Seul le dernier message en montre une.
@@ -983,6 +1180,7 @@ impl State {
         if rank(new) > rank(old) {
             self.delivered.insert(msg.into(), new);
             self.emit_message(chan, msg, false);
+            self.tell_receipt(chan, msg, new);
         }
     }
 

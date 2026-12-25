@@ -1,6 +1,6 @@
 # Declined — chiffrement (`crates/declined-crypto`)
 
-État : version 1.0.6, 2026-12-24. 67 tests passent (+ 1 test lent lancé à part, + les cas publics du §15), `clippy -D warnings` propre.
+État : version 1.0.6, 2026-12-24. 73 tests passent (+ 1 test lent lancé à part, + les cas publics du §15), `clippy -D warnings` propre.
 **Jamais audité par un tiers** (ni ce code, ni les deux briques post-quantiques qu'il utilise) : voir §12 et §13.
 
 ## Changements d'API par rapport au contrat
@@ -54,7 +54,7 @@ Pourquoi XChaCha20-Poly1305 plutôt qu'AES-256-GCM : nonce de 192 bits (tirage a
 - `kdf(label, clé, morceaux)` = HKDF-SHA-512( sel = clé, IKM = Σ(len64 ‖ morceau), info = étiquette ).
 - Les longueurs préfixées rendent l'encodage injectif : (`"ab"`,`"c"`) ≠ (`"a"`,`"bc"`) (testé).
 
-Étiquettes utilisées : `sig`, `fingerprint`, `kem`, `pqxdh/transcript`, `pqxdh/master`, `pqxdh/cert`, `pqxdh/transcript2`, `pqxdh/root`, `session/ad`, `session/msg-ad`, `handshake/id`, `ratchet/root`, `ratchet/chain`, `ratchet/msg`, `group/chain`, `group/msg`, `group/auth`, `group/msg-ad`, `group/auth-input`, `group/commit-chain`, `group/commit-auth`, `file/key`, `file/root` (BLAKE3), `call/key`, `call/advance`, `call/sender`, `vault/kek`, `vault/kek-usb`, `vault/duress`, `vault/child`, `vault/row`, `vault/index`, `backup/key`, `lease/commit`, `words/input`, `words/salt`, `invite/checksum`, `invite/id`, `invite/proof`, `invite/payload`, `device-list/entry`, `release/build` (BLAKE3), `release/update`, `ext/derive/*`, `ext/mac/*`, `ext/secretbox/*`.
+Étiquettes utilisées : `sig`, `fingerprint`, `kem`, `pqxdh/transcript`, `pqxdh/master`, `pqxdh/cert`, `pqxdh/transcript2`, `pqxdh/root`, `session/ad`, `session/msg-ad`, `handshake/id`, `ratchet/root`, `ratchet/chain`, `ratchet/msg`, `group/chain`, `group/msg`, `group/auth`, `group/msg-ad`, `group/auth-input`, `group/commit-chain`, `group/commit-auth`, `file/key`, `file/root` (BLAKE3), `call/key`, `call/advance`, `call/sender`, `vault/kek`, `vault/kek-usb`, `vault/duress`, `vault/child`, `vault/row`, `vault/index`, `backup/key`, `lease/commit`, `words/input`, `words/salt`, `invite/checksum`, `invite/id`, `invite/proof`, `invite/payload`, `device-list/entry`, `link/ad`, `link/checksum`, `words/link`, `release/build` (BLAKE3), `release/update`, `ext/derive/*`, `ext/mac/*`, `ext/secretbox/*`.
 Contextes de signature : `app`, `app/<étiquette>`, `device-cert`, `prekey`, `device-list`, `pqxdh/init`, `group/sender-key`, `lease/grant`, `lease/revoke`, `wipe-order`, `release`.
 
 **Secrets en mémoire.** Type `Secret<N>` : effacé à la destruction (`zeroize`), jamais affiché, comparé en temps constant (`subtle`). Les clés privées sont stockées sous forme de graines (32 ou 64 octets) et ré-étendues à l'usage ; les bibliothèques effacent leurs états étendus. Entiers en petit-boutiste sauf mention.
@@ -85,7 +85,9 @@ Contextes de signature : `app`, `app/<étiquette>`, `device-cert`, `prekey`, `de
 - **Appareil** (`DeviceKeyPair`) : `node_id` iroh (32) + clé KEM hybride d'appareil + pré-clés KEM signées (courante + 2 anciennes gardées après rotation).
 - **`DeviceCert`** (6420 octets) : `version(1) ‖ empreinte(32) ‖ node_id(32) ‖ KEM(1600) ‖ signature d'appareil(64) ‖ signature(4691)`, contexte `device-cert`. Lie le point réseau iroh à l'identité **dans les deux sens** : l'identité signe l'appareil, et la clé iroh de l'appareil (Ed25519) signe l'identité et la clé KEM. Sans cette seconde signature, quelqu'un pourrait certifier l'appareil d'un autre comme sien. Le réseau vérifie en plus que la connexion QUIC provient bien de ce `node_id`.
 - **`PrekeyBundle`** (15 340 octets) : `version ‖ identité(2624) ‖ DeviceCert(6420) ‖ prekey_id(4) ‖ pré-clé(1600) ‖ signature(4691)`, contexte `prekey` sur `version ‖ empreinte ‖ node_id ‖ prekey_id ‖ pré-clé`.
-- **`DeviceList`** : `(empreinte, version, date, certificats)` signé (`device-list`). Prêt pour le multi-appareils ; refuser toute version ≤ la dernière acceptée.
+- **Racine** (`RootKeyPair`, depuis la 1.1.0) : seconde paire de signature hybride, créée au premier ajout d'un appareil, gardée par l'appareil principal et dans le fichier de secours. Elle ne signe que la liste des appareils.
+- **`DeviceList`** : `version(1) ‖ empreinte(32) ‖ numéro(8) ‖ nombre(1) ‖ certificats ‖ signature`, signée par la **racine** (contexte `device-list`, sur l'empreinte, le numéro et `hash256("device-list/entry")` de chaque certificat, dans l'ordre : le principal d'abord). Cinq appareils au plus, sans doublon. Refuser toute version ≤ la dernière acceptée. Jusqu'à la 1.0.6 elle était prévue signée par l'identité : partagée avec les appareils ajoutés, celle-ci aurait permis à un téléphone volé de se remettre dans la liste.
+- **Certifier un nouvel appareil** : il envoie `CertRequest` (ses clés publiques et l'accord de sa clé réseau) ; ses secrets ne sortent pas de lui.
 - Pas de pré-clés à usage unique : sans serveur, personne ne peut garantir qu'une pré-clé n'est donnée qu'une fois. Conséquences et parades en §4.4.
 
 ### Mots de vérification
@@ -97,7 +99,21 @@ Contextes de signature : `app`, `app/<étiquette>`, `device-cert`, `prekey`, `de
 
 Pourquoi 10 mots et une dérivation lente : un attaquant au milieu qui connaît d'avance les deux empreintes peut chercher deux fausses identités donnant les mêmes mots des deux côtés (attaque par collision : racine carrée de l'espace). Avec 8 mots et un simple hachage : ~2⁴⁴ essais, quelques années-cœur, à portée d'un adversaire motivé. Avec 10 mots : ~2⁵⁵ essais, chacun coûtant une dérivation Argon2id de 32 Mio : hors de portée. Coût pour l'utilisateur : quelques dizaines de millisecondes (ordre de grandeur, non mesuré précisément), une fois par ami.
 
-L'appareil fait partie du calcul : si quelqu'un vole une identité et l'utilise depuis son PC, les mots affichés chez l'ami ne sont plus ceux que voit la vraie personne. Avec les seules identités, la revérification après un changement de clé réussissait toujours. (Multi-appareils : prévoir une comparaison par appareil, ou la liste d'appareils signée.)
+L'appareil fait partie du calcul : si quelqu'un vole une identité et l'utilise depuis son PC, les mots affichés chez l'ami ne sont plus ceux que voit la vraie personne. Avec les seules identités, la revérification après un changement de clé réussissait toujours. Les appareils ajoutés n'entrent pas dans le calcul : c'est la liste signée par la racine qui les autorise.
+
+### Ajout d'un appareil (`link`)
+
+Aucune brique nouvelle : une session ordinaire (§4) entre deux identités **jetables**.
+
+```
+QR = "DCLA" ‖ base32(version ‖ empreinte de l'identité jetable ‖ node_id éphémère ‖ secret(32) ‖ échéance ‖ adresses ‖ somme)
+AD = kdf("link/ad", secret, [contenu du QR])            # données associées de CHAQUE message
+mots = 3 × 11 bits de hash256("words/link"; secret ; empreinte PC ; empreinte téléphone ; handshake_id)
+```
+
+- Le téléphone vérifie que les clés reçues ont l'empreinte du QR : personne ne répond à la place de l'écran. Sans le secret, aucun message ne s'ouvre et le code n'est pas consommé.
+- Le PC n'accepte qu'**un** premier message, avant l'échéance. Qui a photographié le QR peut donc arriver le premier, mais le vrai téléphone n'affiche alors aucun mot : la personne refuse. Trois mots (33 bits) suffisent parce qu'il n'y a qu'un essai, et que le voleur n'a pas de mots à imiter (le vrai téléphone n'a pas de session).
+- La sûreté de l'ajout repose donc sur un geste : regarder l'autre écran. L'interface le demande avant toute autre chose.
 
 La liste (`wordlist.rs`) est celle de `bitcoin/bips` (BIP-0039, licence MIT), vérifiée par son SHA-256 dans les tests. Elle est en Unicode décomposé (NFKD : « é » = `e` + accent combinant) : l'interface peut l'afficher telle quelle ; pour toute comparaison de texte, normaliser.
 
@@ -266,6 +282,7 @@ code    = "dcl1" ‖ base32-minuscule(contenu ‖ somme(4))     somme = hash256(
 - ~217 caractères avec un relais ; insensible à la casse, espaces/tirets/retours ignorés ; toute faute de frappe détectée (testé caractère par caractère).
 - `verify_bundle` : le paquet de clés récupéré doit être valide **et** correspondre à l'empreinte et au `node_id` du code.
 - `request_proof(demandeur)` = `kdf("invite/proof", secret, [empreinte_invitant ; empreinte_demandeur ; hash256(contenu)])` : prouve la possession du code, liée à l'identité du demandeur (non recopiable par un autre) et aux conditions du code.
+- `work` : preuve de travail d'un relais ouvert à tous. `défi = kdf::mac(secret du relais, "public-work", relais ‖ appareil ‖ heure ‖ bits)`. Réponse : un `nonce` tel qu'`Argon2id(nonce, sel = défi, 16 Mio, t = 1)` commence par `bits` zéros, puis un sceau tel que `hash256("work/seal"; défi ‖ nonce ‖ sceau)` commence par 16 zéros. Le sceau se vérifie en 0,4 µs et passe avant Argon2id (12 ms). Ce n'est pas un secret, seulement un coût.
 - `kdf::derive(label, ikm)`, `kdf::mac(clé, label, msg)` (HKDF-SHA-512, étiquettes `ext/…`), `secretbox::seal/open` (XChaCha20-Poly1305, nonce aléatoire, clé dérivée par étiquette), `random_id()`, `ct_eq`.
 
 ---
@@ -304,7 +321,7 @@ Vecteurs connus vérifiés dans nos tests : Ed25519 (RFC 8032 §7.1), X25519 (RF
 8. **Groupes** : pas de réparation après compromission au sein d'une époque ; pas de preuve transférable d'auteur ; un émetteur malveillant peut envoyer des contenus différents à des membres différents (comme dans tout système à clés d'émetteur).
 9. **Métadonnées dans les en-têtes** : numéros d'époque et de message, taille au palier de bourrage près (1, 4, 16, 64 Kio, puis par 32 Kio), nombre de destinataires d'un message de groupe sont en clair sous le transport iroh (lui-même chiffré) et dans la boîte aux lettres (à envelopper avec `secretbox`).
 10. **Horloge** : baux et échéances dépendent de l'heure locale fournie par l'appelant.
-11. **Multi-appareils** : formats prêts (`DeviceCert`, `DeviceList`), synchronisation entre appareils non conçue.
+11. **Plusieurs appareils** : la clé d'identité est partagée. Un appareil volé déverrouillé permet de signer en son nom des opérations de serveur qu'un complice transmettrait, et de tromper de nouveaux contacts. Ce qui distingue l'appareil principal d'un voleur de la clé d'identité est sa clé réseau, Ed25519 seul : un voleur qui aurait **en plus** un ordinateur quantique pourrait faire épingler une fausse racine à un ami qui n'en a pas encore.
 12. **Clé de publication** gardée sur un PC connecté, sans matériel dédié (§10) ; attestation à distance impossible (§10).
 13. `Invite::encode()` panique si plus de 4 relais ou une URL > 255 octets (`try_encode` pour une saisie libre).
 
@@ -326,6 +343,13 @@ Vecteurs connus vérifiés dans nos tests : Ed25519 (RFC 8032 §7.1), X25519 (RF
 | **Détournement d'identité** (faire croire à Bob qu'il parle à Carole alors que c'est Alice) | La transcription signée contient l'identité et l'appareil de Bob ; la signature contient l'empreinte d'Alice et son certificat d'appareil ; `AD_session` lie tous les messages à cette transcription. |
 | **Clés publiques piégées** | Points X25519 d'ordre faible refusés, clés ML-KEM validées, clés Ed25519 faibles refusées par `verify_strict`. |
 | **Déni de service par messages faux** | Coût borné : ≤ 2000 dérivations par message faux en session (rien n'est gardé) ; en groupe l'étiquette est vérifiée avant tout travail ; en appel aucun état n'est créé avant une trame valide ; paramètres Argon2 bornés. |
+| **Se remettre dans la liste des appareils** avec la clé d'identité | La liste est signée par la racine, que l'appareil retiré n'a jamais eue. Testé : liste signée par une autre racine, par l'identité, modifiée, réordonnée, plus ancienne. |
+| **Prendre la place de l'appareil principal** en recopiant la vraie racine et la vraie liste (publiques) à côté d'un certificat volé | Refusé : l'appareil est vérifié avant la racine. Rien n'est rangé, aucun ordre n'est suivi. Trouvé par une relecture, testé. |
+| **Rendre quelqu'un muet** par un effacement daté de loin | Une date à plus de dix minutes vaut « maintenant ». Testé. |
+| **Bloquer le retrait** d'un appareil par une carte au numéro énorme | Une fois la racine épinglée, la carte n'est crue que de l'appareil principal lui-même, et la liste a son propre numéro, sous la signature de la racine. Testé. |
+| **Faire valider une fausse racine par les mots** (ils n'en parlent pas) | La carte qui la porte est refusée et n'est jamais rangée, sans rien bloquer ; revérifier garde la vraie. Testé. |
+| **Photographier le QR code d'ajout** | Un seul appareil accepté, mots différents, confirmation sur le PC avant tout envoi. Testé. |
+| **Session en deux copies** (nouvel appareil, fichier de secours) | Ni l'un ni l'autre n'en contient. Testé en cherchant les secrets dans le coffre du nouvel appareil. |
 | **Élargir un ordre signé** | Portée, destinataire, date et identifiants sont sous la signature (bail, révocation, effacement). Testé. |
 
 ## 15. Refaire les vérifications

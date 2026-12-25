@@ -236,6 +236,14 @@ pub enum AppPayload {
     Dated { n: u64, what: Bytes },
     /// Ligne d'appairage à usage unique : une boîte aux lettres pour toi, sur mon relais.
     RelayGift(String),
+
+    // --- depuis la 1.1.0 : seulement vers un appareil connu pour être au moins de cette version
+    /// Un appareil ajouté se présente (ou l'appareil principal présente l'un des siens).
+    Device(crate::account::DeviceHello),
+    /// J'ai accepté ta liste d'appareils, jusqu'à cette version : ils peuvent tous m'écrire.
+    ListSeen(u64),
+    /// Entre mes propres appareils : `OwnMsg`.
+    Own(Bytes),
 }
 
 /// Requête de fichier (ALPN `declined/file/1`), une par flux. Le fichier est déjà chiffré par

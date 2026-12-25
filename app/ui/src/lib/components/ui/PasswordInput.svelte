@@ -1,5 +1,6 @@
 <!-- Champ de mot de passe avec bouton afficher / masquer. -->
 <script lang="ts">
+  import { here } from "../../util/platform";
   import { Eye, EyeOff } from "../../icons";
   import { tooltip } from "../../actions/tooltip";
   let {
@@ -33,7 +34,7 @@
       {#if shown}<EyeOff size={18} />{:else}<Eye size={18} />{/if}
     </button>
   </div>
-  {#if error}<p class="msg error" id="pwh-{uid}" role="alert">{error}</p>{:else if hint}<p class="msg" id="pwh-{uid}">{hint}</p>{/if}
+  {#if error}<p class="msg error" id="pwh-{uid}" role="alert">{error}</p>{:else if hint}<p class="msg" id="pwh-{uid}">{here(hint)}</p>{/if}
 </div>
 
 <style>

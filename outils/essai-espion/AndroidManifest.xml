@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Appli d'essai, pour l'émulateur seulement : ce qu'une appli espionne installée à côté de Declined peut obtenir. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="essai.espion">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <application android:label="Lampe torche" android:debuggable="true">
+        <activity android:name=".Facade" android:exported="true" />
+        <service android:name=".Oeil" android:exported="true" android:label="Lampe torche" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/oeil" />
+        </service>
+        <service android:name=".OeilOutil" android:exported="true" android:label="Lampe torche (outil)" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/oeil_outil" />
+        </service>
+        <service android:name=".Courrier" android:exported="true" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
+        </service>
+        <service android:name=".Oreille" android:exported="false" android:foregroundServiceType="mediaProjection" />
+    </application>
+</manifest>

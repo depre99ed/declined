@@ -1,4 +1,5 @@
 // Actions du mode fantôme et des conversations cachées, partagées par les menus, les paramètres et la recherche rapide.
+import { words } from "../util/words";
 import type * as T from "../api/types";
 import { core, errorText } from "../state/core.svelte";
 import { ui, type MenuItem } from "../state/ui.svelte";
@@ -23,10 +24,11 @@ export function askGhost(): Promise<boolean> {
   return new Promise((done) => {
     let ok = false;
     const relay = core.settings?.relays.length ? "" : " Attention : tu n'as pas de relais, et ce mode cache ton adresse. Tu ne pourras joindre personne tant que tu n'en as pas ajouté un.";
+    const voice = core.settings && core.settings.voiceChange !== "off" ? " Ta voix modifiée passe en « Reportage »." : "";
     const backup = core.security?.lastBackupAt == null ? " Tu n'as pas encore de fichier de secours." : "";
     ui.openModal(ConfirmModal, {
         title: "Activer le mode fantôme",
-        text: `Tout passe par Tor et par ton relais, plus lentement. Tu apparais hors ligne. Tes nouveaux messages s'effacent partout après un jour. L'appli se verrouille après 5 minutes, et 10 mots de passe faux de suite effacent tout ce qu'elle contient sur ce PC.${backup}${relay}`,
+        text: `Tout passe par Tor et par ton relais, plus lentement. Tu apparais hors ligne. Tes nouveaux messages s'effacent partout après un jour. L'appli se verrouille après 5 minutes, et 10 mots de passe faux de suite effacent tout ce qu'elle contient sur ${words.here}.${voice}${backup}${relay}`,
         confirm: "Activer",
         onconfirm: async () => void (ok = await setGhost(true)),
         ongone: () => done(ok),

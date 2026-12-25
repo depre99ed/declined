@@ -57,7 +57,7 @@ impl Pc {
         self
     }
 
-    async fn try_call(&self, m: &str, a: Value) -> Result<Value, String> {
+    pub(super) async fn try_call(&self, m: &str, a: Value) -> Result<Value, String> {
         self.app.dispatch(m, a).await.map_err(|e| e.0)
     }
 
@@ -93,6 +93,11 @@ impl Pc {
 
     pub(super) async fn user(&self, id: &str) -> Value {
         self.try_call("getUser", json!({ "userId": id })).await.unwrap_or(Value::Null)
+    }
+
+    /// Oublie les événements déjà vus.
+    pub(super) fn clear(&self) {
+        self.events.lock().unwrap().clear();
     }
 
     pub(super) fn saw(&self, f: impl Fn(&Value) -> bool) -> bool {

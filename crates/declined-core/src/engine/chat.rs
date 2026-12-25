@@ -8,6 +8,7 @@ use declined_proto::extra::PostExtra;
 use declined_proto::wire::*;
 use declined_proto::{decode, encode};
 
+use super::devices::uid_of;
 use super::polls::Timing;
 use super::state::*;
 use crate::channel_log::{post_expiry, AttachmentMeta, Grants, MsgOp, MsgOpKind, MAX_TTL};
@@ -177,7 +178,12 @@ impl State {
         // Un vote est suivi aussi : resté chez moi jusqu'à la fin du sondage, il ne compte pour personne.
         let tracked = is_post || matches!(kind, MsgOpKind::Vote { .. });
         self.check_timeout(&scope.space, &kind)?;
-        let at = self.spaces.get(&scope.space).map_or_else(now_ms, |s| s.log.state().after_timeout(&self.me, now_ms()));
+        let mut at = self.spaces.get(&scope.space).map_or_else(now_ms, |s| s.log.state().after_timeout(&self.me, now_ms()));
+        if self.account.is_some() {
+            // J'ai pu tout effacer ici depuis un autre appareil dont l'horloge avance : daté d'avant, ce
+            // message serait refusé partout. Une heure d'écart au plus, au-delà c'est l'horloge qui est fausse.
+            at = at.max(self.wiped_until(&scope.space, &self.me).min(now_ms() + 3_600_000) + 1);
+        }
         let mut op = MsgOp {
             id: String::new(),
             salt: declined_crypto::random_id(),
@@ -209,10 +215,10 @@ impl State {
         if to.is_empty() && is_post {
             self.delivered.insert(id.clone(), DeliveryState::Sent);
         }
-        for uid in to {
-            self.ensure_lease(&uid);
-            self.enqueue_with(&uid, &p, true, tracked.then(|| (chan.to_string(), id.clone())), refs.clone());
+        for uid in &to {
+            self.ensure_lease(uid);
         }
+        self.send_mine(&to, &p, tracked.then(|| (chan.to_string(), id.clone())), refs);
         Ok(id)
     }
 
@@ -327,8 +333,10 @@ impl State {
             return Err("auteur à revérifier".into());
         }
         let is_dm = scope.space.starts_with('d');
+        // Un autre de mes appareils me rend une conversation entière, comme ma propre base.
+        let own = from == self.me;
         let grants = if is_dm {
-            if op.author != from {
+            if op.author != from && !(own && self.dms.get(&scope.space).is_some_and(|d| d.peer == op.author)) {
                 return Err("auteur inattendu".into());
             }
             Grants::dm()
@@ -339,7 +347,7 @@ impl State {
             // L'historique de quelqu'un qui est parti ou a perdu ses droits n'est cru que d'une
             // personne de confiance (qui gère les messages) : sinon un complice pourrait faire
             // passer de nouveaux messages pour d'anciens.
-            let trusted = op.author != from && self.grants(from, &scope.chan).has(Permission::ManageMessages);
+            let trusted = own || op.author != from && self.grants(from, &scope.chan).has(Permission::ManageMessages);
             if self.silenced(scope, &op, trusted) {
                 self.refuse(&scope.chan, &op, false);
                 if !trusted {
@@ -464,7 +472,9 @@ impl State {
                 if chan.starts_with('t') {
                     self.emit_thread(chan);
                 }
-                if !mine && !muted {
+                // Déjà lu sur un autre appareil : pas la peine d'en reparler ici.
+                let seen = self.account.is_some() && self.chans.get(chan).is_some_and(|r| r.read_at >= at);
+                if !mine && !muted && !seen {
                     self.notify_message(chan, &id, me_mentioned);
                 }
             }
@@ -539,7 +549,9 @@ impl State {
     // ------------------------------------------------------------ synchronisation
 
     /// À la connexion : propose de comparer tout ce qu'on partage avec cette personne.
-    pub fn offer_sync(&mut self, uid: &str) {
+    /// `to` : l'appareil à qui comparer.
+    pub fn offer_sync(&mut self, to: &str) {
+        let uid = uid_of(to);
         let mut out = Vec::new();
         let dm = dm_id(&self.me, uid);
         if self.dms.contains_key(&dm) {
@@ -560,7 +572,7 @@ impl State {
             }
         }
         for (scope, digest) in out {
-            self.enqueue(uid, &AppPayload::SyncDigest { scope, digest }, false, None);
+            self.enqueue(to, &AppPayload::SyncDigest { scope, digest }, false, None);
         }
     }
 
@@ -579,7 +591,8 @@ impl State {
     }
 
     /// Dit à une personne qu'elle n'est plus membre, preuve à l'appui.
-    fn prove_departure(&mut self, from: &str, space: &str) {
+    fn prove_departure(&mut self, to: &str, space: &str) {
+        let from = uid_of(to);
         let Some(sp) = self.spaces.get(space) else { return };
         // Parti sans le savoir (expulsé pendant son absence) : on lui transmet la preuve.
         // Avec tout ce dont elle dépend : sans ça, la preuve ne se rattache à rien chez lui.
@@ -598,22 +611,24 @@ impl State {
             // Seulement les cartes des auteurs : il n'a pas à connaître les nouveaux venus.
             let cards: Vec<_> = authors.iter().filter(|u| *u != from).filter_map(|u| self.card_to_share(u)).collect();
             for part in cards.chunks(50) {
-                self.enqueue(from, &AppPayload::Cards { server: space.into(), cards: part.to_vec() }, false, None);
+                self.enqueue(to, &AppPayload::Cards { server: space.into(), cards: part.to_vec() }, false, None);
             }
-            self.send_server_ops(from, space, ops, false);
+            self.send_server_ops(to, space, ops, false);
         }
     }
 
     /// L'autre a envoyé son résumé : pour les jours qui diffèrent, on lui dit ce qu'on a.
-    pub fn on_digest(&mut self, from: &str, scope: Scope, theirs: Digest) {
+    /// `to` : l'appareil qui l'a envoyé.
+    pub fn on_digest(&mut self, to: &str, scope: Scope, theirs: Digest) {
+        let from = uid_of(to);
         if scope.chan.is_empty() {
             let Some(sp) = self.spaces.get(&scope.space) else { return };
             if !sp.log.state().is_member(from) {
-                return self.prove_departure(from, &scope.space);
+                return self.prove_departure(to, &scope.space);
             }
             let mine = sp.log.op_ids();
             if server_digest(mine.iter()) != theirs {
-                self.enqueue(from, &AppPayload::SyncHave { scope, days: vec![(0, mine.into_iter().collect())] }, false, None);
+                self.enqueue(to, &AppPayload::SyncHave { scope, days: vec![(0, mine.into_iter().collect())] }, false, None);
             }
             return;
         }
@@ -623,8 +638,10 @@ impl State {
         let mine = self.chans.get(&scope.chan).map(wire_digest).unwrap_or_default();
         let m: BTreeMap<_, _> = mine.iter().map(|d| (d.0, d)).collect();
         let t: BTreeMap<_, _> = theirs.iter().map(|d| (d.0, d)).collect();
-        let days: Vec<u32> = m.keys().chain(t.keys()).copied().filter(|d| m.get(d) != t.get(d)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
-        self.tell_have(from, scope, days);
+        // Un appareil ajouté ne garde pas ce qui date d'avant lui : inutile de le redemander à chaque fois.
+        let since = self.account.as_ref().map_or(0, |a| day(a.floor));
+        let days: Vec<u32> = m.keys().chain(t.keys()).copied().filter(|d| *d >= since && m.get(d) != t.get(d)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        self.tell_have(to, scope, days);
     }
 
     /// Dit à cette personne ce que j'ai pour ces jours-là : elle enverra ce qui me manque.
@@ -638,7 +655,7 @@ impl State {
                 v.push(op.id.clone());
             }
         }
-        let trusted = self.grants(to, &scope.chan).has(Permission::ManageMessages);
+        let trusted = uid_of(to) == self.me || self.grants(uid_of(to), &scope.chan).has(Permission::ManageMessages);
         for (id, (d, always)) in self.refused.get(&scope.chan).into_iter().flatten() {
             if let (Some(v), true) = (have.get_mut(d), *always || !trusted) {
                 v.push(id.clone());
@@ -648,11 +665,12 @@ impl State {
     }
 
     /// L'autre a dit ce qu'il a : on lui envoie ce qui lui manque.
-    pub fn on_have(&mut self, from: &str, scope: Scope, days: Vec<(u32, Vec<String>)>) {
+    pub fn on_have(&mut self, to: &str, scope: Scope, days: Vec<(u32, Vec<String>)>) {
+        let from = uid_of(to);
         if scope.chan.is_empty() {
             if !self.spaces.get(&scope.space).is_some_and(|s| s.log.state().is_member(from)) {
                 // Son expulsion lui est arrivée avant ce qui l'autorise : sans la suite, il garderait le serveur.
-                return self.prove_departure(from, &scope.space);
+                return self.prove_departure(to, &scope.space);
             }
             let known: std::collections::HashSet<_> = days.into_iter().flat_map(|d| d.1).collect();
             let ops: Vec<_> = self
@@ -661,8 +679,8 @@ impl State {
                 .filter(|s| Self::decode_server_op(&scope.space, s).is_some_and(|o| !known.contains(&o.id)))
                 .collect();
             if !ops.is_empty() && self.within_quota(from, 1 << 20) {
-                self.send_cards(from, &scope.space, false);
-                self.send_server_ops(from, &scope.space, ops, false);
+                self.send_cards(to, &scope.space, false);
+                self.send_server_ops(to, &scope.space, ops, false);
             }
             return;
         }
@@ -689,12 +707,12 @@ impl State {
             refs.extend(decode_msg_op(&scope, &s.body).map(|o| text_refs(&o)).unwrap_or_default());
             batch.push(Signed { body: s.body, sig: s.sig });
             if size > BATCH {
-                self.send_batch(from, &scope, std::mem::take(&mut batch), std::mem::take(&mut refs), is_dm);
+                self.send_batch(to, &scope, std::mem::take(&mut batch), std::mem::take(&mut refs), is_dm);
                 size = 0;
             }
         }
         if !batch.is_empty() {
-            self.send_batch(from, &scope, batch, refs, is_dm);
+            self.send_batch(to, &scope, batch, refs, is_dm);
         }
     }
 
@@ -704,7 +722,7 @@ impl State {
         } else {
             AppPayload::Ops { scope: scope.clone(), ops }
         };
-        self.ensure_lease(to);
+        self.ensure_lease(uid_of(to));
         self.enqueue_with(to, &p, true, None, refs);
     }
 
@@ -944,7 +962,7 @@ impl ChanRec {
     }
 }
 
-fn wire_digest(r: &ChanRec) -> Digest {
+pub(super) fn wire_digest(r: &ChanRec) -> Digest {
     r.digest.iter().map(|(d, (n, h))| (*d, *n, h.to_le_bytes())).collect()
 }
 

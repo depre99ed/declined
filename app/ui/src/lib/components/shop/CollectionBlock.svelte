@@ -36,6 +36,14 @@
 </section>
 
 <style>
+  :global([data-mobile]) header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  :global([data-mobile]) header > :global(.btn) {
+    height: 44px;
+  }
   .col {
     margin-top: 56px;
   }

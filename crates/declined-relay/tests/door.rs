@@ -46,7 +46,10 @@ async fn apps_enter_and_learn_their_own_address() {
         rc.quic = Some(iroh_relay::RelayQuicConfig::new(quic));
         let ca = CaTlsConfig::custom_roots([ck.cert.der().clone()]);
         let dns = iroh::dns::DnsResolver::custom(server::LoopbackResolver::new(NAME, ([127, 0, 0, 1], port).into()));
-        async move { Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(RelayMap::from(rc))).clear_address_lookup().net_report_config(declined_relay::common::net_report_config()).ca_tls_config(ca).dns_resolver(dns).alpns(vec![b"essai".to_vec()]).bind().await.unwrap() }
+        // Sous Windows, une prise ouverte à tout le réseau ferait apparaître une demande du pare-feu.
+        let b = Endpoint::builder(presets::Minimal);
+        let b = if cfg!(windows) { b.clear_ip_transports().bind_addr((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap() } else { b };
+        async move { b.relay_mode(RelayMode::Custom(RelayMap::from(rc))).clear_address_lookup().net_report_config(declined_relay::common::net_report_config()).ca_tls_config(ca).dns_resolver(dns).alpns(vec![b"essai".to_vec()]).bind().await.unwrap() }
     };
     let code = || MailboxService::create_pairing_code(run.service.data_dir(), T0, 15).unwrap();
     let (a, b) = (app(code(), &ck).await, app(code(), &ck).await);

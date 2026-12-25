@@ -1,5 +1,8 @@
-<!-- Premier lancement : présentation, création de l'identité, fichier de secours, ou restauration. -->
+<!-- Premier lancement : présentation, création de l'identité, fichier de secours, restauration, ou ajout de cet
+     appareil à un compte qui existe déjà. -->
 <script lang="ts">
+  import { vp } from "../../state/viewport.svelte";
+  import { words } from "../../util/words";
   import { core, errorText } from "../../state/core.svelte";
   import { onboarding } from "../../state/onboarding.svelte";
   import { MIN_PASSWORD, strength } from "../../util/password";
@@ -9,13 +12,15 @@
   import AuthShell from "./AuthShell.svelte";
   import PasswordStrength from "./PasswordStrength.svelte";
   import BackupForm from "./BackupForm.svelte";
+  import JoinAccount from "./JoinAccount.svelte";
   import Button from "../ui/Button.svelte";
   import TextInput from "../ui/TextInput.svelte";
   import PasswordInput from "../ui/PasswordInput.svelte";
   import Notice from "../ui/Notice.svelte";
   import PrivacySetup from "../privacy/PrivacySetup.svelte";
+  import CommunityStep from "./CommunityStep.svelte";
 
-  let step = $state<"welcome" | "firewall" | "create" | "backup" | "privacy" | "restore">(core.ready ? "backup" : "welcome"); // coffre déjà créé : on reprend où ça s'était arrêté
+  let step = $state<"welcome" | "firewall" | "create" | "backup" | "privacy" | "relay" | "restore" | "join">(core.ready ? "backup" : "welcome"); // coffre déjà créé : on reprend où ça s'était arrêté
   let displayName = $state("");
   let username = $state("");
   let usernameTouched = $state(false);
@@ -27,10 +32,10 @@
 
   // Pare-feu : demandé avant la création, car c'est elle qui démarre le réseau. Sinon Windows affiche son
   // propre message, et le fermer sans accepter bloque l'appli.
-  let after = $state<"create" | "restore">("create");
+  let after = $state<"create" | "restore" | "join">("create");
   async function begin(next: typeof after) {
     after = next;
-    go((await core.backend.firewallStatus().catch(() => "allowed")) === "allowed" ? next : "firewall");
+    go(vp.mobile || (await core.backend.firewallStatus().catch(() => "allowed")) === "allowed" ? next : "firewall");
   }
   async function allowFirewall() {
     busy = true;
@@ -111,6 +116,13 @@
     }
   }
 
+  // Après la confidentialité (un préréglage choisit aussi Tor, dont ce relais a besoin), ou sur un nouvel appareil :
+  // chacun a sa propre boîte aux lettres.
+  async function relay() {
+    const c = await core.backend.getCommunityRelay({}).catch(() => null);
+    if (c?.available && c.state === "off" && !core.settings?.relays.length) go("relay");
+    else finish();
+  }
   const finish = () => {
     onboarding.active = false;
     void core.setSettings({ setupDone: true });
@@ -118,8 +130,8 @@
 </script>
 
 {#if step === "welcome"}
-  <AuthShell title="Bienvenue dans Declined" text="Une messagerie chiffrée, d'un PC à l'autre.">
-    {#if core.wiped}<div class="wiped"><Notice tone="warning">Trop de mots de passe faux : tout a été effacé de ce PC. Avec un fichier de secours, tu peux retrouver ton identité.</Notice></div>{/if}
+  <AuthShell title="Bienvenue dans Declined" text="Une messagerie chiffrée, {words.across}.">
+    {#if core.wiped}<div class="wiped"><Notice tone="warning">Trop de mots de passe faux : tout a été effacé de {words.here}. Avec un fichier de secours, tu peux retrouver ton identité.</Notice></div>{/if}
     <ul class="facts">
       <li>
         <span class="fi"><UserX size={20} /></span>
@@ -127,16 +139,17 @@
       </li>
       <li>
         <span class="fi"><Network size={20} /></span>
-        <div><strong>Pas de serveur central.</strong> Tes messages vont d'un PC à l'autre. Un relais que tu choisis peut garder, chiffrés, ceux des absents.</div>
+        <div><strong>Pas de serveur central.</strong> Tes messages vont {words.across}. Un relais que tu choisis peut garder, chiffrés, ceux des absents.</div>
       </li>
       <li>
         <span class="fi"><KeyRound size={20} /></span>
-        <div><strong>Tes clés restent sur ce PC.</strong> Personne ne peut les retrouver à ta place.</div>
+        <div><strong>Tes clés restent sur {words.here}.</strong> Personne ne peut les retrouver à ta place.</div>
       </li>
     </ul>
     <div class="stack">
       <Button size="lg" full onclick={() => begin("create")} data-autofocus>Créer mon identité</Button>
       <Button size="lg" full variant="secondary" onclick={() => begin("restore")}>Restaurer un fichier de secours</Button>
+      <Button size="lg" full variant="secondary" onclick={() => begin("join")}>J'utilise déjà Declined sur un autre appareil</Button>
     </div>
   </AuthShell>
 {:else if step === "firewall"}
@@ -166,7 +179,7 @@
           username = normalizeUsername(username);
         }}
       />
-      <PasswordInput label="Mot de passe" bind:value={password} error={pwError} hint="Demandé à chaque ouverture de l'appli sur ce PC." disabled={busy} />
+      <PasswordInput label="Mot de passe" bind:value={password} error={pwError} hint="Demandé à chaque ouverture de l'appli sur {words.here}." disabled={busy} />
       <PasswordStrength {password} />
       <PasswordInput label="Confirmer le mot de passe" bind:value={again} error={againError} disabled={busy} />
       <Notice tone="warning">Un mot de passe oublié ne se récupère pas. Le seul recours est un fichier de secours, proposé à l'étape suivante.</Notice>
@@ -175,7 +188,7 @@
     </form>
   </AuthShell>
 {:else if step === "backup"}
-  <AuthShell title="Créer un fichier de secours" text="Il permet de retrouver ton identité sur un autre PC, ou si celui-ci tombe en panne. Range-le ailleurs que sur ce PC.">
+  <AuthShell title="Créer un fichier de secours" text="Il permet de retrouver ton identité sur {words.another}, ou si celui-ci tombe en panne. Range-le ailleurs que sur {words.here}.">
     <div class="pad">
       <BackupForm ondone={() => go("privacy")}>
         {#snippet secondary()}<Button variant="secondary" size="lg" onclick={() => go("privacy")}>Plus tard</Button>{/snippet}
@@ -184,9 +197,13 @@
     </div>
   </AuthShell>
 {:else if step === "privacy"}
-  <PrivacySetup ondone={finish} />
+  <PrivacySetup ondone={relay} />
+{:else if step === "relay"}
+  <CommunityStep ondone={finish} />
+{:else if step === "join"}
+  <JoinAccount back={() => go("welcome")} ondone={relay} />
 {:else}
-  <AuthShell title="Restaurer un fichier de secours" text="Ton identité et tes contacts seront recréés sur ce PC." back={() => go("welcome")}>
+  <AuthShell title="Restaurer un fichier de secours" text="Ton identité et tes contacts seront recréés sur {words.here}." back={() => go("welcome")}>
     <form onsubmit={restore} novalidate>
       <div class="file">
         <span class="lab">Fichier de secours</span>
@@ -198,7 +215,7 @@
       </div>
       <PasswordInput label="Mot de passe du fichier" bind:value={backupPassword} error={submitted && !backupPassword ? "Saisis le mot de passe choisi à la création du fichier." : error} autocomplete="current-password" disabled={busy} />
       <div class="line"></div>
-      <PasswordInput label="Nouveau mot de passe de l'appli" bind:value={password} error={pwError} hint="Demandé à chaque ouverture sur ce PC." disabled={busy} />
+      <PasswordInput label="Nouveau mot de passe de l'appli" bind:value={password} error={pwError} hint="Demandé à chaque ouverture sur {words.here}." disabled={busy} />
       <PasswordStrength {password} />
       <PasswordInput label="Confirmer le nouveau mot de passe" bind:value={again} error={againError} disabled={busy} />
       <Button type="submit" size="lg" full loading={busy}>Restaurer</Button>

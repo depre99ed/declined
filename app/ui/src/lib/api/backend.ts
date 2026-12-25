@@ -13,6 +13,8 @@ export interface Backend {
   createIdentity(a: { username: string; displayName: string; password: string }): Promise<T.Me>;
   unlock(a: { password: string }): Promise<void>; // rejette "wrong_password", "retry_later", "usb_missing" ou "wiped"
   lock(): Promise<void>;
+  /** Téléphone, après inactivité : l'écran se verrouille mais messages et appels arrivent toujours. */
+  softLock(): Promise<void>;
   /** Au lancement, quand le mot de passe n'est plus demandé. */
   autoUnlock(): Promise<void>;
   /** Ne plus demander le mot de passe au lancement exige de le donner une dernière fois. */
@@ -20,6 +22,22 @@ export interface Backend {
   changePassword(a: { current: string; next: string }): Promise<void>;
   exportBackup(a: { path: string; backupPassword: string; includeMessages: boolean }): Promise<void>;
   importBackup(a: { path: string; backupPassword: string; newPassword: string }): Promise<T.Me>;
+  // Même compte sur plusieurs appareils
+  listDevices(): Promise<T.DeviceView[]>;
+  /** Prépare un QR code valable deux minutes, une seule fois (appareil principal). La suite arrive par « device.link ». */
+  startDeviceLink(a: { password: string }): Promise<T.LinkCode>;
+  getDeviceLink(): Promise<T.LinkState | null>;
+  /** Les trois mots sont les mêmes sur les deux écrans, ou non. Rien ne part avant un « oui ». */
+  confirmDeviceLink(a: { accept: boolean }): Promise<void>;
+  cancelDeviceLink(): Promise<void>;
+  /** Il s'efface à sa prochaine connexion (appareil principal). */
+  removeDevice(a: { deviceId: T.Id }): Promise<void>;
+  renameDevice(a: { name: string }): Promise<void>;
+  /** Cet appareil quitte le compte et s'efface (appareil ajouté). */
+  leaveAccount(a: { password: string }): Promise<void>;
+  /** Nouvel appareil : rejoint le compte montré par le code. Se termine quand tout est enregistré, ou échoue sans rien laisser. */
+  joinAccount(a: { code: string; deviceName: string; password: string }): Promise<T.Me>;
+  cancelJoin(): Promise<void>;
   /** Bouton panique : révoque les baux, ordonne l'effacement chez les autres, efface tout ici, verrouille. */
   panic(): Promise<void>;
 
@@ -261,6 +279,8 @@ export interface Backend {
   addRelay(a: { ticket: string; label: string }): Promise<T.RelayConfig>;
   removeRelay(a: { url: string }): Promise<void>;
   testRelay(a: { url: string }): Promise<{ ok: boolean; latencyMs: number | null; error?: string }>;
+  /** `retry` : redemande tout de suite, sans attendre le prochain essai. */
+  getCommunityRelay(a: { retry?: boolean }): Promise<T.CommunityRelay>;
   getSecurityStatus(): Promise<T.SecurityStatus>;
 
   // Mode fantôme et protections (docs/FANTOME.md)
@@ -292,6 +312,21 @@ export interface Backend {
   /** Rendre la mémoire que le moteur d'affichage garde en réserve (l'appli n'est pas devant). */
   rest(a: { on: boolean }): Promise<void>;
   copyText(a: { text: string; guard: boolean }): Promise<void>;
+  // Téléphone (coque Android ; `null`, `[]` ou refus sur PC)
+  phoneState(): Promise<T.PhoneState | null>;
+  phoneWatch(): Promise<T.PhoneWatch | null>;
+  /** Ouvre la demande d'Android. Rend `true` si c'est accordé. */
+  phoneAsk(a: { what: T.PhonePermission }): Promise<boolean>;
+  /** Comment l'appli s'ouvre. Rejette "wrong_password". */
+  phoneOpenMode(a: { mode: T.OpenMode; password: string }): Promise<void>;
+  /** Photos et vidéos du téléphone : chemins à joindre, liste vide si annulé. */
+  phonePhotos(): Promise<string[]>;
+  /** Photo prise maintenant (JPEG), `null` si annulé. */
+  phoneCamera(): Promise<File | null>;
+  phoneRoutes(): Promise<T.AudioRoute[]>;
+  phoneRoute(a: { id: number }): Promise<void>;
+  /** Notification touchée (`phoneState` dit quoi montrer), ou retour à l'écran après des événements manqués (`stale`). */
+  onPhoneRequest(handler: (r: { stale: boolean }) => void): () => void;
   // Pare-feu de Windows (coque)
   firewallStatus(): Promise<T.FirewallState>;
   /** Ouvre la demande administrateur de Windows. `false` : elle a été refusée. */

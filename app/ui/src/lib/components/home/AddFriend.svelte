@@ -3,12 +3,14 @@
   puis les mots de vérification sont obligatoires avant d'envoyer la demande.
 -->
 <script lang="ts">
+  import { words } from "../../util/words";
   import { core } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
   import { KeyRound, ChevronRight } from "../../icons";
   import VerifyModal from "../verify/VerifyModal.svelte";
   import FriendInviteModal from "../verify/FriendInviteModal.svelte";
   import Button from "../ui/Button.svelte";
+  import Notice from "../ui/Notice.svelte";
 
   let code = $state("");
   let error = $state<string | null>(null);
@@ -36,6 +38,9 @@
     <h2>Ajouter</h2>
     <p>Colle le code d'invitation que ton ami t'a transmis. Vous comparerez ensuite des mots de vérification avant l'envoi de la demande.</p>
   </header>
+  {#if !core.isMain}
+    <div class="main-only"><Notice>Ajoute tes amis depuis ton appareil principal : c'est lui qu'ils vérifient avec les mots. Ils apparaissent ici aussitôt.</Notice></div>
+  {/if}
   <form class="field" class:invalid={!!error} class:ok={valid} onsubmit={submit}>
     <input
       bind:this={input}
@@ -47,12 +52,12 @@
       autocomplete="off"
       spellcheck="false"
     />
-    <Button type="submit" size="sm" disabled={!code.trim()}>Envoyer une demande d'ami</Button>
+    <Button type="submit" size="sm" disabled={!code.trim() || !core.isMain}>Envoyer une demande d'ami</Button>
   </form>
   {#if error}
     <p class="err" role="alert">{error}</p>
   {:else}
-    <p class="hint">Le code ne dit pas qui tu es. Il contient l'adresse de ton relais ou, si tu n'en as pas, celle de ton PC sur ton réseau. Une demande d'ami doit ensuite être acceptée par l'autre personne.</p>
+    <p class="hint">Le code ne dit pas qui tu es. Il contient l'adresse de ton relais ou, si tu n'en as pas, celle de {words.yours} sur ton réseau. Une demande d'ami doit ensuite être acceptée par l'autre personne.</p>
   {/if}
 
   <div class="sep"></div>
@@ -69,6 +74,9 @@
 </div>
 
 <style>
+  .main-only {
+    margin-top: 16px;
+  }
   .add {
     padding: 20px 30px;
     overflow-y: auto;

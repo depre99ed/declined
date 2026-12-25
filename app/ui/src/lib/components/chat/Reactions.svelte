@@ -40,6 +40,15 @@
 </div>
 
 <style>
+  :global([data-mobile]) .reactions {
+    gap: 6px;
+    padding: 6px 0 2px;
+  }
+  :global([data-mobile]) .r {
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 10px;
+  }
   .reactions {
     display: flex;
     flex-wrap: wrap;

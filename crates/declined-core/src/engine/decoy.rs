@@ -50,6 +50,10 @@ impl Engine {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         for n in 0u64.. {
             tick.tick().await;
+            if self.resting() {
+                self.pause(Duration::from_secs(1), Duration::from_secs(3600)).await;
+                continue;
+            }
             let (on, level) = {
                 let st = self.st.lock().await;
                 (st.settings.decoy_enabled, st.settings.decoy_level.clamp(1, 5))
@@ -76,17 +80,17 @@ impl Engine {
                 }
             }
             let me = self.clone();
-            self.spawn(async move { me.send_decoy().await });
+            self.spawn(async move { me.send_decoy(level).await });
         }
     }
 
     /// Vers une personne en ligne au hasard, sinon vers ma propre boîte aux lettres.
-    async fn send_decoy(&self) {
-        let (node, mine) = {
+    async fn send_decoy(&self, level: u8) {
+        let (node, mine, community) = {
             let st = self.st.lock().await;
-            let online: Vec<_> = st.contacts.values().filter(|c| c.online && !c.transient && c.rec.rel != Relationship::Blocked).map(|c| c.node).collect();
+            let online: Vec<_> = st.contacts.values().filter(|c| c.online && !c.transient && c.rec.rel != Relationship::Blocked).flat_map(|c| c.up.iter().copied()).collect();
             let pick = (!online.is_empty()).then(|| online[rand::rng().random_range(0..online.len())]);
-            (pick, st.my_mailbox())
+            (pick, st.my_mailbox(), !st.has_own_mailbox())
         };
         let mut junk = vec![0u8; decoy_size()];
         rand::fill(&mut junk[..]);
@@ -95,6 +99,10 @@ impl Engine {
                 let _ = self.net().request(n, &f).await;
             }
         } else if let Some(mb) = mine {
+            // Le relais de la communauté est petit et partagé : pas plus d'un faux message toutes les dix secondes.
+            if community && !rand::rng().random_bool((EVERY[level as usize - 1] / 10.0).min(1.0)) {
+                return;
+            }
             let _ = self.deposit_filler(&mb, junk).await;
         }
     }

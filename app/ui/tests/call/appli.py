@@ -176,7 +176,7 @@ def by_relay(root, a, b, dm):
     time.sleep(1.5)
     off = voice_out(a, 5)
     check("option éteinte : le débit tombe micro coupé", off[0] == 0, f"{off[0]} o/s")
-    a.pg.evaluate("() => window.__declinedCore.setSettings({ constantCallRate: true, voiceChange: 'neutral' })")
+    a.pg.evaluate("() => window.__declinedCore.setSettings({ constantCallRate: true, voiceChange: 'report' })")
     a.pg.evaluate("() => window.__declinedCall.toggleMute()")
     time.sleep(1)
     n0 = list(b.pg.evaluate("() => window.__declinedCall.engine.stats().audio.receivers").values())[0]["received"]

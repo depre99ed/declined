@@ -4,7 +4,7 @@
 //! entre dans le journal. La date écrite dans un vote ne prouve rien ; seule compte l'heure à laquelle il
 //! est arrivé, chez moi ou dans ma boîte aux lettres.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use declined_proto::wire::*;
 
@@ -67,6 +67,10 @@ impl State {
     /// Arrivé après la fin, un vote n'est cru que d'une personne de confiance, comme l'ancien historique.
     pub fn vote_timing(&mut self, from: &str, scope: &Scope, op: &MsgOp) -> Timing {
         let MsgOpKind::Vote { msg, .. } = &op.kind else { return Timing::Counts };
+        // Un autre de mes appareils l'a jugé à l'heure où il l'a reçu.
+        if from == self.me {
+            return Timing::Counts;
+        }
         let log = self.log(&scope.chan);
         let Some(m) = log.get(msg) else {
             let gone = log.contains(msg) || self.refused.get(&scope.chan).is_some_and(|r| r.contains_key(msg));
@@ -91,15 +95,18 @@ impl State {
 
     /// Mes votes que personne n'a reçus avant la fin ne comptent chez personne : ils partent d'ici aussi.
     pub fn drop_unsent_votes(&mut self, now: i64) {
-        let mut waiting: BTreeMap<(String, String), usize> = BTreeMap::new();
-        for i in self.outbox.values().flatten().filter(|i| i.deposited.is_none()) {
+        let mut waiting: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+        for (k, i) in self.outbox.iter().flat_map(|(k, q)| q.iter().map(move |i| (k, i))).filter(|(_, i)| i.deposited.is_none()) {
             if let Some(t) = i.track.as_ref().filter(|t| t.1.starts_with('o')) {
-                *waiting.entry(t.clone()).or_default() += 1;
+                waiting.entry(t.clone()).or_default().insert(k.clone());
             }
         }
-        for ((chan, vote), n) in waiting {
+        for ((chan, vote), keys) in waiting {
             let Some((poll, _)) = self.log(&chan).deadline_of(&vote).filter(|(_, end)| *end < now) else { continue };
-            if n < self.recipients(&chan).len() {
+            // Une personne l'a eu dès qu'un de ses appareils ne l'attend plus. Confié à mon appareil principal,
+            // il attend dans la file de celui-ci, pour toutes les personnes que je ne joins pas moi-même.
+            let through_main = keys.iter().any(|k| super::devices::uid_of(k) == self.me);
+            if self.recipients(&chan).iter().any(|u| if self.reaches(u) { self.queues(u).iter().any(|k| !keys.contains(k)) } else { !through_main }) {
                 continue; // quelqu'un l'a eu à temps
             }
             let Ok(scope) = self.scope(&chan) else { continue };

@@ -186,6 +186,22 @@
 </div>
 
 <style>
+  :global([data-mobile]) .forum {
+    padding: 12px 12px calc(24px + var(--safe-b));
+  }
+  :global([data-mobile]) .search {
+    height: 40px;
+  }
+  :global([data-mobile]) .bar > :global(.btn) {
+    height: 40px;
+  }
+  :global([data-mobile]) .layout button {
+    width: 40px;
+    height: 40px;
+  }
+  :global([data-mobile]) .chip {
+    height: 32px;
+  }
   .forum {
     flex: 1;
     min-height: 0;

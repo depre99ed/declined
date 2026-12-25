@@ -1,4 +1,5 @@
 // Info-bulle façon Discord : fond sombre, flèche, apparaît au survol et au focus clavier.
+import { vp } from "../state/viewport.svelte";
 import { placeNear, type Side } from "../util/position";
 
 export type TooltipParam = string | { text: string; side?: Side; delay?: number } | null | undefined;
@@ -24,7 +25,7 @@ export function tooltip(node: HTMLElement, param: TooltipParam) {
 
   const show = () => {
     const o = norm();
-    if (!o || !o.text) return;
+    if (!o || !o.text || vp.mobile) return; // au doigt, il n'y a pas de survol
     timer = setTimeout(() => {
       const el = ensureTip();
       el.textContent = o.text;

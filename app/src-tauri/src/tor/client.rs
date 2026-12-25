@@ -381,7 +381,8 @@ pub fn bridges_file(data: &Path) -> PathBuf {
 }
 
 pub fn lyrebird(program: &Path) -> PathBuf {
-    program.join(if cfg!(windows) { "lyrebird.exe" } else { "lyrebird" })
+    // Android n'installe et ne laisse lancer que ce qui porte un nom de bibliothèque.
+    program.join(if cfg!(windows) { "lyrebird.exe" } else if cfg!(target_os = "android") { "liblyrebird.so" } else { "lyrebird" })
 }
 
 fn transport(line: &str) -> &str {

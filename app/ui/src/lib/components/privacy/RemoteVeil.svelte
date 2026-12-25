@@ -3,12 +3,17 @@
   import { veil } from "../../privacy/veil.svelte";
   import { Monitor } from "../../icons";
   import Button from "../ui/Button.svelte";
+  import { isPhone } from "../../util/platform";
 </script>
 
 <div class="veil" role="alert">
   <span class="ic"><Monitor size={32} /></span>
   <h3>Messages masqués</h3>
-  <p><strong>{veil.names}</strong> {veil.software.length > 1 ? "sont actifs" : "est actif"} sur ce PC : quelqu'un voit peut-être ton écran à distance.</p>
+  {#if isPhone}
+    <p><strong>{veil.names}</strong> {veil.software.length > 1 ? "peuvent" : "peut"} lire tout ce qui s'affiche sur ce téléphone, par les réglages d'accessibilité. Si tu ne l'as pas voulu, coupe-le dans Réglages, Accessibilité.</p>
+  {:else}
+    <p><strong>{veil.names}</strong> {veil.software.length > 1 ? "sont actifs" : "est actif"} sur ce PC : quelqu'un voit peut-être ton écran à distance.</p>
+  {/if}
   <Button variant="secondary" onclick={() => veil.lift()}>Afficher quand même</Button>
 </div>
 

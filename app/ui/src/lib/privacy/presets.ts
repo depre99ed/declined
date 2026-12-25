@@ -1,5 +1,6 @@
 // Les trois préréglages de confidentialité : source unique côté interface (tableau de docs/FANTOME.md, §1).
 import type { PresetId, Settings } from "../api/types";
+import { isPhone } from "../util/platform";
 
 export type PresetValues = Pick<
   Settings,
@@ -119,11 +120,16 @@ export const PRESETS: Preset[] = [
   },
 ];
 
+/** Sur téléphone : fermer le coffre avec l'écran couperait la réception. Le préréglage ne l'impose pas. */
+const PHONE_FREE = new Set<keyof PresetValues>(["lockWithWindows"]);
+
 export const CUSTOM_LABEL = "Personnalisé";
 
 /** Préréglage qui correspond exactement aux réglages actuels, sinon null (« Personnalisé »). */
 export function currentPreset(s: Settings): PresetId | null {
-  const same = (v: PresetValues) => (Object.keys(v) as (keyof PresetValues)[]).every((k) => v[k] === s[k]);
+  // En mode fantôme, une voix modifiée devient « Reportage » : cela reste le préréglage Fantôme.
+  const same = (v: PresetValues) =>
+    (Object.keys(v) as (keyof PresetValues)[]).every((k) => v[k] === s[k] || (k === "voiceChange" && v === ghost && s[k] === "report") || (isPhone && PHONE_FREE.has(k)));
   return PRESETS.find((p) => same(p.values))?.id ?? null;
 }
 

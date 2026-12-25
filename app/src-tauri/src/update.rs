@@ -34,6 +34,32 @@ struct Manifest {
     #[serde(default)]
     notes: String,
     signature: String,
+    /// L'appli Android de la même version. Ignoré par les PC, y compris ceux d'avant la 1.1.0.
+    #[serde(default)]
+    android: Option<Package>,
+}
+
+/// Le paquet d'un autre système : mêmes version et nouveautés, sa propre signature.
+#[derive(Clone, Deserialize)]
+struct Package {
+    url: String,
+    size: u64,
+    hash: String,
+    signature: String,
+}
+
+/// Ce que signe l'éditeur pour ce système : l'annonce d'un paquet ne peut pas servir à un autre.
+const SYSTEM: &str = if cfg!(target_os = "android") { "+android" } else { "" };
+
+impl Manifest {
+    /// L'annonce de ce système. `None` : cette version n'existe pas pour lui.
+    fn mine(self, android: bool) -> Option<Manifest> {
+        if !android {
+            return Some(self);
+        }
+        let p = self.android?;
+        Some(Manifest { version: self.version, url: p.url, size: p.size, hash: p.hash, notes: self.notes, signature: p.signature, android: None })
+    }
 }
 
 #[derive(Serialize)]
@@ -51,6 +77,10 @@ pub struct UpdateInfo {
 static FOUND: Mutex<Option<Manifest>> = Mutex::const_new(None);
 
 fn endpoint() -> Option<String> {
+    #[cfg(all(debug_assertions, target_os = "android"))]
+    if let Some(u) = crate::android::test_setting("maj") {
+        return Some(u);
+    }
     #[cfg(debug_assertions)]
     if let Ok(u) = std::env::var("DECLINED_UPDATE_URL") {
         return Some(u);
@@ -59,6 +89,10 @@ fn endpoint() -> Option<String> {
 }
 
 fn key() -> Option<ReleasePublicKey> {
+    #[cfg(all(debug_assertions, target_os = "android"))]
+    if let Ok(b) = std::fs::read(crate::android::data_dir().join("cle-essai.pub")) {
+        return ReleasePublicKey::from_bytes(&b).ok();
+    }
     #[cfg(debug_assertions)]
     if let Some(p) = std::env::var_os("DECLINED_UPDATE_KEY") {
         return ReleasePublicKey::from_bytes(&std::fs::read(p).ok()?).ok();
@@ -92,7 +126,8 @@ fn builder() -> reqwest::ClientBuilder {
         .read_timeout(Duration::from_secs(60))
 }
 
-async fn fetch(http: &reqwest::Client, url: &str, key: &ReleasePublicKey) -> Result<Manifest, String> {
+/// `Ok(None)` : cette annonce ne concerne pas ce système.
+async fn fetch(http: &reqwest::Client, url: &str, key: &ReleasePublicKey) -> Result<Option<Manifest>, String> {
     let unreachable = |_| "Recherche impossible : le serveur des mises à jour ne répond pas.".to_string();
     let mut r = http.get(url).timeout(Duration::from_secs(60)).send().await.map_err(unreachable)?.error_for_status().map_err(unreachable)?;
     let mut body = Vec::new();
@@ -103,14 +138,15 @@ async fn fetch(http: &reqwest::Client, url: &str, key: &ReleasePublicKey) -> Res
         }
     }
     let m: Manifest = serde_json::from_slice(&body).map_err(|_| "Réponse illisible du serveur des mises à jour.".to_string())?;
-    verify(&m, key).ok_or("La mise à jour proposée n'est pas signée par les auteurs de l'appli : refusée.")?;
-    Ok(m)
+    let Some(m) = m.mine(!SYSTEM.is_empty()) else { return Ok(None) };
+    verify(&m, key, SYSTEM).ok_or("La mise à jour proposée n'est pas signée par les auteurs de l'appli : refusée.")?;
+    Ok(Some(m))
 }
 
-fn verify(m: &Manifest, key: &ReleasePublicKey) -> Option<()> {
+fn verify(m: &Manifest, key: &ReleasePublicKey, system: &str) -> Option<()> {
     let hash = hash_of(m)?;
     let sig = HybridSignature::from_bytes(&unhex(&m.signature)?).ok()?;
-    let digest = release::update_digest(&m.version, &m.url, m.size, &hash, &m.notes);
+    let digest = release::update_digest(&format!("{}{system}", m.version), &m.url, m.size, &hash, &m.notes);
     release::verify_update(key, &digest, &sig).ok()?;
     (m.size > 0 && m.size <= MAX_INSTALLER).then_some(())
 }
@@ -140,7 +176,7 @@ pub async fn check(handle: &AppHandle, app: &Arc<App>, manual: bool) -> Result<U
         return Ok(info);
     }
     let Some(http) = client(handle, app, manual).await? else { return Ok(info) };
-    let m = fetch(&http, &url, &key).await?;
+    let Some(m) = fetch(&http, &url, &key).await? else { return Ok(info) };
     if newer(&m.version, &info.current) {
         (info.version, info.notes, info.size) = (Some(m.version.clone()), m.notes.clone(), m.size);
         *FOUND.lock().await = Some(m);
@@ -149,6 +185,9 @@ pub async fn check(handle: &AppHandle, app: &Arc<App>, manual: bool) -> Result<U
 }
 
 fn dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    return crate::android::data_dir().join("mise-a-jour");
+    #[cfg(windows)]
     std::env::temp_dir().join("declined-mise-a-jour")
 }
 
@@ -180,7 +219,7 @@ async fn download(http: &reqwest::Client, m: &Manifest, dir: &Path, progress: im
         let _ = tokio::fs::remove_file(&part).await;
         return Err("Le fichier reçu n'est pas celui qui a été signé : refusé.".into());
     }
-    let exe = dir.join("Declined-installeur.exe");
+    let exe = dir.join(if cfg!(target_os = "android") { "Declined.apk" } else { "Declined-installeur.exe" });
     tokio::fs::rename(&part, &exe).await.map_err(disk)?;
     Ok(exe)
 }
@@ -201,12 +240,23 @@ pub async fn install(handle: &AppHandle, app: &Arc<App>, progress: Channel<f64>)
     let m = FOUND.lock().await.clone().ok_or(NO_CHANNEL)?;
     let http = client(handle, app, true).await?.ok_or("Tor n'est pas prêt.")?;
     let exe = download(&http, &m, &dir(), |v| drop(progress.send(v))).await?;
-    if app.engine().is_ok() {
+    // Android arrête lui-même l'appli s'il installe ; la personne peut encore refuser, et l'appli reste ouverte.
+    if cfg!(windows) && app.engine().is_ok() {
         let _ = tokio::time::timeout(Duration::from_secs(6), app.lock()).await;
     }
+    #[cfg(target_os = "android")]
+    {
+        let _ = handle;
+        let r = crate::android::install_apk(&exe).await;
+        clean();
+        return r;
+    }
     // Installeur NSIS de Tauri : fenêtre de progression seulement, puis relance de l'appli.
+    #[cfg(windows)]
     std::process::Command::new(exe).args(["/P", "/R", "/UPDATE"]).spawn().map_err(|e| format!("Installation impossible : {e}"))?;
+    #[cfg(windows)]
     handle.exit(0);
+    #[cfg(windows)]
     Ok(())
 }
 
@@ -262,7 +312,7 @@ mod tests {
         }
         let web = serve(pages).await;
         let http = builder().build().unwrap();
-        let m = fetch(&http, &format!("{web}/ok"), &pk).await.unwrap();
+        let m = fetch(&http, &format!("{web}/ok"), &pk).await.unwrap().unwrap();
         for bad in ["/version", "/url", "/notes", "/size", "/hash", "/gros", "/absent"] {
             assert!(fetch(&http, &format!("{web}{bad}"), &pk).await.is_err(), "{bad}");
         }
@@ -277,6 +327,28 @@ mod tests {
             assert!(!d.join("installeur.part").exists());
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Le même fichier d'annonce sert aux deux systèmes : chacun ne croit que sa partie.
+    #[test]
+    fn each_system_only_trusts_its_own_package() {
+        let (sk, pk) = release::generate_keypair();
+        let hash = [3u8; 32];
+        let sign = |v: &str, url: &str| hex(release::sign_update(&sk, &release::update_digest(v, url, 10, &hash, "n")).as_bytes());
+        let make = |win: String, apk: String| serde_json::json!({ "version": "9.0.0", "url": "https://x/a.exe", "size": 10, "hash": hex(&hash), "notes": "n", "signature": win,
+            "android": { "url": "https://x/a.apk", "size": 10, "hash": hex(&hash), "signature": apk } });
+        let read = |v: serde_json::Value| serde_json::from_value::<Manifest>(v).unwrap();
+        let good = make(sign("9.0.0", "https://x/a.exe"), sign("9.0.0+android", "https://x/a.apk"));
+        let (win, apk) = (read(good.clone()).mine(false).unwrap(), read(good.clone()).mine(true).unwrap());
+        assert_eq!((win.url.as_str(), apk.url.as_str()), ("https://x/a.exe", "https://x/a.apk"));
+        assert!(verify(&win, &pk, "").is_some() && verify(&apk, &pk, "+android").is_some());
+        assert!(verify(&win, &pk, "+android").is_none() && verify(&apk, &pk, "").is_none());
+        // La signature du PC recopiée dans la partie Android, et l'inverse.
+        let bad = read(make(sign("9.0.0+android", "https://x/a.exe"), sign("9.0.0", "https://x/a.apk")));
+        assert!(verify(&bad.clone().mine(false).unwrap(), &pk, "").is_none() && verify(&bad.mine(true).unwrap(), &pk, "+android").is_none());
+        let mut old = good;
+        old.as_object_mut().unwrap().remove("android");
+        assert!(read(old).mine(true).is_none());
     }
 
     #[test]

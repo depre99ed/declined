@@ -2,6 +2,17 @@
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
+/** Ancienneté en très court (« 3 min », « 5 h », « 2 j », « 4 mois »), pour les listes du téléphone. */
+export function shortAgo(t: number, now = Date.now()): string {
+  const m = Math.max(0, Math.floor((now - t) / 60_000));
+  if (m < 1) return "1 min";
+  if (m < 60) return `${m} min`;
+  if (m < 1440) return `${Math.floor(m / 60)} h`;
+  const d = Math.floor(m / 1440);
+  if (d < 30) return `${d} j`;
+  return d < 365 ? `${Math.floor(d / 30)} mois` : `${Math.floor(d / 365)} an${d >= 730 ? "s" : ""}`;
+}
+
 export function sameDay(a: number, b: number): boolean {
   const x = new Date(a);
   const y = new Date(b);

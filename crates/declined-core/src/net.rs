@@ -1,7 +1,7 @@
 //! Transport pair-à-pair (iroh). Ne voit que des trames déjà chiffrées de bout en bout.
 //!
 //! - Aucun service tiers : seulement les relais configurés par l'utilisateur et ses contacts.
-//!   Pas de DNS public de secours, pas de relais ni d'annuaire n0, pas d'UPnP.
+//!   Pas de DNS public de secours, pas de relais ni d'annuaire n0, pas d'UPnP (sauf `engine::passage`, sur demande).
 //! - Une requête = un flux bidirectionnel QUIC : longueur (4 octets) + octets, dans chaque sens.
 
 use std::collections::{HashMap, HashSet};
@@ -254,9 +254,9 @@ pub struct Net {
 }
 
 /// Versions d'essai : l'appli n'écoute que sur ce PC, sinon Windows ouvre une demande de pare-feu à chaque
-/// compilation. `DECLINED_RESEAU=1` rouvre le réseau. Sans effet sur la version publiée.
-fn loopback() -> bool {
-    cfg!(debug_assertions) && std::env::var_os("DECLINED_RESEAU").is_none()
+/// compilation (rien de tel sur Android). `DECLINED_RESEAU=1` rouvre le réseau. Sans effet sur la version publiée.
+pub(crate) fn loopback() -> bool {
+    cfg!(all(debug_assertions, not(target_os = "android"))) && std::env::var_os("DECLINED_RESEAU").is_none()
 }
 
 fn local_only(b: iroh::endpoint::Builder) -> iroh::endpoint::Builder {

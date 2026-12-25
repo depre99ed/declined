@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use super::state::*;
 use super::{images, Engine};
 use crate::channel_log::{AttachmentMeta, VoiceMeta, MAX_PEAKS, MAX_VOICE_MS, MAX_VOICE_SIZE};
+use crate::disk;
 use crate::model::*;
 use crate::net;
 use crate::store::blob_path;
@@ -118,9 +119,9 @@ fn seal_file(dir: &Path, me: &str, name: &str, src: Result<PathBuf, Vec<u8>>, pr
     // Une image passe en mémoire : on en retire les données cachées et on fait la vignette.
     let src = match src {
         Ok(p) => {
-            let len = std::fs::metadata(&p)?.len();
-            std::fs::File::open(&p)?.take(64).read_to_end(&mut head)?;
-            if images::mime_of(&head).is_some() && len <= 64 << 20 { Err(std::fs::read(&p)?) } else { Ok((p, len)) }
+            let len = disk::len(&p)?;
+            disk::open(&p)?.take(64).read_to_end(&mut head)?;
+            if images::mime_of(&head).is_some() && len <= 64 << 20 { Err(disk::read(&p)?) } else { Ok((p, len)) }
         }
         Err(b) => Err(b),
     };
@@ -139,16 +140,16 @@ fn seal_file(dir: &Path, me: &str, name: &str, src: Result<PathBuf, Vec<u8>>, pr
     };
     // Vidéo de téléphone : le lieu et les dates sont effacés à la lecture, bloc par bloc.
     let blank = match &src {
-        Ok((p, len)) if head.get(4..8) == Some(b"ftyp") => images::mp4_private_ranges(&mut std::fs::File::open(p)?, *len)?,
+        Ok((p, len)) if head.get(4..8) == Some(b"ftyp") => images::mp4_private_ranges(&mut disk::open(p)?, *len)?,
         Err(b) if head.get(4..8) == Some(b"ftyp") => images::mp4_private_ranges(&mut std::io::Cursor::new(b), b.len() as u64)?,
         _ => Vec::new(),
     };
     let (size, path) = match &src {
-        Ok((p, len)) => (*len, (*len > copy_limit).then(|| p.clone())),
+        Ok((p, len)) => (*len, (*len > copy_limit && !disk::is_lent(p)).then(|| p.clone())),
         Err(b) => (b.len() as u64, None),
     };
     let mut reader: Box<dyn Read> = match &src {
-        Ok((p, _)) => Box::new(std::fs::File::open(p)?),
+        Ok((p, _)) => Box::new(disk::open(p)?),
         Err(b) => Box::new(b.as_slice()),
     };
     let enc = FileEncryptor::new(&key, file_id(&id)?);
@@ -228,7 +229,9 @@ impl State {
             mailbox: None,
         };
         self.save_file(&a.id, &r);
-        if a.size <= (self.settings.auto_download_max_mb as u64) << 20 {
+        // Écrit sur un autre de mes appareils : le principal le garde, il le servira à qui ne connaît que lui.
+        let to_serve = self.account.is_some() && self.is_main() && author == self.me && a.size <= MAILBOX_FILE_LIMIT;
+        if to_serve || a.size <= (self.settings.auto_download_max_mb as u64) << 20 {
             self.wanted_files.insert(a.id.clone());
             self.wake.notify_one();
         }
@@ -281,6 +284,11 @@ impl State {
         Attachment { id: a.id.clone(), name: a.name.clone(), size: a.size, mime: a.mime.clone(), width: a.width, height: a.height, duration_ms: a.duration_ms, state, progress, preview, voice }
     }
 
+    /// Un de mes fichiers, écrit sur un autre appareil, pas encore complet ici.
+    pub fn awaits_own_file(&self, id: &str) -> bool {
+        self.account.is_some() && self.file(id).is_some_and(|r| r.author == self.me && !r.complete() && r.size <= MAILBOX_FILE_LIMIT)
+    }
+
     pub fn set_progress(&mut self, id: &str, state: TransferState, p: f32) {
         self.progress.insert(id.into(), (state, p));
         self.emit(CoreEvent::TransferProgress { attachment_id: id.into(), progress: p, state });
@@ -322,8 +330,8 @@ impl Engine {
         let (_, src) = self.take_source(path)?;
         let raw = match src {
             Err(b) => b,
-            Ok(p) if std::fs::metadata(&p)?.len() > MAX_VOICE_SIZE => return Err("Ce message vocal est trop long : 10 minutes au plus.".into()),
-            Ok(p) => std::fs::read(p)?,
+            Ok(p) if disk::len(&p)? > MAX_VOICE_SIZE => return Err("Ce message vocal est trop long : 10 minutes au plus.".into()),
+            Ok(p) => disk::read(&p)?,
         };
         let (bytes, mime, name) = if raw.starts_with(b"OggS") {
             let (b, ms) = super::sounds::rewrite(&raw, MAX_VOICE_MS + 1_000)?;
@@ -352,7 +360,7 @@ impl Engine {
         }
         let p = PathBuf::from(path);
         self.paths.check(&p)?;
-        if !p.is_file() {
+        if !disk::is_file(&p) {
             return Err("Ce fichier est introuvable (un dossier ne peut pas être envoyé).".into());
         }
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "fichier".into());
@@ -368,17 +376,17 @@ impl Engine {
         self.paths.check(&p)?;
         let _turn = TURN.acquire().await.map_err(|e| Fail(e.to_string()))?;
         tokio::task::spawn_blocking(move || {
-            let m = std::fs::metadata(&p)?;
-            if !m.is_file() {
+            if !disk::is_file(&p) {
                 return Err("Ce fichier est introuvable (un dossier ne peut pas être envoyé).".into());
             }
+            let size = disk::len(&p)?;
             let mut head = Vec::new();
-            std::fs::File::open(&p)?.take(64).read_to_end(&mut head)?;
+            disk::open(&p)?.take(64).read_to_end(&mut head)?;
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let image = images::mime_of(&head).is_some() && m.len() <= 64 << 20;
-            let small = if image { images::preview(&std::fs::read(&p)?) } else { None };
+            let image = images::mime_of(&head).is_some() && size <= 64 << 20;
+            let small = if image { images::preview(&disk::read(&p)?) } else { None };
             let preview = small.map(|b| format!("data:{};base64,{}", images::mime_of(&b).unwrap_or("image/jpeg"), data_encoding::BASE64.encode(&b)));
-            Ok(FileInfo { size: m.len(), mime: images::guess_mime(&name, &head), preview })
+            Ok(FileInfo { size, mime: images::guess_mime(&name, &head), preview })
         })
         .await
         .map_err(|e| Fail(e.to_string()))?
@@ -390,8 +398,8 @@ impl Engine {
         tokio::task::spawn_blocking(move || {
             let b = match src {
                 Err(b) => b,
-                Ok(p) if std::fs::metadata(&p)?.len() > 64 << 20 => return Err("Image trop lourde.".into()),
-                Ok(p) => std::fs::read(p)?,
+                Ok(p) if disk::len(&p)? > 64 << 20 => return Err("Image trop lourde.".into()),
+                Ok(p) => disk::read(&p)?,
             };
             images::asset(&b, w, h)
         })
@@ -407,7 +415,7 @@ impl Engine {
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let mime = images::guess_mime(&name, &[]);
         let mime = SHOWN.iter().find(|m| **m == mime && m.starts_with("video/")).ok_or(Fail::from("Declined ne lit pas cette vidéo (les MKV et AVI ne passent pas) : choisis un MP4 (H.264), un WebM ou un MOV."))?;
-        if !p.is_file() {
+        if !disk::is_file(&p) {
             return Err("Ce fichier est introuvable.".into());
         }
         let token = hex::encode(declined_crypto::random_id());
@@ -418,7 +426,7 @@ impl Engine {
     fn read_trial(&self, token: &str, range: Option<&str>) -> Res<crate::app::BlobStream> {
         use std::io::{Seek, SeekFrom};
         let (path, mime) = self.trial.lock().unwrap().as_ref().filter(|t| t.0 == token).map(|t| (t.1.clone(), t.2)).ok_or(Fail::from("absent"))?;
-        let mut file = std::fs::File::open(path)?;
+        let mut file = disk::open(&path)?;
         let size = file.metadata()?.len();
         let (start, end) = parse_range(range, size);
         let end = end.min(start + (4 << 20));
@@ -508,9 +516,10 @@ impl Engine {
         let (rec, peers) = {
             let st = self.st.lock().await;
             let r = st.file(id).ok_or(Fail::from("fichier inconnu"))?;
-            let mut peers = vec![r.author.clone()];
-            peers.extend(st.audience(&r.chan).into_iter().filter(|u| *u != r.author));
-            peers.retain(|u| st.contacts.get(u).is_some_and(|c| c.online));
+            // Mes autres appareils d'abord : ils sont souvent dans la même maison.
+            let own = st.other_nodes().into_iter().map(|n| super::devices::device_addr(&st.me, &n));
+            let people = std::iter::once(r.author.clone()).chain(st.audience(&r.chan).into_iter().filter(|u| *u != r.author));
+            let peers: Vec<String> = own.chain(people.flat_map(|u| st.queues(&u))).filter(|k| st.is_up(k)).collect();
             (r, peers)
         };
         if rec.complete() {
@@ -655,7 +664,7 @@ impl Engine {
         let (dir, id, to) = (self.dir.clone(), id.to_string(), PathBuf::from(to));
         self.paths.check(&to)?;
         tokio::task::spawn_blocking(move || {
-            let mut f = std::fs::File::create(&to)?;
+            let mut f = disk::create(&to)?;
             for i in 0..chunk_count(rec.size) {
                 f.write_all(&plain_chunk(&dir, &id, &rec, i)?)?;
             }

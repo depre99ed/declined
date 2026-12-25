@@ -1,5 +1,9 @@
 <!-- Boutique : tout est gratuit et livré avec l'appli. Vitrine, collections, recherche, et « Mes créations ». -->
 <script lang="ts">
+  import { words } from "../../util/words";
+  import { goBack, vp } from "../../state/viewport.svelte";
+  import PageBar from "../mobile/PageBar.svelte";
+  import TabStrip from "../mobile/TabStrip.svelte";
   import { tick } from "svelte";
   import type { CustomDecoration, DecorationKind } from "../../api/types";
   import { ui } from "../../state/ui.svelte";
@@ -114,7 +118,7 @@
   const removeMine = (d: CustomDecoration) =>
     ui.openModal(ConfirmModal, {
       title: `Supprimer « ${d.name} »`,
-      text: "L'image est effacée de ton PC. Si tu la portes, elle est aussi retirée de ton profil. Cette action est définitive.",
+      text: `L'image est effacée de ${words.yours}. Si tu la portes, elle est aussi retirée de ton profil. Cette action est définitive.`,
       confirm: "Supprimer",
       danger: true,
       onconfirm: async () => {
@@ -125,10 +129,15 @@
     });
 </script>
 
+{#if vp.mobile}
+  <PageBar title="Boutique" line={false} onback={() => goBack()} />
+  <TabStrip bind:value={tab} label="Boutique" tabs={[{ value: "catalogue", label: "Catalogue" }, { value: "mine", label: "Mes créations" }]} />
+{:else}
 <header class="hdr">
   <div class="title"><Store size={20} /><h1>Boutique</h1></div>
   <Tabs bind:value={tab} label="Boutique" tabs={[{ value: "catalogue", label: "Catalogue" }, { value: "mine", label: "Mes créations" }]} />
 </header>
+{/if}
 
 <div class="body scroll" bind:this={scroller} onscroll={spy}>
   <div class="in">
@@ -173,7 +182,7 @@
       <div class="mhead">
         <div>
           <h2>Mes créations</h2>
-          <p>Importe tes propres images. Tes amis les reçoivent chiffrées, avec ton profil ; celles que tu ne portes pas restent sur ton PC.</p>
+          <p>Importe tes propres images. Tes amis les reçoivent chiffrées, avec ton profil ; celles que tu ne portes pas restent sur {words.yours}.</p>
         </div>
         <Button onclick={() => importNew()}><Plus size={16} /> Importer</Button>
       </div>
@@ -213,6 +222,55 @@
 </div>
 
 <style>
+  :global([data-mobile]) .in {
+    padding: 12px 12px calc(32px + var(--safe-b));
+  }
+  :global([data-mobile]) .bar {
+    flex-wrap: wrap;
+    margin: 12px -12px -36px;
+    padding: 8px 12px;
+  }
+  :global([data-mobile]) .bar.top {
+    margin: -12px -12px 0;
+  }
+  :global([data-mobile]) .pick {
+    flex: 1 1 0;
+    height: 40px;
+  }
+  :global([data-mobile]) .search {
+    order: -1;
+    flex: 1 0 100%;
+    margin: 0;
+  }
+  :global([data-mobile]) .wipe {
+    width: 40px;
+    height: 40px;
+  }
+  :global([data-mobile]) .mhead {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  :global([data-mobile]) .mhead > :global(.btn) {
+    height: 44px;
+  }
+  :global([data-mobile]) .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    --pv: 160px;
+  }
+  :global([data-mobile]) .grid:is(.banner, .nameplate) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :global([data-mobile]) .grid.nameplate {
+    --pv: 64px;
+  }
+  :global([data-mobile]) .grid.name_style {
+    --pv: 72px;
+  }
+  :global([data-mobile]) .grid.profile_effect {
+    --pv: 260px;
+  }
   .hdr {
     flex: none;
     height: calc(var(--header-h) + 1px);

@@ -1,5 +1,6 @@
 // Moteur média d'un appel : relie capture, encodage, transport du cœur, décodage et lecture.
 // Ne connaît ni Svelte ni l'interface ; tout sort par les rappels de EngineOptions.
+import { vp } from "../state/viewport.svelte";
 import { AudioEngine, type MicOptions } from "./audio";
 import { videoChoice, cameraPreset, screenPreset, SCREEN_PRESETS, type ScreenQuality } from "./codecs";
 import { CallError, mediaError, type MediaSource } from "./errors";
@@ -403,7 +404,7 @@ export class MediaEngine {
       preset,
       emit: (type, key, ts, payload) => this.emit(type, key, ts, payload),
       onDead: () => {
-        this.o.onError(new CallError(kind, "Aucun encodeur vidéo utilisable sur ce PC. Mets à jour le pilote de ta carte graphique."));
+        this.o.onError(new CallError(kind, vp.mobile ? "Aucun encodeur vidéo utilisable sur ce téléphone." : "Aucun encodeur vidéo utilisable sur ce PC. Mets à jour le pilote de ta carte graphique."));
         this.o.onEnded(kind);
       },
       onFirst: old

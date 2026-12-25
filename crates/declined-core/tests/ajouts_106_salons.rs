@@ -44,7 +44,8 @@ impl Pc {
         Pc { st, dir, vault }
     }
     fn get(&mut self, from: &str, p: &AppPayload) {
-        let _ = self.st.handle(from, &encode(p).unwrap());
+        let via = self.st.main_of(from);
+        let _ = self.st.handle(from, via, &encode(p).unwrap());
     }
     /// Pièce jointe prête à partir, comme après le chiffrement d'un fichier choisi.
     fn file(&mut self, chan: &str, n: u8, mime: &str, thumb: bool) -> AttachmentMeta {
@@ -95,18 +96,19 @@ fn pump(pcs: &mut [&mut Pc]) {
             return;
         }
         for (from, to, b) in mail {
-            let _ = pcs.iter_mut().find(|p| p.id() == to).unwrap().st.handle(&from, &b);
+            let via = *pcs.iter().find(|p| p.id() == from).unwrap().st.device.node_id();
+            let _ = pcs.iter_mut().find(|p| p.id() == to).unwrap().st.handle(&from, via, &b);
         }
     }
 }
 
 fn friends(a: &mut Pc, b: &mut Pc) -> String {
     let (ca, cb) = (a.st.my_card.clone(), b.st.my_card.clone());
-    a.st.learn_card(&cb, None, false).unwrap();
-    b.st.learn_card(&ca, None, false).unwrap();
+    a.st.learn_card(&cb, None, false, None).unwrap();
+    b.st.learn_card(&ca, None, false, None).unwrap();
     let (ia, ib) = (a.id(), b.id());
-    a.st.contacts.get_mut(&ib).unwrap().online = true;
-    b.st.contacts.get_mut(&ia).unwrap().online = true;
+    a.st.contacts.get_mut(&ib).unwrap().set_online(true);
+    b.st.contacts.get_mut(&ia).unwrap().set_online(true);
     a.st.become_friends(&ib);
     b.st.become_friends(&ia);
     pump(&mut [a, b]);

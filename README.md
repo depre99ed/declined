@@ -2,9 +2,9 @@
 <h1 align="center">Declined</h1>
 <p align="center">Une messagerie comme Discord, sans serveur central, sans compte,<br>et chiffrée de bout en bout jusque contre les futurs ordinateurs quantiques.</p>
 
-Declined est une appli Windows gratuite et libre : messages, fichiers, salons vocaux, caméra et partage d'écran entre amis. Rien ne passe par une entreprise. Les messages vont directement d'un PC à l'autre, ou par un petit relais que l'un de vous héberge et qui ne peut rien lire.
+Declined est une appli gratuite et libre, pour Windows, et pour Android en version d'essai : messages, fichiers, salons vocaux, caméra et partage d'écran entre amis. Rien ne passe par une entreprise. Les messages vont directement d'un appareil à l'autre, ou par un petit relais qui ne peut rien lire.
 
-> **Première version, pas encore auditée** par un expert indépendant. Ne lui confie pas ta sécurité si ta vie en dépend.
+> **Projet jeune, pas encore audité** par un expert indépendant. Ne lui confie pas ta sécurité si ta vie en dépend.
 
 ## Installer
 
@@ -13,6 +13,8 @@ Télécharge `Declined_…_x64-setup.exe` dans la [dernière version](../../rele
 Windows peut afficher « Windows a protégé votre ordinateur », car l'installeur n'a pas de certificat payant de Microsoft : *Informations complémentaires*, puis *Exécuter quand même*.
 
 Au premier lancement, Declined propose de s'autoriser dans le pare-feu de Windows : c'est ce qui permet à deux PC de se joindre directement. Réglable aussi dans *Paramètres › Relais et réseau*. Avec Tor, tes messages n'en ont pas besoin.
+
+**Android (essai)** : `Declined_….apk`, dans la même page, pour Android 10 et plus. Aucun service de Google n'est utilisé. Elle n'a été essayée que sur un téléphone virtuel : garde un fichier de secours.
 
 Ensuite : choisis un nom et un mot de passe, et donne un code d'invitation à un ami. Vous comparez dix mots de vive voix, et c'est tout.
 
@@ -27,6 +29,7 @@ Ensuite : choisis un nom et un mot de passe, et donne un code d'invitation à un
 ## Ce qui protège ta vie privée
 
 - **Rien à donner.** Ni e-mail, ni téléphone, ni compte. Une clé unique est créée sur ton PC. Aucune statistique d'usage.
+- **Le même compte sur ton PC et ton téléphone**, sans compte en ligne : tu scannes un QR code, tu compares trois mots, et c'est ton PC qui autorise le téléphone. Un appareil perdu se retire depuis le PC.
 - **Double chiffrement.** Chaque clé vient à la fois d'un calcul classique (X25519) et d'un calcul post-quantique (ML-KEM-1024). Il faut casser les deux pour lire un message.
 - **Mots de vérification obligatoires.** C'est ce qui prouve que personne ne s'est glissé entre vous.
 - **Tout est chiffré sur ton disque**, derrière ton mot de passe, et une clé USB si tu veux.
@@ -62,9 +65,9 @@ Un bouton met tout au maximum. Trois préréglages (Confort, Équilibré, Fantô
 - **Un ami peut garder ce qu'il a lu** : une photo de l'écran avec un téléphone, un enregistrement du son par un autre logiciel, ou une version modifiée de l'appli suffisent.
 - **Sans Tor ni relais, ton adresse IP est visible** de tes amis, car les liaisons sont directes. Le relais voit aussi des adresses, des heures et des volumes, jamais le contenu ni les noms.
 - **Un État qui surveille les deux bouts** d'une conversation peut encore rapprocher des heures d'activité, même avec Tor. Les ponts Tor livrés avec l'appli sont publics ; face à un État, demande les tiens.
-- **La voix modifiée gêne une écoute, elle ne rend pas anonyme.**
+- **La voix modifiée gêne une écoute, elle ne rend pas anonyme.** Les voix graves et aiguës se défont en partie. « Reportage » gêne beaucoup plus la reconnaissance, mais tes mots, ton accent et ton rythme restent.
 - **Dans un serveur ou un groupe, tes messages sont signés** : un membre pourrait prouver que tu les as écrits. Pas dans un message privé à deux.
-- **Un PC infecté** voit tout ce que tu vois.
+- **Un PC ou un téléphone infecté** voit tout ce que tu vois. Un téléphone volé **déverrouillé** a pu livrer ta clé : le retirer ne suffit pas, il faut changer d'identité.
 - **Un mot de passe perdu ne se récupère pas**, sauf avec un fichier de secours.
 
 Tout est détaillé, limites comprises : [chiffrement](docs/CRYPTO.md), [modèle de menace](docs/THREAT-MODEL.md), [mode fantôme](docs/FANTOME.md).
@@ -76,7 +79,9 @@ Tout est détaillé, limites comprises : [chiffrement](docs/CRYPTO.md), [modèle
 1. il aide deux PC à se trouver sur Internet ;
 2. il garde les messages et fichiers destinés à un PC éteint, 14 jours au plus, et les efface dès qu'ils sont remis.
 
-**Tout y arrive déjà chiffré : la personne qui l'héberge ne peut rien lire.** Ses amis y reçoivent une boîte aux lettres automatiquement, sans rien configurer. Il n'existe aucun relais public.
+**Tout y arrive déjà chiffré : la personne qui l'héberge ne peut rien lire.** Ses amis y reçoivent une boîte aux lettres automatiquement, sans rien configurer.
+
+**Personne pour en héberger un ?** Au premier lancement, l'appli propose le *relais de la communauté* : une petite boîte (40 Mo, messages gardés 7 jours), tenue bénévolement par le projet. Il ne se joint que par Tor, donc elle ne voit ni ton adresse IP ni tes messages, seulement des heures et des volumes. Rien n'est pris d'office, et il peut fermer un jour : ton propre relais reste la meilleure solution.
 
 Il s'installe sur une machine Linux ou un Raspberry Pi, **sans administrateur ni Docker**, et se règle comme tu veux :
 
@@ -102,6 +107,14 @@ Il faut [Rust](https://rustup.rs), Node.js, Python et les outils C++ de Visual S
 npm --prefix app/ui install
 python outils/recuperer_lyrebird.py app/src-tauri/tiers
 powershell -NoProfile -File outils/publier.ps1
+```
+
+Pour Android 10 et plus, il faut aussi le SDK et le NDK d'Android et un JDK 17 (`ANDROID_HOME`, `NDK_HOME`, `JAVA_HOME`) :
+
+```powershell
+rustup target add aarch64-linux-android
+python outils/recuperer_lyrebird.py app/src-tauri/tiers --android
+python outils/android.py --abi arm64 --final
 ```
 
 Une copie compilée par toi n'est pas signée : les versions officielles la signalent par un triangle et la bloquent par défaut. L'administrateur d'un serveur peut l'autoriser.

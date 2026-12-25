@@ -6,6 +6,7 @@
   import { addMySound } from "../sounds/pick";
   import { tooltip } from "../../actions/tooltip";
   import { Pause, Plus, Search, Volume2, VolumeX } from "../../icons";
+  import { vp } from "../../state/viewport.svelte";
   import Slider from "../ui/Slider.svelte";
   import { openServerSettings } from "../../open";
 
@@ -44,7 +45,7 @@
   <div class="head">
     <div class="search">
       <!-- svelte-ignore a11y_autofocus -->
-      <input bind:value={q} placeholder="Rechercher un son" aria-label="Rechercher un son" autofocus />
+      <input bind:value={q} placeholder="Rechercher un son" aria-label="Rechercher un son" autofocus={!vp.mobile} />
       <Search size={18} />
     </div>
     <div class="vol">
@@ -82,6 +83,82 @@
 </div>
 
 <style>
+  /* Téléphone : trois cartes par rangée, l'émoji au-dessus du nom. */
+  :global([data-mobile]) .sb {
+    flex: 1;
+    width: 100%;
+    max-height: none;
+    min-height: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: none;
+  }
+  :global([data-mobile]) .head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 0 12px 12px;
+    border: 0;
+  }
+  :global([data-mobile]) .search {
+    flex: none;
+    flex-direction: row-reverse;
+    gap: 8px;
+    height: 40px;
+  }
+  :global([data-mobile]) .search input {
+    height: 100%;
+    font-size: var(--fs-16);
+  }
+  :global([data-mobile]) .vol {
+    width: 100%;
+  }
+  :global([data-mobile]) .list {
+    padding: 0 12px calc(16px + var(--safe-b));
+  }
+  :global([data-mobile]) h3 {
+    font-size: var(--fs-14);
+    color: var(--text-normal);
+  }
+  :global([data-mobile]) .add-mine {
+    min-height: 44px;
+  }
+  :global([data-mobile]) .cell {
+    height: 88px;
+    border: 1px solid #202023;
+    border-radius: 16px;
+    background: none;
+  }
+  :global([data-mobile]) .go {
+    flex-direction: column;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 8px;
+    font-weight: 600;
+  }
+  :global([data-mobile]) .go .ellipsis {
+    max-width: 100%;
+  }
+  :global([data-mobile]) .go:active {
+    background: var(--m-card);
+  }
+  :global([data-mobile]) .go .emoji {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: var(--m-card);
+    font-size: 20px;
+  }
+  :global([data-mobile]) .pre {
+    bottom: auto;
+    width: 40px;
+    height: 40px;
+    opacity: 0.7;
+  }
   .sb {
     width: 440px;
     max-height: min(460px, 70vh);

@@ -11,6 +11,8 @@
   import Avatar from "../ui/Avatar.svelte";
   import EmptyState from "../ui/EmptyState.svelte";
 
+  let { onpick = () => (ui.popout = null), bare = false }: { onpick?: () => void; /** Sans cadre ni titre : page du téléphone. */ bare?: boolean } = $props();
+
   // Le cœur regarde dans tous mes serveurs ; ce qui arrive pendant que c'est ouvert vient des salons chargés.
   let found = $state.raw<Message[]>([]);
   $effect(() => {
@@ -34,11 +36,11 @@
   import { veil } from "../../privacy/veil.svelte";
 </script>
 
-<div class="inbox">
+<div class={["inbox", { bare }]}>
   <header><Inbox size={20} /><h2>Boîte de réception</h2></header>
   <div class="list scroll">
     {#each unreadDms as d (d.id)}
-      <button class="row" type="button" onclick={() => { nav.openDm(d.id); ui.popout = null; }}>
+      <button class="row" type="button" onclick={() => { nav.openDm(d.id); onpick(); }}>
         <Avatar src={d.kind === "dm" ? core.avatarUrl(d.memberIds[0]) : undefined} size={32} />
         <div class="txt">
           <div class="who">{core.dmTitle(d)}</div>
@@ -47,7 +49,7 @@
       </button>
     {/each}
     {#each mentions as m (m.id)}
-      <button class="row" type="button" onclick={() => { nav.jumpTo(m.channelId, m.id); ui.popout = null; }}>
+      <button class="row" type="button" onclick={() => { onpick(); nav.jumpTo(m.channelId, m.id); }}>
         <Avatar src={core.avatarUrl(m.authorId)} decor={styleOf(m.authorId)} size={32} />
         <div class="txt">
           <div class="who">{core.displayName(m.authorId)} <span class="when">{messageTimestamp(m.createdAt)}</span></div>
@@ -72,6 +74,28 @@
     border: 1px solid var(--line-menu);
     border-radius: var(--r-8);
     box-shadow: var(--shadow-high);
+  }
+  .inbox.bare {
+    width: 100%;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .inbox.bare header {
+    display: none;
+  }
+  .inbox.bare .list {
+    padding: 0;
+    overflow: visible;
+  }
+  .inbox.bare .row {
+    padding: 10px 16px;
+    border-radius: 0;
+  }
+  .inbox.bare .row:active {
+    background: var(--bg-selected);
   }
   header {
     display: flex;

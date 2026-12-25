@@ -1,5 +1,6 @@
 <!-- Un prompt prêt pour chaque genre de décoration : on dit son idée, on copie, on colle dans l'IA de son choix. -->
 <script lang="ts">
+  import { vp } from "../../state/viewport.svelte";
   import { ui } from "../../state/ui.svelte";
   import { Copy, Check } from "../../icons";
   import { KINDS } from "../../decor/catalog";
@@ -22,7 +23,7 @@
     copied = false;
   });
   async function copy() {
-    if (!(await copyText(prompt))) return ui.toast("error", "La copie n'a pas marché. Sélectionne le texte et fais Ctrl+C.");
+    if (!(await copyText(prompt))) return ui.toast("error", vp.mobile ? "La copie n'a pas marché. Sélectionne le texte et copie-le." : "La copie n'a pas marché. Sélectionne le texte et fais Ctrl+C.");
     copied = true;
     clearTimeout(timer);
     timer = setTimeout(() => (copied = false), 2500);

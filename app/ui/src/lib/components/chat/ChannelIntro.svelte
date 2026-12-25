@@ -5,7 +5,9 @@
   import { openChannelSettings } from "../../open";
   import { core } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
-  import { Hash, MessagesSquare, Pencil, Timer, Lock } from "../../icons";
+  import { vp } from "../../state/viewport.svelte";
+  import { ChevronRight, Hash, MessagesSquare, Pencil, Timer, Lock, UserPlus } from "../../icons";
+  import ServerInviteModal from "../server/ServerInviteModal.svelte";
   import Avatar from "../ui/Avatar.svelte";
   import Button from "../ui/Button.svelte";
   import { getChat } from "./chatContext.svelte";
@@ -46,7 +48,13 @@
     <span class="circle">{#if ctx.channel.private}<Lock size={36} />{:else}<Hash size={40} />{/if}</span>
     <h1>Bienvenue dans #{ctx.channel.name} !</h1>
     <p>C'est le début du salon #{ctx.channel.name}.{#if ctx.channel.topic}{" " + ctx.channel.topic}{/if}</p>
-    {#if ctx.serverId && ctx.can("MANAGE_CHANNELS")}
+    {#if vp.mobile && ctx.serverId}
+      {@const server = core.server(ctx.serverId)}
+      <div class="cards">
+        {#if server && core.can(server.id, "CREATE_INVITE")}<button type="button" onclick={() => ui.openModal(ServerInviteModal, { server, channelId: ctx.channelId })}><UserPlus size={24} />Inviter des amis<ChevronRight size={24} /></button>{/if}
+        {#if ctx.can("MANAGE_CHANNELS")}<button type="button" onclick={() => openChannelSettings(ctx.channel!.id)}><Pencil size={24} />Modifier le salon<ChevronRight size={24} /></button>{/if}
+      </div>
+    {:else if ctx.serverId && ctx.can("MANAGE_CHANNELS")}
       <button class="edit" type="button" onclick={() => openChannelSettings(ctx.channel!.id)}><Pencil size={16} /> Modifier le salon</button>
     {/if}
   {/if}
@@ -56,6 +64,53 @@
 </div>
 
 <style>
+  :global([data-mobile]) .intro {
+    margin: 16px 12px 8px;
+  }
+  :global([data-mobile]) .circle {
+    width: 64px;
+    height: 64px;
+    background: var(--m-page-card);
+    color: var(--text-normal);
+  }
+  :global([data-mobile]) h1 {
+    margin: 18px 0 8px;
+    font-size: var(--fs-24);
+    font-weight: 600;
+    line-height: calc(30px * var(--font-scale));
+    color: var(--text-normal);
+  }
+  :global([data-mobile]) p {
+    line-height: calc(20px * var(--font-scale));
+    color: var(--text-normal);
+  }
+  .cards {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    margin-top: 16px;
+  }
+  .cards button {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    height: 57px;
+    padding: 0 16px;
+    border: 1px solid #27272a;
+    border-radius: var(--m-r);
+    background: var(--bg-selected);
+    font-size: var(--fs-16);
+    font-weight: 600;
+    color: var(--text-normal);
+    text-align: left;
+  }
+  .cards button:active {
+    background: var(--bg-tab-selected);
+  }
+  .cards :global(svg:last-child) {
+    margin-left: auto;
+    color: var(--interactive-normal);
+  }
   .intro {
     margin: 16px 16px 8px;
     padding-top: 16px;

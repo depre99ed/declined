@@ -2,18 +2,13 @@
   import { avatarOf } from "../../util/avatar";
   import Nameplate from "../../decor/Nameplate.svelte";
   import StyledName from "../../decor/StyledName.svelte";
-  import EditGroupModal from "./EditGroupModal.svelte";
   import GroupIcon from "../ui/GroupIcon.svelte";
-  import ConfirmModal from "../ui/ConfirmModal.svelte";
-  import { openWipe } from "../../wipe";
-  import { hideMenu } from "../../privacy/actions";
   import { tooltip } from "../../actions/tooltip";
   import type { DmChannel } from "../../api/types";
   import { core } from "../../state/core.svelte";
   import { nav } from "../../state/nav.svelte";
-  import { ui } from "../../state/ui.svelte";
-  import { userMenuItems, copyId } from "../../menus";
-  import { X, Check, LogOut, IdCard, Pencil, Eraser, EyeOff } from "../../icons";
+  import { dmMenu } from "./dmMenu";
+  import { X, EyeOff } from "../../icons";
   import Avatar from "../ui/Avatar.svelte";
   import NumberBadge from "../ui/NumberBadge.svelte";
   import SecurityBadges from "../user/SecurityBadges.svelte";
@@ -24,44 +19,11 @@
   const title = $derived(core.dmTitle(dm));
   const typing = $derived(core.typingUsers(dm.id).length > 0);
   const sub = $derived(dm.kind === "group_dm" ? `${dm.memberIds.length} membre${dm.memberIds.length > 1 ? "s" : ""}` : (other?.customStatus?.text ?? ""));
-
-  function menu(e: MouseEvent) {
-    if (dm.kind === "dm" && other) {
-      ui.openContextMenu(e, userMenuItems(other.userId, { dmId: dm.id }), `Menu de ${title}`);
-    } else {
-      ui.openContextMenu(
-        e,
-        [
-          { label: "Marquer comme lu", icon: Check, disabled: !dm.unread, onclick: () => core.backend.markRead({ channelId: dm.id, messageId: "" }) },
-          { kind: "separator" },
-          { label: "Modifier le groupe", icon: Pencil, onclick: () => ui.openModal(EditGroupModal, { dmId: dm.id }) },
-          ...hideMenu(dm.id, title, dm.hidden),
-          { label: "Effacer mes messages ici", icon: Eraser, danger: true, onclick: () => openWipe(dm.id, `le groupe ${title}`) },
-          {
-            label: "Quitter le groupe",
-            icon: LogOut,
-            danger: true,
-            onclick: () =>
-              ui.openModal(ConfirmModal, {
-                title: `Quitter « ${title} »`,
-                text: "Tu ne recevras plus les messages de ce groupe. Il faudra qu'un membre t'ajoute pour y revenir. Tes messages déjà envoyés restent chez les autres.",
-                confirm: "Quitter le groupe",
-                danger: true,
-                onconfirm: () => core.backend.leaveGroupDm({ dmId: dm.id }),
-              }),
-          },
-          { kind: "separator" },
-          { label: "Copier l'identifiant du salon", icon: IdCard, onclick: () => copyId(dm.id) },
-        ],
-        `Menu de ${title}`,
-      );
-    }
-  }
 </script>
 
 <li class="item" class:selected class:unread={dm.unread || dm.mentionCount > 0}>
   {#if other}<Nameplate decor={other.style} />{/if}
-  <button class="main" type="button" aria-current={selected ? "page" : undefined} onclick={() => nav.openDm(dm.id)} oncontextmenu={menu}>
+  <button class="main" type="button" aria-current={selected ? "page" : undefined} onclick={() => nav.openDm(dm.id)} oncontextmenu={(e) => dmMenu(e, dm)}>
     {#if dm.kind === "dm"}
       <Avatar src={avatarOf(other)} decor={other?.style} size={32} status={other?.status ?? "offline"} {typing} alt="" />
     {:else}

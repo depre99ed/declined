@@ -3,6 +3,7 @@
   import { core } from "../../state/core.svelte";
   import { clean, disguise, Player, record } from "../../call/denoise/compare";
   import { mediaError } from "../../call/errors";
+  import { VOICE_MODES } from "../../call/voiceModes";
   import Button from "../ui/Button.svelte";
 
   const SECONDS = 8;
@@ -22,7 +23,7 @@
 
   const mode = $derived(core.settings?.noiseSuppression === "standard" ? "standard" : "strong");
   const voice = $derived(core.settings?.voiceChange ?? "off");
-  const VOICE = { off: "", low: "plus grave", high: "plus aiguë", neutral: "neutre" };
+  const voiceName = $derived(VOICE_MODES.find((m) => m.value === voice)?.label ?? "");
   const modeName = $derived(mode === "standard" ? "standard" : "forte");
 
   function erase() {
@@ -142,7 +143,7 @@
   </div>
   {#if step === "ready"}
     <div class="pick" role="group" aria-label="Version écoutée">
-      {#each [...(voice === "off" ? [] : [{ v: 2 as const, l: `Voix ${VOICE[voice]}` }]), { v: 1 as const, l: `Avec suppression ${modeName}` }, { v: 0 as const, l: "Sans suppression" }] as o (o.v)}
+      {#each [...(voice === "off" ? [] : [{ v: 2 as const, l: voice === "report" ? voiceName : `Voix ${voiceName.toLowerCase()}` }]), { v: 1 as const, l: `Avec suppression ${modeName}` }, { v: 0 as const, l: "Sans suppression" }] as o (o.v)}
         <button type="button" aria-pressed={heard === o.v} onclick={() => choose(o.v)}>{o.l}</button>
       {/each}
     </div>

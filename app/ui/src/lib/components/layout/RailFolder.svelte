@@ -8,6 +8,7 @@
   import { prefersReducedMotion } from "svelte/motion";
   import type { Server, ServerFolder } from "../../api/types";
   import { nav } from "../../state/nav.svelte";
+  import { vp } from "../../state/viewport.svelte";
   import { tooltip } from "../../actions/tooltip";
   import { initials } from "../../util/avatar";
   import { Folder } from "../../icons";
@@ -19,7 +20,7 @@
   const unread = $derived(servers.some((s) => s.unread));
   const selected = $derived(servers.some((s) => s.id === nav.serverId));
   // Ouvert, chaque serveur montre sa propre marque.
-  const pill = $derived(folder.open ? (hover ? 20 : 0) : selected ? 40 : hover ? 20 : unread ? 8 : 0);
+  const pill = $derived(folder.open ? (hover && !vp.mobile ? 20 : 0) : selected ? 40 : hover && !vp.mobile ? 20 : unread ? 8 : 0);
 </script>
 
 <div class="folder" class:open={folder.open} role="listitem" style:--c={folder.color ?? "var(--interactive-normal)"}>
@@ -54,6 +55,16 @@
 </div>
 
 <style>
+  :global([data-mobile]) .folder {
+    margin-bottom: 12px;
+  }
+  :global([data-mobile]) .open .head {
+    margin-bottom: 8px;
+  }
+  :global([data-mobile]) .badge {
+    right: 12px;
+    bottom: 0;
+  }
   .folder {
     position: relative;
     width: var(--rail-w);

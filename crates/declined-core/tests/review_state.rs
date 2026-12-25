@@ -12,7 +12,7 @@ use declined_core::model::*;
 use declined_core::server_state::{ServerLog, ServerOp, ServerOpKind, WireOverwrite};
 use declined_core::store::Store;
 use declined_crypto::vault::{KdfParams, Vault};
-use declined_crypto::{WipeOrder, WipeScope};
+use declined_crypto::{PrekeyBundle, WipeOrder, WipeScope};
 use declined_proto::wire::*;
 use declined_proto::{decode, encode};
 
@@ -41,6 +41,14 @@ fn open(dir: &std::path::Path, vault: &Arc<Vault>, o: Origin) -> State {
     State::open(Store::open(dir, vault.clone()).unwrap(), o, BuildProof::default(), ev).unwrap().0
 }
 
+/// L'appareil au bout de la session : celui que nomme la carte quand on se présente, sinon celui qu'on connaît.
+fn device_of(st: &State, from: &str, bytes: &[u8]) -> [u8; 32] {
+    match decode::<AppPayload>(bytes) {
+        Ok(AppPayload::Hello { card, .. }) => decode::<Card>(&card.body).ok().and_then(|c| PrekeyBundle::from_bytes(&c.bundle).ok()).map_or([0; 32], |b| b.cert.node_id),
+        _ => st.main_of(from),
+    }
+}
+
 impl Pc {
     fn id(&self) -> String {
         self.st.me.clone()
@@ -55,7 +63,9 @@ impl Pc {
         Pc { st, dir, vault }
     }
     fn get(&mut self, from: &str, p: &AppPayload) {
-        let _ = self.st.handle(from, &encode(p).unwrap());
+        let bytes = encode(p).unwrap();
+        let via = device_of(&self.st, from, &bytes);
+        let _ = self.st.handle(from, via, &bytes);
     }
     fn queued(&self, uid: &str) -> Vec<AppPayload> {
         self.st.outbox.get(uid).map(|q| q.iter().filter(|i| i.deposited.is_none()).map(|i| undated(&i.payload)).collect()).unwrap_or_default()
@@ -182,7 +192,8 @@ fn pump(pcs: &mut [&mut Pc]) -> usize {
         for (from, to, b) in mail {
             n += 1;
             let p = pcs.iter_mut().find(|p| p.id() == to).unwrap();
-            let _ = p.st.handle(&from, &b);
+            let via = device_of(&p.st, &from, &b);
+            let _ = p.st.handle(&from, via, &b);
         }
     }
     n
@@ -190,12 +201,12 @@ fn pump(pcs: &mut [&mut Pc]) -> usize {
 
 fn meet(a: &mut Pc, b: &mut Pc) {
     let (ca, cb) = (a.st.my_card.clone(), b.st.my_card.clone());
-    a.st.learn_card(&cb, None, false).unwrap();
-    b.st.learn_card(&ca, None, false).unwrap();
+    a.st.learn_card(&cb, None, false, None).unwrap();
+    b.st.learn_card(&ca, None, false, None).unwrap();
     // Les deux se voient (sans quoi rien de « sur le moment » n'est mis en file).
     let (ia, ib) = (a.id(), b.id());
-    a.st.contacts.get_mut(&ib).unwrap().online = true;
-    b.st.contacts.get_mut(&ia).unwrap().online = true;
+    a.st.contacts.get_mut(&ib).unwrap().set_online(true);
+    b.st.contacts.get_mut(&ia).unwrap().set_online(true);
 }
 
 fn friends(a: &mut Pc, b: &mut Pc) -> String {
@@ -357,7 +368,7 @@ fn c5_node_id_cannot_be_claimed_by_someone_else() {
         let mut z = mine.clone();
         z.cert = theirs.cert.clone();
         for f in [x, y, z] {
-            assert!(b.st.learn_card(&forge(f), None, false).is_err(), "carte volant l'appareil d'Alice acceptée");
+            assert!(b.st.learn_card(&forge(f), None, false, None).is_err(), "carte volant l'appareil d'Alice acceptée");
         }
         assert_ne!(b.st.by_node.get(&a.node()), Some(&m.id()), "l'appareil d'Alice est attribué à Mallory");
         meet(&mut a, &mut b);
@@ -1510,7 +1521,7 @@ fn n12_my_own_card_is_always_acceptable() {
         a.st.relays.push(RelayRec { desc: format!("https://r{i}.example.org/#jeton"), label: "x".into(), mailbox: None });
     }
     a.st.refresh_card().unwrap();
-    let r = b.st.learn_card(&a.st.my_card.clone(), None, false);
+    let r = b.st.learn_card(&a.st.my_card.clone(), None, false, None);
     assert!(r.is_ok(), "carte d'Alice refusée partout : {r:?}");
 }
 

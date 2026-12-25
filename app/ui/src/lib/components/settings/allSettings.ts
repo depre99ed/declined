@@ -1,6 +1,7 @@
 // Chaque réglage enregistré par l'appli, en une phrase. outils/verifier_contrat.py refuse qu'il en manque un :
 // rien n'est caché à la personne qui s'en sert.
 import type { Settings } from "../../api/types";
+import { isPhone } from "../../util/platform";
 
 export const EXPLAIN: Record<keyof Settings, string> = {
   theme: "Thème de l'interface.",
@@ -21,7 +22,7 @@ export const EXPLAIN: Record<keyof Settings, string> = {
   disguiseFiles: "Taille des fichiers arrondie.",
   constantCallRate: "Même débit pendant tout l'appel.",
   relayCalls: "Adresse IP cachée : tout passe par le relais.",
-  voiceChange: "Voix modifiée : off, low, high ou neutral.",
+  voiceChange: "Voix modifiée : off, very_low, low, high, very_high ou report (« Reportage »).",
   hideTor: "Cacher que tu utilises Tor, par des ponts.",
   myMessagesExpire: "Durée de vie de tes messages partout (secondes).",
   lockWithWindows: "Verrouiller en même temps que Windows.",
@@ -33,6 +34,8 @@ export const EXPLAIN: Record<keyof Settings, string> = {
   autoUpdate: "Chercher les mises à jour sur GitHub.",
   relays: "Tes relais. Se changent dans Relais et réseau.",
   shareRelay: "Prêter une boîte aux lettres de ton relais à tes amis.",
+  communityRelay: "Boîte aux lettres sur le relais de la communauté, par Tor, tant que tu n'en as pas d'autre.",
+  openPort: "Demander à ta box de laisser entrer les liaisons directes, le temps de chaque appel.",
   autoDownloadMaxMb: "Fichiers reçus téléchargés tout seuls jusqu'à cette taille (Mo).",
   inputDeviceId: "Micro choisi (vide = celui de Windows).",
   outputDeviceId: "Sortie audio choisie (vide = celle de Windows).",
@@ -81,6 +84,28 @@ export const EXPLAIN: Record<keyof Settings, string> = {
   overlaySpeakingOnly: "Affichage en jeu : seulement ceux qui parlent.",
   overlayOpacity: "Opacité de l'affichage en jeu (0.2 à 1).",
 };
+
+/** Phrases qui changent sur téléphone. */
+export const EXPLAIN_PHONE: Partial<Record<keyof Settings, string>> = {
+  autoLockMinutes: "Minutes sans te servir de l'appli avant le verrouillage (0 = jamais).",
+  clipboardGuard: "Ce que tu copies est marqué comme sensible pour Android et s'efface après une minute.",
+  wipeAfterErrors: "Tout effacer sur ce téléphone après 10 mots de passe faux de suite.",
+  inputDeviceId: "Micro choisi (vide = celui du téléphone).",
+  outputDeviceId: "Sortie audio choisie (vide = celle du téléphone).",
+  udpPort: "Port réseau de l'appli (0 = au choix du système).",
+  desktopNotifications: "Notifications du téléphone.",
+};
+
+/** N'existent pas sur téléphone : absents de la liste. */
+const ANDROID: Partial<Record<keyof Settings, string>> = {
+  lockWithWindows: "Tout fermer quand l'écran s'éteint. Rien n'arrive alors avant la prochaine ouverture.",
+  closeToTray: "Rester joignable quand l'appli n'est pas à l'écran.",
+  autostart: "Reprendre après un redémarrage du téléphone.",
+  decoyEnabled: "Faux messages, quand l'appli est à l'écran.",
+  remoteControlAlert: "Alerte quand une appli inconnue peut lire l'écran.",
+};
+if (isPhone) Object.assign(EXPLAIN_PHONE, ANDROID);
+export const DESKTOP_ONLY = new Set<keyof Settings>(["lockWithWindows", "remoteControlAlert", "panicHotkey", "closeToTray", "autostart", "restInBackground", "micShareDeviceId", "overlayEnabled", "overlayCorner", "overlaySize", "overlaySpeakingOnly", "overlayOpacity", "openPort"].filter((k) => !(isPhone && k in ANDROID)) as (keyof Settings)[]);
 
 /** Tenus par une autre page, ou par l'appli elle-même. */
 export const READ_ONLY = new Set<keyof Settings>(["ghostMode", "relays", "recentEmojis", "setupDone", "micMuted", "deafened"]);

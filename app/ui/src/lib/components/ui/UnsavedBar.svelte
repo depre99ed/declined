@@ -22,6 +22,23 @@
 {/if}
 
 <style>
+  :global([data-mobile]) .bar {
+    flex-wrap: wrap;
+    padding: 12px;
+    border-radius: 20px;
+    background: var(--m-composer);
+  }
+  :global([data-mobile]) .bar.alert {
+    background: var(--danger-strong);
+  }
+  :global([data-mobile]) .msg {
+    flex-basis: 100%;
+    font-size: var(--fs-14);
+  }
+  :global([data-mobile]) .bar > :global(.btn) {
+    flex: 1;
+    height: 44px;
+  }
   .bar {
     display: flex;
     align-items: center;

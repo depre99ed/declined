@@ -41,11 +41,13 @@
   }
 </script>
 
-<Modal title="Créer un salon" subtitle={category ? `Dans ${category.name}` : undefined} size="cc" {onclose}>
+{#snippet action()}<button type="submit" form="create-channel" disabled={!name.trim() || busy}>Créer</button>{/snippet}
+
+<Modal title="Créer un salon" subtitle={category ? `Dans ${category.name}` : undefined} size="cc" page {action} {onclose}>
   <form id="create-channel" onsubmit={create}>
-    <div>
+    <div class="kinds">
       <div class="l">Type de salon</div>
-      <div role="radiogroup" aria-label="Type de salon">
+      <div class="types" role="radiogroup" aria-label="Type de salon">
         {#each types as t (t.id)}
           <label class="type">
             <input type="radio" name="ctype" checked={choice === t.id} onchange={() => (choice = t.id)} />
@@ -85,6 +87,82 @@
 </Modal>
 
 <style>
+  /* Téléphone : le nom d'abord, puis les types en carte, ronds à droite ; « Créer » est en haut. */
+  :global([data-mobile]) form {
+    gap: 22px;
+    padding-top: 0;
+  }
+  :global([data-mobile]) .kinds {
+    order: 1;
+  }
+  :global([data-mobile]) .priv {
+    order: 2;
+  }
+  :global([data-mobile]) .btns {
+    display: none;
+  }
+  :global([data-mobile]) .types,
+  :global([data-mobile]) .priv {
+    border-radius: var(--m-r);
+    background: var(--m-page-card);
+  }
+  :global([data-mobile]) .priv {
+    align-items: center;
+    gap: 16px;
+    padding: 12px;
+  }
+  :global([data-mobile]) .type {
+    flex-direction: row-reverse;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 64px;
+    padding: 10px 12px 10px 56px;
+  }
+  :global([data-mobile]) .type + .type::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 56px;
+    right: 0;
+    height: 1px;
+    background: var(--m-line);
+  }
+  :global([data-mobile]) .type .tl :global(svg) {
+    position: absolute;
+    left: 16px;
+    top: 50%;
+    width: 24px;
+    height: 24px;
+    transform: translateY(-50%);
+    color: var(--interactive-normal);
+  }
+  :global([data-mobile]) .type .d,
+  :global([data-mobile]) .priv .d {
+    margin-top: 2px;
+    font-size: var(--fs-12);
+    line-height: calc(16px * var(--font-scale));
+  }
+  :global([data-mobile]) .type .dot {
+    width: 24px;
+    height: 24px;
+  }
+  :global([data-mobile]) .type input:checked + .dot {
+    border-width: 8px;
+  }
+  :global([data-mobile]) .l {
+    font-size: var(--fs-14);
+    color: var(--interactive-normal);
+  }
+  :global([data-mobile]) .box > :global(svg) {
+    display: none;
+  }
+  :global([data-mobile]) .box {
+    height: 48px;
+    padding: 0 16px;
+    border-color: var(--line-input);
+    border-radius: var(--m-r);
+    background: none;
+  }
   form {
     display: flex;
     flex-direction: column;

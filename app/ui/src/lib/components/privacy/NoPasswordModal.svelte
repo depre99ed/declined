@@ -1,5 +1,6 @@
 <!-- Ne plus demander le mot de passe au lancement. -->
 <script lang="ts">
+  import { vp } from "../../state/viewport.svelte";
   import { core, errorText } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
   import Modal from "../ui/Modal.svelte";
@@ -32,7 +33,7 @@
 
 <Modal title="Ne plus demander le mot de passe" {onclose}>
   <form id="no-pw" onsubmit={save}>
-    <Notice tone="warning">Toute personne qui ouvre ta session Windows pourra lire tes messages et écrire à ta place. Protège au moins Windows par un code.</Notice>
+    <Notice tone="warning">{vp.mobile ? "Toute personne qui déverrouille ton téléphone pourra lire tes messages et écrire à ta place. Protège au moins ton téléphone par un code." : "Toute personne qui ouvre ta session Windows pourra lire tes messages et écrire à ta place. Protège au moins Windows par un code."}</Notice>
     <p>Le verrouillage automatique est coupé aussi. Garde quand même ton mot de passe : il sert encore si tu verrouilles Declined toi-même, pour changer de mot de passe et sur certains réglages.</p>
     <PasswordInput label="Mot de passe" bind:value={password} {error} autocomplete="current-password" autofocus disabled={busy} />
   </form>

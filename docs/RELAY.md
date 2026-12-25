@@ -126,9 +126,63 @@ Le journal du relais, sans aucune adresse IP : `journalctl --user -u declined-re
 | une nouvelle ligne pour mon appli | `~/declined-relais/appairer.sh` |
 | mettre à jour | télécharger la nouvelle version, relancer `./installer.sh` |
 | changer de mode | relancer `./installer.sh` |
+| l'ouvrir à des inconnus, ou le refermer | voir [plus bas](#ouvrir-mon-relais-à-tous) |
+| revenir à la version d'avant la mise à jour | `~/declined-relais/revenir.sh` |
 | tout retirer | `./installer.sh --desinstaller`, puis supprimer les redirections de la box |
 
 Mets à jour le relais à chaque version de Declined : cela met aussi Tor à jour.
+
+## Ouvrir mon relais à tous
+
+**C'est éteint par défaut, et la plupart des gens n'en ont pas besoin** : tes amis reçoivent déjà une boîte sans cela. Ouvrir ton relais, c'est offrir une petite boîte à des personnes que tu ne connais pas, pour qu'elles puissent parler sans rien installer.
+
+Depuis le dossier de l'archive :
+
+```bash
+./installer.sh --ouvert-a-tous oui     # ouvrir
+./installer.sh --ouvert-a-tous non     # refermer
+```
+
+Le reste de ton installation (mode, adresses, clés, réglages) est gardé. Sans cette option, `installer.sh` laisse les choses comme elles sont.
+
+**Les inconnus ont leur propre adresse `.onion`, tenue par un second Tor.** Celle de tes amis ne change pas et ne leur est jamais montrée. Un jeton d'ami est refusé à l'entrée des inconnus, et l'inverse aussi. La première fois, l'adresse met quelques minutes à être connue du réseau Tor.
+
+Une fois installé, tu peux aussi ouvrir et fermer sans rien réinstaller :
+
+```bash
+cd ~/declined-relais
+./bin/declined-relay --config config.toml public on       # ouvrir
+./bin/declined-relay --config config.toml public status   # voir où il en est
+./bin/declined-relay --config config.toml public off      # refermer
+```
+
+Le relais suit en deux secondes, sans redémarrer. Ton choix est gardé après un redémarrage, et passe avant la ligne `enabled` de la configuration. Sans adresse à part, `public on` est refusé.
+
+**Ce que reçoit un inconnu** : 40 Mio, des fichiers de 25 Mio au plus, des messages gardés 7 jours, 512 Kio/s. Avant, son PC doit faire un calcul d'une à deux secondes, plus long quand les demandes affluent ou que les places se font rares. Une boîte que personne n'ouvre pendant 30 jours est effacée (3 jours si elle n'a jamais servi à personne).
+
+**Toi et tes amis passez d'abord.** Vos boîtes, vos liaisons, votre place sur le disque et votre débit sont comptés à part : les inconnus n'y touchent jamais. Pour eux tous ensemble : 1 000 boîtes, 10 Gio, 300 liaisons, 2 Mio/s (montant et descendant additionnés), et huit fois moins dès que l'un de vous a besoin de la ligne. S'il ne reste sur le disque que la place promise à tes amis (`disk_quota_mib`), les dépôts des inconnus sont refusés.
+
+Tous ces nombres se règlent dans la partie `[public]` de `config.toml` (`./bin/declined-relay example-config` les montre tous) ; il faut alors redémarrer : `systemctl --user restart declined-relay`. Si ta connexion envoie peu, baisse `total_kib_per_second` : 2 Mio/s font environ 17 Mbit/s.
+
+### Les risques, honnêtement
+
+| | |
+|---|---|
+| **Ils voient ton adresse ?** | Non. Un inconnu ne passe que par Tor et ne reçoit que l'adresse `.onion` faite pour lui. Ni ton nom ordinaire, ni l'adresse `.onion` de tes amis ne lui sont donnés. Ne les publie pas à côté : relier les deux reviendrait à dire que ce relais est le tien. |
+| **Tu vois la leur ?** | Non plus, à cause de Tor. Tu vois des heures et des volumes, si tu cherches. Le relais n'écrit ni nom, ni adresse, ni conversation : seulement des nombres. |
+| **Tu héberges quoi ?** | Des octets chiffrés que tu ne peux pas lire. Tu ne peux donc pas non plus savoir ce qu'ils contiennent, ni trier. Renseigne-toi sur les règles de ton pays pour qui héberge les données d'autrui, et sur celles de ton opérateur. |
+| **Quelqu'un peut abuser ?** | Une personne obstinée, avec beaucoup de calcul, peut prendre toutes les boîtes publiques, ou gêner l'entrée des nouveaux. Elle gêne alors les inconnus, pas tes amis. |
+| **Une attaque massive ?** | Elle vise l'adresse des inconnus, et c'est leur Tor qui sature : tes amis ont la leur, avec un autre Tor. Au pire, arrête celui des inconnus : `systemctl --user stop declined-tor-public`. |
+| **Qu'est-ce qui reste partagé ?** | La machine et ta ligne Internet. Le Tor des inconnus a peu de mémoire, la moitié d'un cœur au plus, et 3 Mo/s au plus dans chaque sens. Sur une ligne qui envoie moins que cela, une attaque peut donc la remplir et ralentir toute la maison : baisse `BandwidthRate` et `BandwidthBurst` dans `torrc-public`, à côté d'`installer.sh`, puis relance-le. Le programme du relais est aussi le même : s'il tombait, il tomberait pour tous, puis redémarrerait seul. |
+| **Une faille ?** | Bien plus de monde parle à ton relais. Il reste enfermé comme décrit plus bas, sans réseau. Mets-le à jour vite. |
+
+### Refermer
+
+`installer.sh --ouvert-a-tous non` referme et arrête leur Tor ; `public off` referme seulement, même si leur Tor tourne encore. Rouvrir rend la même adresse.
+
+Les inconnus sont déconnectés dans les deux secondes et plus personne n'entre. Leurs messages s'effacent à leur échéance (7 jours au plus), leurs boîtes aussi, 30 jours après leur dernier passage. Leur appli leur dit que le relais est fermé et continue de marcher. Pour tes amis, rien ne change.
+
+`public status` affiche aussi la ligne `declined-public:…`. Elle sert à qui **compile** l'appli : c'est l'adresse que cette version proposera au premier lancement (variable `DECLINED_COMMUNITY_RELAY`). Elle ne contient aucun secret.
 
 ## Est-ce dangereux d'ouvrir un port ?
 

@@ -3,14 +3,15 @@ import type * as T from "../api/types";
 import { core, errorText } from "../state/core.svelte";
 import { ui, type MenuItem } from "../state/ui.svelte";
 import { userMenuItems } from "../menus";
+import { words } from "../util/words";
 import { call, type Tile } from "./call.svelte";
 import { SCREEN_PRESETS, type ScreenQuality } from "./codecs";
 import { devices } from "./devices.svelte";
 import type { MediaDevice } from "../api/types";
+import { VOICE_MODES } from "./voiceModes";
 
 const pct = (v: number) => `${Math.round(v * 100)} %`;
 const NOISE = { off: "Désactivée", standard: "Standard", strong: "Forte" };
-const VOICE = { off: "Ma vraie voix", low: "Plus grave", high: "Plus aiguë", neutral: "Neutre" };
 const fail = (e: unknown) => ui.toast("error", errorText(e));
 
 /** Menu d'une vignette : ce qu'on peut faire de l'image, puis le menu de la personne. */
@@ -62,7 +63,7 @@ export function participantMenu(s: T.VoiceState, serverId?: T.Id | null, stream 
 }
 
 function deviceItems(kind: MediaDevice["kind"], current: string | null, pick: (id: string | null) => void): MenuItem[] {
-  return [{ id: null as string | null, label: "Par défaut (Windows)" }, ...devices.of(kind)].map((d) => ({ label: d.label, radio: true, checked: current === d.id, onclick: () => pick(d.id) }));
+  return [{ id: null as string | null, label: words.defaultDevice }, ...devices.of(kind)].map((d) => ({ label: d.label, radio: true, checked: current === d.id, onclick: () => pick(d.id) }));
 }
 
 export function micMenu(openSettings: () => void): MenuItem[] {
@@ -75,7 +76,7 @@ export function micMenu(openSettings: () => void): MenuItem[] {
     { kind: "slider", title: "Volume de sortie", value: s.outputVolume, min: 0, max: 2, format: pct, oninput: volumeSetter("outputVolume") },
     { kind: "separator" },
     { label: "Suppression du bruit", hint: NOISE[s.noiseSuppression], submenu: (Object.keys(NOISE) as (keyof typeof NOISE)[]).map((m) => ({ label: NOISE[m], radio: true, checked: s.noiseSuppression === m, onclick: () => core.setSettings({ noiseSuppression: m }) })) },
-    { label: "Modifier ma voix", hint: VOICE[s.voiceChange], submenu: (Object.keys(VOICE) as (keyof typeof VOICE)[]).map((m) => ({ label: VOICE[m], radio: true, checked: s.voiceChange === m, onclick: () => core.setSettings({ voiceChange: m }) })) },
+    { label: "Modifier ma voix", hint: VOICE_MODES.find((m) => m.value === s.voiceChange)?.label, submenu: VOICE_MODES.map((m) => ({ label: m.label, radio: true, checked: s.voiceChange === m.value, onclick: () => core.setSettings({ voiceChange: m.value }) })) },
     { label: "Appuyer pour parler", checked: s.pushToTalk, onclick: () => (!s.pushToTalk && !s.pushToTalkKey ? openSettings() : core.setSettings({ pushToTalk: !s.pushToTalk })) },
     { kind: "separator" },
     { label: "Réglages de la voix", onclick: openSettings },
@@ -94,7 +95,7 @@ function volumeSetter(key: "inputVolume" | "outputVolume") {
 }
 
 function name(kind: MediaDevice["kind"], id: string | null): string {
-  return id ? (devices.of(kind).find((d) => d.id === id)?.label ?? "Appareil débranché") : "Par défaut (Windows)";
+  return id ? (devices.of(kind).find((d) => d.id === id)?.label ?? "Appareil débranché") : words.defaultDevice;
 }
 
 export function cameraMenu(openSettings: () => void): MenuItem[] {

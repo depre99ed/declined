@@ -1,12 +1,16 @@
 <!--
   Fenêtre modale façon Discord : voile sombre, carte centrée, en-tête + contenu + pied.
   Échap ou clic sur le voile ferment ; le focus reste à l'intérieur.
+  Sur téléphone : une feuille qui monte du bas, ou une page entière (`page`).
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { X } from "../../icons";
   import { trapFocus } from "../../actions/trapFocus";
   import { pushLayer } from "../../state/layers";
+  import { vp } from "../../state/viewport.svelte";
+  import Sheet from "../mobile/Sheet.svelte";
+  import Page from "../mobile/Page.svelte";
 
   let {
     title,
@@ -18,6 +22,8 @@
     children,
     footer,
     header,
+    page = false,
+    action,
   }: {
     title?: string;
     subtitle?: string;
@@ -28,12 +34,39 @@
     children?: Snippet;
     footer?: Snippet;
     header?: Snippet;
+    /** Téléphone : page entière plutôt que feuille (ce qui se remplit au clavier). */
+    page?: boolean;
+    /** Téléphone, avec `page` : bouton de validation en haut à droite. */
+    action?: Snippet;
   } = $props();
   const uid = $props.id();
 
-  $effect(() => pushLayer(() => dismissable && onclose()));
+  $effect(() => (vp.mobile ? undefined : pushLayer(() => dismissable && onclose())));
 </script>
 
+{#if vp.mobile && page}
+  <Page title={title ?? ""} {subtitle} icon="close" up {onclose} {action}>
+    <div class="m-body m-full scroll">
+      {@render children?.()}
+      {#if footer}<div class="m-foot">{@render footer()}</div>{/if}
+    </div>
+  </Page>
+{:else if vp.mobile}
+  <Sheet labelledby={title ? `mt-${uid}` : undefined} {dismissable} {onclose}>
+    {#if header}
+      {@render header()}
+    {:else if title}
+      <div class="m-head">
+        <h2 id="mt-{uid}">{title}</h2>
+        {#if subtitle}<p class="sub">{subtitle}</p>{/if}
+      </div>
+    {/if}
+    <div class="m-body scroll">
+      {@render children?.()}
+    </div>
+    {#if footer}<div class="m-foot">{@render footer()}</div>{/if}
+  </Sheet>
+{:else}
 <div class="layer">
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div class="overlay" onclick={() => dismissable && onclose()}></div>
@@ -57,6 +90,7 @@
     {/if}
   </div>
 </div>
+{/if}
 
 <style>
   .layer {
@@ -139,6 +173,50 @@
     padding: 16px 24px;
     border-top: 1px solid var(--line);
     border-radius: 0 0 var(--r-12) var(--r-12);
+  }
+  /* ---------- Téléphone ---------- */
+  .m-head {
+    flex: none;
+    padding: 16px 24px 0;
+    text-align: center;
+  }
+  .m-head h2 {
+    font-size: calc(18px * var(--font-scale));
+    font-weight: 500;
+    line-height: calc(24px * var(--font-scale));
+    color: var(--text-normal);
+    overflow-wrap: anywhere;
+  }
+  .m-body {
+    flex: 0 1 auto;
+    min-height: 0;
+    padding: 16px 16px calc(16px + var(--safe-b));
+  }
+  .m-body:has(+ .m-foot) {
+    padding-bottom: 8px;
+  }
+  .m-full {
+    flex: 1;
+  }
+  .m-foot {
+    flex: none;
+    display: flex;
+    gap: 8px;
+    padding: 8px 16px calc(16px + var(--safe-b));
+  }
+  .m-full .m-foot {
+    padding: 24px 0 0;
+  }
+  .m-foot > :global(.btn) {
+    flex: 1;
+    min-width: 0;
+    height: 44px;
+    border-radius: var(--m-r);
+    font-size: var(--fs-16);
+  }
+  .m-foot > :global(.ghost) {
+    background: var(--m-tile);
+    border: 1px solid var(--m-tile-line);
   }
   @keyframes fade {
     from {

@@ -39,6 +39,11 @@ unsafe fn path(i: &IShellItem) -> windows::core::Result<PathBuf> {
     }
 }
 
+/// Fenêtre à laquelle rattacher la boîte de dialogue.
+pub fn owner(w: &tauri::WebviewWindow) -> Result<isize, String> {
+    w.hwnd().map(|h| h.0 as isize).map_err(|e| e.to_string())
+}
+
 pub async fn open(parent: isize, multiple: bool, images: bool) -> Vec<PathBuf> {
     // SAFETY: appels COM documentés ; les chaînes vivent jusqu'à la fermeture de la fenêtre.
     on_thread(move || unsafe {

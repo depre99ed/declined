@@ -1,5 +1,6 @@
 <!-- Réduire / agrandir / fermer (fenêtre Tauri sans cadre). -->
 <script lang="ts">
+  import { isPhone } from "../../util/platform";
   import { isTauri } from "../../api";
   import { Minus, Square, X } from "../../icons";
   async function win(action: "minimize" | "toggleMaximize" | "close") {
@@ -9,11 +10,13 @@
   }
 </script>
 
+{#if !isPhone}
 <div class="winctl">
   <button type="button" aria-label="Réduire" tabindex="-1" onclick={() => win("minimize")}><Minus size={16} /></button>
   <button type="button" aria-label="Agrandir" tabindex="-1" onclick={() => win("toggleMaximize")}><Square size={12} /></button>
   <button type="button" class="close" aria-label="Fermer la fenêtre" tabindex="-1" onclick={() => win("close")}><X size={16} /></button>
 </div>
+{/if}
 
 <style>
   .winctl {

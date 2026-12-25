@@ -1,5 +1,6 @@
 // Erreurs de périphériques et de partage, en français simple.
 
+import { vp } from "../state/viewport.svelte";
 export type MediaSource = "mic" | "camera" | "screen";
 
 export class CallError extends Error {
@@ -25,14 +26,14 @@ export function mediaError(source: MediaSource, e: unknown): CallError | null {
   switch (name) {
     case "NotAllowedError":
     case "SecurityError":
-      return new CallError(source, `L'accès à ${source === "camera" ? "la caméra" : "ton micro"} est refusé. Autorise-le dans Paramètres Windows > Confidentialité et sécurité > ${source === "camera" ? "Caméra" : "Microphone"}, puis réessaie.`);
+      return new CallError(source, `L'accès à ${source === "camera" ? "la caméra" : "ton micro"} est refusé. Autorise-le dans ${vp.mobile ? "les réglages d'Android, à la page de Declined, rubrique Autorisations" : `Paramètres Windows > Confidentialité et sécurité > ${source === "camera" ? "Caméra" : "Microphone"}`}, puis réessaie.`);
     case "NotFoundError":
     case "OverconstrainedError":
-      return new CallError(source, source === "camera" ? "Aucune caméra trouvée. Branche-en une, puis réessaie." : "Aucun micro trouvé. Tu entends les autres, mais ils ne t'entendent pas.");
+      return new CallError(source, source === "camera" ? vp.mobile ? "Aucune caméra trouvée." : "Aucune caméra trouvée. Branche-en une, puis réessaie." : "Aucun micro trouvé. Tu entends les autres, mais ils ne t'entendent pas.");
     case "NotReadableError":
     case "AbortError":
       return new CallError(source, `Impossible d'ouvrir ${acc} : une autre application l'utilise peut-être. Ferme-la, puis réessaie.`);
     default:
-      return new CallError(source, `Un problème est survenu avec ${source === "camera" ? "la" : "le"} ${what}. Débranche et rebranche l'appareil, puis réessaie.`);
+      return new CallError(source, `Un problème est survenu avec ${source === "camera" ? "la" : "le"} ${what}. ${vp.mobile ? "Ferme Declined, rouvre-la" : "Débranche et rebranche l'appareil"}, puis réessaie.`);
   }
 }

@@ -3,6 +3,7 @@
   le contenu disparaît pour de bon à la fermeture, elle doit donc être voulue.
 -->
 <script lang="ts">
+  import { vp } from "../../state/viewport.svelte";
   import { untrack } from "svelte";
   import type { Attachment, Message } from "../../api/types";
   import { core, errorText } from "../../state/core.svelte";
@@ -64,7 +65,7 @@
       {/each}
       {#if others.length}<Attachments attachments={others} />{/if}
     </div>
-    <Notice tone="warning">Il disparaît quand tu fermes cette fenêtre. Tu ne pourras pas le rouvrir.</Notice>
+    <Notice tone="warning">{vp.mobile ? "Il disparaît quand tu le fermes." : "Il disparaît quand tu fermes cette fenêtre."} Tu ne pourras pas le rouvrir.</Notice>
   {/if}
   {#snippet footer()}
     <Button size="lg" variant={error ? "secondary" : "primary"} disabled={!message && !error} onclick={onclose}>{error ? "Fermer" : "Fermer et effacer"}</Button>

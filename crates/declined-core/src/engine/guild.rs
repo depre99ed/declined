@@ -84,12 +84,9 @@ impl State {
         self.store.append_server_op(space, &id, &signed)?;
         let after: BTreeSet<Uid> = self.spaces[space].log.state().members.keys().cloned().collect();
         let p = AppPayload::ServerOps { server: space.into(), ops: vec![signed] };
-        for u in before.union(&after).cloned().collect::<Vec<_>>() {
-            if after.contains(&u) && !before.contains(&u) {
-                continue; // un nouveau membre reçoit tout le journal (`welcome`)
-            }
-            self.enqueue(&u, &p, true, None);
-        }
+        // Un nouveau membre reçoit tout le journal (`welcome`).
+        let to: Vec<Uid> = before.union(&after).filter(|u| **u != self.me && (before.contains(*u) || !after.contains(*u))).cloned().collect();
+        self.send_mine(&to, &p, None, Vec::new());
         self.after_server_change(space, &before);
         Ok(id)
     }
@@ -117,7 +114,9 @@ impl State {
         log.check(&op)?;
         log.extend(vec![op.clone()]);
         let sig = self.identity.sign_with_context(OP_CONTEXT, &signed_bytes(&id, &body)).as_bytes().to_vec();
-        self.store.append_server_op(&id, &op.id, &Signed { body, sig })?;
+        let first = Signed { body, sig };
+        self.store.append_server_op(&id, &op.id, &first)?;
+        self.copy_to_own(&AppPayload::ServerOps { server: id.clone(), ops: vec![first] }, &[], None, &[]);
         let position = self.spaces.values().map(|s| s.rec.position + 1).max().unwrap_or(0);
         self.spaces.insert(id.clone(), Space { log, rec: SpaceRec { position, ..Default::default() } });
         self.save_space(&id);
@@ -201,9 +200,10 @@ impl State {
     /// Cartes de tous les membres, anciens compris (il faut leur clé pour vérifier leurs
     /// anciens messages).
     pub fn send_cards(&mut self, to: &str, space: &str, durable: bool) {
+        let uid = super::devices::uid_of(to);
         let Some(st) = self.spaces.get(space).map(|s| s.log.state()) else { return };
         let mut cards = vec![self.my_card.clone()];
-        cards.extend(st.members.keys().chain(st.former.iter()).filter(|u| u.as_str() != to && **u != self.me).filter_map(|u| self.card_to_share(u)));
+        cards.extend(st.members.keys().chain(st.former.iter()).filter(|u| u.as_str() != uid && **u != self.me).filter_map(|u| self.card_to_share(u)));
         for part in cards.chunks(50) {
             self.enqueue(to, &AppPayload::Cards { server: space.into(), cards: part.to_vec() }, durable, None);
         }
@@ -218,7 +218,7 @@ impl State {
         }
         for c in cards.iter().take(120) {
             // De passage d'abord : seules les cartes de vrais membres (ou d'anciens) sont gardées.
-            if let Ok(uid) = self.learn_card(c, None, true) {
+            if let Ok(uid) = self.learn_card(c, None, true, None) {
                 self.keep_if_member(&uid, server);
             }
         }
@@ -256,7 +256,8 @@ impl State {
         let known = self.spaces.contains_key(space);
         // Seul un membre actuel transmet quelque chose. (Exception : apprendre de quelqu'un qui
         // l'est encore que je ne le suis plus — il l'est toujours dans mon propre journal.)
-        if !(known && self.spaces[space].log.state().is_member(from)) && !self.expects(from, space) {
+        let own = from == self.me;
+        if !own && !(known && self.spaces[space].log.state().is_member(from)) && !self.expects(from, space) {
             return Err("serveur inattendu".into());
         }
         // Gros serveur : le journal arrive en plusieurs lots, mon arrivée est dans le dernier.

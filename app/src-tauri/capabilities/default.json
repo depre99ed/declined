@@ -1,6 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
+  "platforms": ["windows"],
   "description": "Fenêtre principale : uniquement le cœur de l'appli et la fenêtre. Les boîtes de dialogue de fichiers sont ouvertes par la coque.",
   "windows": ["main"],
   "permissions": [

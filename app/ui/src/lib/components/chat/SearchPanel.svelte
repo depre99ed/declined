@@ -1,119 +1,54 @@
 <!-- Résultats de recherche (recherche locale uniquement) dans le panneau de droite. -->
 <script lang="ts">
-  import { untrack } from "svelte";
-  import type { DmChannel, Message, SearchQuery, Server } from "../../api/types";
-  import { core, errorText } from "../../state/core.svelte";
+  import type { DmChannel, Server } from "../../api/types";
+  import { core } from "../../state/core.svelte";
   import { nav } from "../../state/nav.svelte";
   import { ui } from "../../state/ui.svelte";
   import { pushLayer } from "../../state/layers";
   import { X, Search, Paperclip, Pin, Hash, CircleAlert, UserRound } from "../../icons";
+  import { MessageSearch } from "./search.svelte";
   import MiniMessage from "./MiniMessage.svelte";
   import Spinner from "../ui/Spinner.svelte";
   import EmptyState from "../ui/EmptyState.svelte";
   import Button from "../ui/Button.svelte";
 
   let { server, dm }: { server?: Server; dm?: DmChannel } = $props();
-  let results = $state<Message[]>([]);
-  let loading = $state(false);
-  let error = $state<string | null>(null);
-  let hasAttachment = $state(false);
-  let pinnedOnly = $state(false);
-  let from = $state<string | null>(null);
-  /** Le cœur rend cent messages à la fois : il en reste peut-être. */
-  const PAGE = 100;
-  let more = $state(false);
-  let loadingMore = $state(false);
-  let turn = 0;
-
-  const query = $derived<SearchQuery>({
-    text: nav.searchText,
-    scope: server ? { serverId: server.id } : dm ? { dmId: dm.id } : {},
-    fromUserId: from ?? undefined,
-    hasAttachment: hasAttachment || undefined,
-    pinnedOnly: pinnedOnly || undefined,
-  });
-  const empty = $derived(!query.text && !from && !hasAttachment && !pinnedOnly);
+  const find = new MessageSearch(
+    () => nav.searchText,
+    () => (server ? { serverId: server.id } : dm ? { dmId: dm.id } : {}),
+  );
 
   $effect(() => pushLayer(() => (nav.searchOpen = false)));
-  // Une chaîne : le serveur ou la conversation se met à jour sans arrêt, la recherche non.
-  const asked = $derived(JSON.stringify(query));
-  $effect(() => {
-    const q = JSON.parse(asked) as SearchQuery;
-    untrack(() => void run(q));
-  });
-
-  async function run(q: SearchQuery) {
-    const mine = ++turn;
-    results = [];
-    more = false;
-    error = null;
-    loadingMore = false;
-    loading = !empty;
-    if (!loading) return;
-    try {
-      const found = await core.backend.searchMessages(q);
-      if (mine !== turn) return; // une recherche plus récente est partie
-      results = found;
-      more = found.length >= PAGE;
-    } catch (e) {
-      if (mine === turn) error = errorText(e);
-    } finally {
-      if (mine === turn) loading = false;
-    }
-  }
-
-  async function loadMore() {
-    const mine = turn;
-    loadingMore = true;
-    try {
-      const next = await core.backend.searchMessages({ ...query, before: results[results.length - 1].createdAt });
-      if (mine !== turn) return;
-      const fresh = next.filter((m) => !results.some((r) => r.id === m.id));
-      results = [...results, ...fresh];
-      more = next.length >= PAGE && fresh.length > 0;
-    } catch (e) {
-      ui.toast("error", errorText(e));
-    } finally {
-      if (mine === turn) loadingMore = false;
-    }
-  }
-
   const people = $derived((server ? server.members.map((m) => m.userId) : [core.me!.userId, ...(dm?.memberIds ?? []).filter((id) => !core.isMe(id))]).map((id) => ({ id, name: core.displayName(id, server?.id) })).sort((a, b) => a.name.localeCompare(b.name, "fr")));
   function pickFrom(e: MouseEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    ui.openMenuAt(r, [{ label: "Tout le monde", radio: true, checked: !from, onclick: () => (from = null) }, ...people.map((p) => ({ label: p.name, radio: true, checked: from === p.id, onclick: () => void (from = p.id) }))], "Messages de");
+    ui.openMenuAt(r, [{ label: "Tout le monde", radio: true, checked: !find.from, onclick: () => (find.from = null) }, ...people.map((p) => ({ label: p.name, radio: true, checked: find.from === p.id, onclick: () => void (find.from = p.id) }))], "Messages de");
   }
-
-  const grouped = $derived.by(() => {
-    const map = new Map<string, Message[]>();
-    for (const m of results) (map.get(m.channelId) ?? map.set(m.channelId, []).get(m.channelId)!).push(m);
-    return [...map.entries()];
-  });
 </script>
 
 <aside class="panel" aria-label="Résultats de recherche">
   <header>
     <Search size={18} />
-    <h2>{loading ? "Recherche…" : empty ? "Recherche" : more ? `${results.length} premiers résultats` : `${results.length} résultat${results.length > 1 ? "s" : ""}`}</h2>
+    <h2>{find.loading ? "Recherche…" : find.empty ? "Recherche" : find.more ? `${find.results.length} premiers résultats` : `${find.results.length} résultat${find.results.length > 1 ? "s" : ""}`}</h2>
     <span class="grow"></span>
     <button type="button" class="x" aria-label="Fermer la recherche" onclick={() => (nav.searchOpen = false)}><X size={20} /></button>
   </header>
   <div class="filters">
-    <button type="button" class="chip" class:on={from} aria-haspopup="menu" data-menu-trigger onclick={pickFrom}><UserRound size={14} /> <span class="ellipsis">{from ? `De ${core.displayName(from, server?.id)}` : "De…"}</span></button>
-    <button type="button" class="chip" class:on={hasAttachment} aria-pressed={hasAttachment} onclick={() => (hasAttachment = !hasAttachment)}><Paperclip size={14} /> Contient un fichier</button>
-    <button type="button" class="chip" class:on={pinnedOnly} aria-pressed={pinnedOnly} onclick={() => (pinnedOnly = !pinnedOnly)}><Pin size={14} /> Épinglés</button>
+    <button type="button" class="chip" class:on={find.from} aria-haspopup="menu" data-menu-trigger onclick={pickFrom}><UserRound size={14} /> <span class="ellipsis">{find.from ? `De ${core.displayName(find.from, server?.id)}` : "De…"}</span></button>
+    <button type="button" class="chip" class:on={find.hasAttachment} aria-pressed={find.hasAttachment} onclick={() => (find.hasAttachment = !find.hasAttachment)}><Paperclip size={14} /> Contient un fichier</button>
+    <button type="button" class="chip" class:on={find.pinnedOnly} aria-pressed={find.pinnedOnly} onclick={() => (find.pinnedOnly = !find.pinnedOnly)}><Pin size={14} /> Épinglés</button>
   </div>
   <div class="list scroll">
-    {#if loading}
+    {#if find.loading}
       <div class="center"><Spinner /></div>
-    {:else if error}
-      <EmptyState icon={CircleAlert} tone="error" text={error} />
-    {:else if empty}
+    {:else if find.error}
+      <EmptyState icon={CircleAlert} tone="error" text={find.error} />
+    {:else if find.empty}
       <EmptyState icon={Search} text="Tape un mot dans la barre de recherche, ou choisis un filtre." />
-    {:else if !results.length}
+    {:else if !find.results.length}
       <EmptyState icon={Search} title="Aucun résultat" text="Essaie d'autres mots. La recherche se fait uniquement sur cet appareil." />
     {:else}
-      {#each grouped as [cid, msgs] (cid)}
+      {#each find.grouped as [cid, msgs] (cid)}
         {@const c = core.channel(cid)}
         <h3><Hash size={14} /> {c?.name ?? (core.dm(cid) ? core.dmTitle(core.dm(cid)!) : core.threads[cid]?.name ?? "")}</h3>
         {#each msgs as m (m.id)}
@@ -122,7 +57,7 @@
           </button>
         {/each}
       {/each}
-      {#if more}<div class="center"><Button variant="secondary" loading={loadingMore} onclick={loadMore}>Afficher la suite</Button></div>{/if}
+      {#if find.more}<div class="center"><Button variant="secondary" loading={find.loadingMore} onclick={() => find.loadMore()}>Afficher la suite</Button></div>{/if}
     {/if}
   </div>
 </aside>

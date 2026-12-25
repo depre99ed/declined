@@ -7,10 +7,10 @@
   import UserTag from "../user/UserTag.svelte";
   import { openProfileEditor } from "../../open";
   import { core } from "../../state/core.svelte";
-  import { ui, type MenuItem } from "../../state/ui.svelte";
-  import { statusLabel, rememberStatusExpiry } from "../../util/status";
+  import { ui } from "../../state/ui.svelte";
+  import { statusLabel } from "../../util/status";
+  import { statusItems } from "./statusItems";
   import { copyText } from "../../util/clipboard";
-  import type { Status } from "../../api/types";
   import { Pencil, ChevronRight, IdCard, Smile, X } from "../../icons";
   import ProfileHeader from "./ProfileHeader.svelte";
   import StatusDot from "../ui/StatusDot.svelte";
@@ -21,37 +21,10 @@
   let { onclose }: { onclose: () => void } = $props();
   const me = $derived(core.me!);
 
-  function setStatus(s: Status, minutes: number | null = null) {
-    core.backend.setStatus({ status: s });
-    rememberStatusExpiry(minutes ? Date.now() + minutes * 60_000 : null);
-    onclose();
-  }
-
-  const durations = (s: Status): MenuItem[] => [
-    { label: "Pendant 15 minutes", onclick: () => setStatus(s, 15) },
-    { label: "Pendant 1 heure", onclick: () => setStatus(s, 60) },
-    { label: "Pendant 8 heures", onclick: () => setStatus(s, 480) },
-    { label: "Pendant 24 heures", onclick: () => setStatus(s, 1440) },
-    { label: "Pendant 3 jours", onclick: () => setStatus(s, 4320) },
-    { label: "Pour toujours", onclick: () => setStatus(s) },
-  ];
-
-  function statusMenu(e: MouseEvent) {
+  function menu(e: MouseEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    ui.contextMenu = {
-      x: r.right + 8,
-      y: r.top - 8,
-      label: "Choisir un statut",
-      items: [
-        { label: "En ligne", status: "online", onclick: () => setStatus("online") },
-        { kind: "separator" },
-        { label: "Inactif", status: "idle", submenu: durations("idle") },
-        { label: "Ne pas déranger", status: "dnd", hint: "Tu ne recevras aucune notification sur le bureau.", submenu: durations("dnd") },
-        { label: "Invisible", status: "invisible", hint: "Tu apparaîtras hors ligne, mais tu auras accès à toutes les fonctionnalités.", submenu: durations("invisible") },
-      ],
-    };
+    ui.contextMenu = { x: r.right + 8, y: r.top - 8, label: "Choisir un statut", items: statusItems(onclose) };
   }
-
 </script>
 
 <div class="card" class:themed={!!me.style.theme} style="--card-bg:var(--bg-elevated);{themeStyle(me.style.theme)}">
@@ -67,7 +40,7 @@
     </div>
 
     <div class="group">
-      <button class="row" type="button" onclick={statusMenu} aria-haspopup="menu">
+      <button class="row" type="button" onclick={menu} aria-haspopup="menu">
         <StatusDot status={me.status} size={12} />
         <span class="label">{statusLabel(me.status)}</span>
         <ChevronRight size={18} />

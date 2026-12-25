@@ -30,6 +30,18 @@
 </aside>
 
 <style>
+  :global([data-mobile]) .panel {
+    flex: 1;
+    width: 100%;
+    border: 0;
+  }
+  :global([data-mobile]) header {
+    height: 56px;
+  }
+  :global([data-mobile]) .b {
+    padding: 12px;
+    margin-right: -8px;
+  }
   .panel {
     flex: none;
     width: 440px;

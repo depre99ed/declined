@@ -1,7 +1,7 @@
 # Declined — architecture (codename provisoire, le nom final viendra plus tard)
 
 Messagerie façon Discord, **sans serveur central**, chiffrée de bout en bout en **hybride classique + post-quantique**.
-Windows uniquement en V1. Rust + Tauri 2 (WebView2) + Svelte 5. Licence AGPL-3.0-or-later.
+Windows, et Android 10 et plus (même cœur, même interface ; coque propre au téléphone dans `app/src-tauri/src/android` et `gen/android`). Rust + Tauri 2 + Svelte 5. Licence AGPL-3.0-or-later.
 
 ## Principes non négociables
 1. Rien ne sort d'un PC en clair. Ni le relais, ni la boîte aux lettres ne peuvent lire contenu, noms de salons, pseudos, réactions, fichiers ou appels.
@@ -24,14 +24,16 @@ references/                captures privées (NE JAMAIS COMMITER — .gitignore)
 ```
 Pour éviter les verrous Cargo entre agents qui compilent en parallèle : chaque agent utilise son propre `CARGO_TARGET_DIR` (ex. `target-crypto`, `target-relay`).
 
-## Identité et appareils (multi-appareils prévu, pas livré en V1)
+## Identité et appareils
 - **Identité** = paire de clés de signature hybride long terme (Ed25519 + ML-DSA-87), générée une seule fois. Ne jamais en régénérer si un coffre existe (garde-fou explicite).
-- **Appareil** = clé iroh Ed25519 aléatoire (NodeId) + clés KEM hybrides, certifiées par l'identité (`DeviceCert` signé hybride). V1 : un seul appareil par identité, mais tout le protocole adresse des *appareils* listés dans un `DeviceList` signé, pour ajouter le multi-appareils sans casser le format.
+- **Appareil** = clé iroh Ed25519 aléatoire (NodeId) + clés KEM hybrides, certifiées par l'identité (`DeviceCert` signé hybride). Un compte a un appareil **principal** et jusqu'à quatre autres, nommés dans une `DeviceList` signée par la **clé racine** du principal (détail : `ANDROID-ET-RELAIS.md`, partie B).
+- Dans le moteur, une file d'envoi, une session, un jeton et une boîte aux lettres vont à un appareil (`engine/devices.rs`), jamais à une personne. Mes propres appareils se parlent par `AppPayload::Own` (`engine/own.rs`) ; `engine/link.rs` ajoute un appareil par QR code.
 - **Pseudo / avatar / bio / statut** : profil signé, chiffré pour les contacts seulement.
 - Fichier de secours : export chiffré par un 2e mot de passe (identité + contacts + serveurs, messages optionnels).
 
 ## Réseau (iroh 1.7)
-- `Endpoint` iroh avec uniquement les relais configurés par l'utilisateur ou appris de ses contacts. Aucun relais ni annuaire n0, pas de DNS public de secours, pas d'UPnP (la fonction n'est même pas compilée).
+- `Endpoint` iroh avec uniquement les relais configurés par l'utilisateur ou appris de ses contacts. Aucun relais ni annuaire n0, pas de DNS public de secours, pas d'UPnP dans iroh (sa fonction n'est même pas compilée). Seule exception, éteinte par défaut : `engine/passage.rs` demande un port à la box pendant un appel direct, puis le rend.
+- Relais de la communauté (`engine/community.rs`) : adresse `.onion` fixée à la compilation par `DECLINED_COMMUNITY_RELAY` (ligne `declined-public:…` affichée par `declined-relay public status`) ; absente, la fonction n'apparaît pas. Côté relais, deux entrées qui ne partagent que le stockage : chacune a son relais iroh, son service de boîtes, sa clé et sa `.onion` (`PublicSide` dans `server/mod.rs`). `server/public.rs` trie les visiteurs de chacune et tient les places et le débit ; `server/service.rs` tient les boîtes publiques, à part dans `public.bin`.
 - **Aucun annuaire public** (la DHT envisagée au départ a été abandonnée : elle publiait les adresses IP). Les adresses viennent des codes d'invitation, des cartes de contact signées et des relais.
 - Quelqu'un sans relais adopte celui de la personne qui l'invite. Adresse cachée (`relayCalls`) et aucun relais : aucune liaison ne s'ouvre, l'appli le dit et propose d'en ajouter un. Sans aucun relais, l'appli fonctionne sur le réseau local.
 - ALPN : `declined/msg/1` (messages), `declined/file/1` (fichiers par blocs, reprise), `declined/call/1` (médias), `declined/mailbox/1` (boîte aux lettres).
@@ -42,7 +44,7 @@ Pour éviter les verrous Cargo entre agents qui compilent en parallèle : chaque
   - Avec Tor : si j'ai un compte sur un relais joignable sans Tor, un appareil éphémère s'y branche **sans Tor** le temps de l'appel (ce relais et mon fournisseur d'accès voient donc cette connexion, mes interlocuteurs non). Sinon (relais d'un ami, ou `.onion` seulement), la voix traverse Tor, et l'appel prévient du retard.
   - Image par un relais : 4 Mbit/s au plus par liaison, l'envoi de la maison étant partagé.
   - Débit constant (`constantCallRate`) : 50 paquets de voix par seconde, tous de même taille, qu'on parle, qu'on se taise ou que le micro soit coupé. Le remplissage est chiffré comme le reste et jeté par le cœur de l'autre. Environ 16 Ko/s par personne à deux. Restent visibles : l'appel lui-même, sa durée, les images et le son d'un partage.
-  - Voix modifiée (`voiceChange`, `call/worklets/voice.js`) : hauteur et timbre changés séparément, période par période (PSOLA), après la suppression de bruit, 24 ms. Réglages tirés au hasard à chaque appel, puis en légère dérive. Gêne une reconnaissance à l'oreille ; n'arrête ni un expert ni un logiciel spécialisé. Si le module s'arrête, le micro se coupe : la vraie voix ne part jamais à la place.
+  - Voix modifiée (`voiceChange`, `call/worklets/voice.js`), chez celui qui parle, après la suppression de bruit, 24 ms. « Très grave », « grave », « aiguë », « très aiguë » : hauteur et timbre changés séparément, période par période (PSOLA) ; la mélodie reste et le changement se défait en grande partie. « Reportage » : vocodeur ; on ne garde toutes les 5 ms que la puissance dans 21 bandes larges (lissées pour effacer la hauteur) et le degré de voisement ; on retire de ces bandes le timbre moyen de la personne et les détails (10 coefficients gardés), on resserre la force, et la voix émise est fabriquée à neuf (hauteur tirée au hasard, sans lien avec la vraie, mêlée de bruit) avec un timbre commun dont trois zones sont déplacées. Mesures et outils : `outils/voix-mesures/`. Réglages tirés à chaque appel, en légère dérive. Ne rend pas anonyme : mots, accent, rythme restent. Un changement de mode repart d'une mémoire vide ; si le module s'arrête, le micro se coupe : la vraie voix ne part jamais à la place. L'ancienne valeur `neutral` est lue comme `report`.
   - Voix : un datagramme par trame (20 ms), jamais renvoyé ; 1 à 4 copies des trames précédentes selon les pertes mesurées. Image : un flux QUIC par image, abandonné s'il est en retard, envoyé seulement à ceux qui regardent. Un écran partagé (image et son) ne part vers personne avant son clic sur « Regarder », et ce clic ne vaut que pour ce partage. Avec `screenPreviews` (désactivé par défaut), les autres participants en reçoivent une image par minute.
   - Table de sons : seul le numéro du son voyage (`VoiceMsg::Sound`), chacun joue sa copie. Un fichier de son n'est accepté que sous une forme unique, réécrite par le cœur (`engine/sounds.rs`) : aucune métadonnée, 5 s au plus. Hors du serveur de l'appel, seuls les sons livrés marchent : nommer celui d'un autre serveur dirait qu'on y est.
   - Taille des paquets de voix : Opus en débit constant, par paliers choisis d'après le réseau, complétés de zéros avant chiffrement. Elle ne dépend que du palier et du nombre de copies, jamais de ce qui est dit (RFC 6562). Sans le débit constant, les moments où l'on parle restent visibles.

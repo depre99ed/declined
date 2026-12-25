@@ -9,6 +9,7 @@
   import { EMOJI_CATEGORIES, UNICODE_EMOJIS, getRecentEmojis, pushRecentEmoji, searchEmojis, emojiByChar, type EmojiCategoryId } from "../../util/emoji";
   import { initials } from "../../util/avatar";
   import { tooltip } from "../../actions/tooltip";
+  import { vp } from "../../state/viewport.svelte";
   import { Search, Clock, Smile, Leaf, Pizza, Trophy, Car, Lightbulb, Heart, Flag, ChevronDown, X } from "../../icons";
   import EmojiGlyph from "./EmojiGlyph.svelte";
 
@@ -68,7 +69,7 @@
 
   // Après la mise en place du popout : le déplacer dans la page lui ferait perdre le focus.
   let input = $state<HTMLInputElement>();
-  onMount(() => void tick().then(() => input?.focus({ preventScroll: true })));
+  onMount(() => void tick().then(() => !vp.mobile && input?.focus({ preventScroll: true })));
 
   $effect(() => {
     query;
@@ -177,7 +178,7 @@
     {#if hover}
       <EmojiGlyph emoji={hover.ref} size={28} />
       <span class="nm">:{hover.label}:{#each hover.aliases as a} :{a}:{/each}</span>
-    {:else}
+    {:else if !vp.mobile}
       <span class="hint">Maj + clic pour en ajouter plusieurs</span>
     {/if}
   </div>
@@ -232,6 +233,74 @@
     flex: 1;
     min-height: 0;
     display: flex;
+  }
+  /* Téléphone : recherche, grille de neuf, catégories en bas (la hauteur est celle du panneau). */
+  :global([data-mobile]) .picker {
+    flex: 1;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: none;
+  }
+  :global([data-mobile] .sheet) > .picker {
+    flex: none;
+    height: min(620px, 72vh);
+    padding-top: 8px;
+  }
+  :global([data-mobile]) .head {
+    padding: 0 8px 4px;
+    border: 0;
+  }
+  :global([data-mobile]) .search {
+    flex-direction: row-reverse;
+    padding: 0 0 0 13px;
+  }
+  :global([data-mobile]) .search button {
+    padding: 12px;
+  }
+  :global([data-mobile]) .search input {
+    height: 100%;
+  }
+  :global([data-mobile]) .main {
+    flex-direction: column-reverse;
+  }
+  :global([data-mobile]) .grid {
+    min-height: 0;
+    padding: 0 8px;
+  }
+  :global([data-mobile]) .cats {
+    flex-direction: row;
+    gap: 8px;
+    width: 100%;
+    height: calc(41px + var(--safe-b));
+    padding: 0 12px var(--safe-b);
+    border-right: 0;
+    border-top: 1px solid var(--m-tile-line);
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  :global([data-mobile]) .cat {
+    border-radius: 50%;
+  }
+  :global([data-mobile]) .catsep,
+  :global([data-mobile]) .foot {
+    display: none;
+  }
+  :global([data-mobile]) .sh {
+    height: 36px;
+    padding: 0;
+    background: var(--m-sheet);
+    font-size: var(--fs-14);
+  }
+  :global([data-mobile]) .cells {
+    grid-template-columns: repeat(auto-fill, minmax(42px, 1fr));
+  }
+  :global([data-mobile]) .cell {
+    width: 100%;
+    height: 42px;
   }
   .cats {
     flex: none;

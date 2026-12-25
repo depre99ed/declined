@@ -9,6 +9,8 @@
   import { call } from "../../call/call.svelte";
   import { core } from "../../state/core.svelte";
   import { nav } from "../../state/nav.svelte";
+  import { vp } from "../../state/viewport.svelte";
+  import { serverSheet } from "../mobile/serverSheet";
   import { ui, type MenuItem } from "../../state/ui.svelte";
   import { initials } from "../../util/avatar";
   import { copyText } from "../../util/clipboard";
@@ -31,6 +33,7 @@
 
   function backToCall() {
     if (!call.channelId) return;
+    if (vp.mobile) return void (nav.callOpen = true);
     if (call.server) nav.openChannel(call.server.id, call.channelId);
     else nav.openDm(call.channelId);
   }
@@ -80,6 +83,10 @@
   }
 
   function serverMenu(e: MouseEvent, s: Server) {
+    if (vp.mobile) {
+      e.preventDefault();
+      return serverSheet(s, placeItems(s));
+    }
     const items: MenuItem[] = [
       { label: "Marquer comme lu", icon: Check, disabled: !s.unread && !s.mentionCount, onclick: () => core.backend.markServerRead({ serverId: s.id }) },
       ...placeItems(s),
@@ -106,7 +113,7 @@
 
 <nav class="rail scroll-thin" aria-label="Serveurs">
   <div role="list" class="list">
-    <RailItem label="Messages privés" selected={isHome && !(callDm && atCall)} onclick={() => nav.home()}>
+    <RailItem label="Messages privés" selected={isHome && !(callDm && atCall) && !nav.adding} onclick={() => nav.home()}>
       <Logo size={24} />
     </RailItem>
     {#if call.channelId && (callDm || call.server)}
@@ -126,7 +133,7 @@
         <div
           role="presentation"
           class={["dw", drag.mark(f.id), { dragging: drag.id === f.id }]}
-          draggable="true"
+          draggable={!vp.mobile}
           ondragstart={(e) => drag.start(e, "folder", f.id)}
           ondragover={(e) => drag.overRail(e, f.id, { open: f.open })}
           ondrop={drop}
@@ -141,7 +148,7 @@
       {/if}
     {/each}
     <div role="presentation" class={["dw", drag.mark("end") && "drop-before"]} ondragover={(e) => drag.overRail(e, "end")} ondrop={drop}>
-      <RailItem label="Ajouter un serveur" accent onclick={() => openAddServer()}>
+      <RailItem label="Ajouter un serveur" accent selected={vp.mobile && nav.adding} onclick={() => (vp.mobile ? (nav.adding = true) : openAddServer())}>
         <CirclePlus size={24} />
       </RailItem>
     </div>
@@ -152,7 +159,7 @@
   <div
     role="presentation"
     class={["dw", drag.mark(s.id), { dragging: drag.id === s.id }]}
-    draggable="true"
+    draggable={!vp.mobile}
     ondragstart={(e) => drag.start(e, "server", s.id)}
     ondragover={(e) => drag.overRail(e, s.id, { inside })}
     ondrop={drop}
@@ -160,7 +167,7 @@
   >
     <RailItem
       label={s.name}
-      selected={nav.serverId === s.id}
+      selected={nav.serverId === s.id && !nav.adding}
       unread={s.unread}
       mentions={s.mentionCount}
       hidden={s.hidden}
@@ -185,6 +192,13 @@
 {/snippet}
 
 <style>
+  :global([data-mobile]) .rail {
+    padding: 6px 0 calc(88px + var(--safe-b));
+  }
+  :global([data-mobile]) .sep {
+    width: 48px;
+    margin: 0 0 12px;
+  }
   .dw {
     position: relative;
   }

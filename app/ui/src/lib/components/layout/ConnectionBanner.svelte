@@ -1,5 +1,6 @@
 <!-- Fine barre colorée sous la barre de titre (comme les bandeaux de connexion de Discord). -->
 <script lang="ts">
+  import { words } from "../../util/words";
   import { core } from "../../state/core.svelte";
   import { openUserSettings } from "../../open";
   import { WifiOff, CloudOff, LoaderCircle } from "../../icons";
@@ -24,7 +25,7 @@
 {:else if local && !hidden}
   <div class="banner local" role="status">
     <CloudOff size={16} />
-    <span>Sans relais, tu ne joins que les PC de ton réseau.</span>
+    <span>Sans relais, tu ne joins que les {words.devices} de ton réseau.</span>
     <button type="button" onclick={() => openUserSettings("network", "relais")}>Ajouter un relais</button>
     <button type="button" onclick={() => (hidden = true)}>Masquer</button>
   </div>

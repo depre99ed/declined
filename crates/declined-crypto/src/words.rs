@@ -32,6 +32,17 @@ pub fn verification_words(a: (&IdentityPublic, &[u8; 32]), b: (&IdentityPublic, 
     words_from_bits(&out)
 }
 
+/// Trois mots à comparer d'un écran à l'autre pendant l'ajout d'un appareil (33 bits).
+///
+/// Ils sont tirés de ce que les deux bouts ont échangé. Trois suffisent ici : l'échange est déjà lié au
+/// QR code, il ne sert qu'une fois et deux minutes, et celui qui l'a photographié n'a pas de second
+/// essai (voir `docs/CRYPTO.md` §3).
+pub fn link_words(parts: &[&[u8]]) -> [&'static str; 3] {
+    let h = hash256("words/link", parts);
+    let v = u64::from_be_bytes(h[..8].try_into().expect("8"));
+    core::array::from_fn(|i| FRENCH[((v >> (64 - 11 * (i + 1))) & 0x7FF) as usize])
+}
+
 /// Découpe les 110 premiers bits (gros-boutiste) en 10 indices de 11 bits.
 fn words_from_bits(bytes: &[u8; 16]) -> Vec<&'static str> {
     let v = u128::from_be_bytes(*bytes);
@@ -56,6 +67,14 @@ mod tests {
         assert_eq!(w[0], "abandon");
         assert_eq!(w[1], "zoologie");
         assert_eq!(w[2], "abaisser");
+    }
+
+    #[test]
+    fn link_words_depend_on_every_part() {
+        let w = link_words(&[b"a", b"bc"]);
+        assert_eq!(w, link_words(&[b"a", b"bc"]));
+        assert_ne!(w, link_words(&[b"ab", b"c"]));
+        assert_ne!(w, link_words(&[b"a", b"bd"]));
     }
 
     #[test]

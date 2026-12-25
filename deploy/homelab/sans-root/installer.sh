@@ -7,6 +7,8 @@
 #   ./installer.sh --mode tunnel --url https://…    un tunnel (Tailscale Funnel…) : rien à ouvrir sur la box
 #   ./installer.sh --mode tor            Tor seulement : le plus discret, le plus lent
 #   ./installer.sh --desinstaller        arrête et retire tout, messages en attente compris
+#   ./installer.sh --ouvert-a-tous oui   ouvre aussi une petite place à des inconnus, par une seconde adresse Tor
+#   ./installer.sh --ouvert-a-tous non   la referme (sans cette option : reste comme c'est)
 #
 # Avec --mode port :
 #   --domaine monrelais.duckdns.org      nom gratuit DuckDNS, ou ton propre nom de domaine
@@ -27,7 +29,7 @@ ICI="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 BASE="$HOME/declined-relais"
 UNITES="$HOME/.config/systemd/user"
 SERVICES=(declined-relay.service declined-tor.service)
-EN_PLUS=(declined-porte.socket declined-porte.service declined-nom.timer declined-nom.service declined-tunnel.socket declined-tunnel.service)
+EN_PLUS=(declined-porte.socket declined-porte.service declined-nom.timer declined-nom.service declined-tunnel.socket declined-tunnel.service declined-tor-public.service)
 
 # Paquet officiel de l'équipe Tor. Empreinte lue dans la liste signée par « Tor Browser Developers »
 # (EF6E 286D DA85 EA2A 4BA7 DE68 4E2C 6E87 9329 8290). Changer de version : vérifier cette signature d'abord.
@@ -39,7 +41,7 @@ case "$(uname -m)" in
 esac
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
-ACCORD=false MODE="" DOMAINE="" URL="" PORT_WEB=28443 PORT_BOX=443 CERT="" CLE="" RETIRER=false
+ACCORD=false MODE="" DOMAINE="" URL="" PORT_WEB="" PORT_BOX="" CERT="" CLE="" RETIRER=false OUVERT=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --mode) MODE="${2:-}"; shift 2 ;;
@@ -50,6 +52,7 @@ while [ $# -gt 0 ]; do
         --certificat) CERT="${2:-}"; shift 2 ;;
         --cle) CLE="${2:-}"; shift 2 ;;
         --accepter-conditions) ACCORD=true; shift ;;
+        --ouvert-a-tous) OUVERT="${2:-}"; [ "$OUVERT" = oui ] || [ "$OUVERT" = non ] || stop "--ouvert-a-tous oui, ou --ouvert-a-tous non"; shift 2 ;;
         --desinstaller) RETIRER=true; shift ;;
         -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
         *) stop "option inconnue : $1 (./installer.sh --help)" ;;
@@ -81,7 +84,13 @@ ACTUEL=""
 if [ -f "$BASE/config.toml" ]; then
     if [ -z "$(lire public_url)" ]; then ACTUEL=tor; elif [ -n "$(lire cert_path)" ]; then ACTUEL=port; else ACTUEL=tunnel; fi
 fi
-if [ -z "$MODE" ] && [ -n "$ACTUEL" ] && [ ! -t 0 ]; then MODE="$ACTUEL"; fi
+if [ -z "$MODE" ] && [ -n "$ACTUEL" ] && { [ ! -t 0 ] || [ -n "$OUVERT" ]; }; then MODE="$ACTUEL"; fi
+# Ports choisis lors d'une installation d'avant : gardés, sauf demande contraire.
+if [ "$ACTUEL" = port ]; then
+    [ -n "$PORT_BOX" ] || PORT_BOX="$(lire public_url | sed -nE 's|^https://[^:/]+:([0-9]+)/?$|\1|p')"
+    [ -n "$PORT_WEB" ] || PORT_WEB="$(sed -nE 's/^ListenStream=.*:([0-9]+)$/\1/p' "$UNITES/declined-porte.socket" 2>/dev/null | head -n 1)"
+fi
+PORT_BOX="${PORT_BOX:-443}" PORT_WEB="${PORT_WEB:-28443}"
 if [ -z "$MODE" ]; then
     [ -t 0 ] || stop "indique le mode :  --mode port | tunnel | tor"
     cat <<'FIN'
@@ -124,13 +133,23 @@ fi
 
 # ---- fichiers ----------------------------------------------------------------------------------------------
 info "1/5 Fichiers"
-mkdir -p "$BASE"/{bin,tor,tor-donnees,donnees,porte,nom,certificat} "$UNITES"
+# La version en place, telle quelle, pour pouvoir y revenir : ~/declined-relais/revenir.sh
+if [ -f "$BASE/bin/declined-relay" ] && [ -f "$BASE/config.toml" ] && ! cmp -s "$ICI/declined-relay" "$BASE/bin/declined-relay"; then
+    rm -rf "$HOME/declined-relais/avant"
+    mkdir -p "$BASE/avant/unites"
+    cp -p "$BASE/bin/declined-relay" "$BASE/config.toml" "$BASE/avant/"
+    for f in torrc verifier.sh; do [ ! -f "$BASE/$f" ] || cp -p "$BASE/$f" "$BASE/avant/"; done
+    for s in "${SERVICES[@]}" "${EN_PLUS[@]}"; do [ ! -f "$UNITES/$s" ] || cp -p "$UNITES/$s" "$BASE/avant/unites/"; done
+    echo "Version en place mise de côté : $("$BASE/avant/declined-relay" --version 2>/dev/null || echo inconnue)"
+fi
+mkdir -p "$BASE"/{bin,tor,tor-donnees,donnees,porte,porte-public,nom,certificat} "$UNITES"
 install -m 0700 "$ICI/declined-relay" "$BASE/bin/declined-relay.neuf"
 mv -f "$BASE/bin/declined-relay.neuf" "$BASE/bin/declined-relay"
 for s in "${SERVICES[@]}" "${EN_PLUS[@]}"; do
     sed -e "s|PORT_WEB|$PORT_WEB|g" -e "s|DOMAINE|${DOMAINE:-aucun}|g" "$ICI/$s" > "$UNITES/$s"
 done
 sed "s|DOSSIER|$BASE|g" "$ICI/torrc" > "$BASE/torrc"
+sed "s|DOSSIER|$BASE|g" "$ICI/torrc-public" > "$BASE/torrc-public"
 
 info "2/5 Tor $TOR_VERSION"
 if [ "$(cat "$BASE/tor/VERSION" 2>/dev/null)" != "$TOR_VERSION" ]; then
@@ -140,8 +159,11 @@ if [ "$(cat "$BASE/tor/VERSION" 2>/dev/null)" != "$TOR_VERSION" ]; then
         "https://dist.torproject.org/torbrowser/$TOR_VERSION/tor-expert-bundle-linux-$PUCE-$TOR_VERSION.tar.gz"
     echo "$TOR_EMPREINTE  $NEUF/tor.tar.gz" | sha256sum -c --quiet || stop "empreinte de Tor inattendue, rien n'est installé."
     tar -xzf "$NEUF/tor.tar.gz" -C "$NEUF" --no-same-owner tor/tor tor/libcrypto.so.3 tor/libssl.so.3 tor/libevent-2.1.so.7
-    systemctl --user stop declined-tor.service 2>/dev/null || true
+    PUBLIC_TOURNAIT=false
+    ! systemctl --user is-active -q declined-tor-public.service || PUBLIC_TOURNAIT=true
+    systemctl --user stop declined-tor.service declined-tor-public.service 2>/dev/null || true
     install -m 0700 "$NEUF"/tor/* "$BASE/tor/"
+    [ "$PUBLIC_TOURNAIT" = false ] || systemctl --user start declined-tor-public.service || true
     echo "$TOR_VERSION" > "$BASE/tor/VERSION"
     rm -rf "$HOME/declined-relais/tor-neuf"
 fi
@@ -159,6 +181,23 @@ for _ in $(seq 1 30); do
     sleep 1
 done
 [ -n "$ONION" ] || stop "Tor n'a pas donné d'adresse. Regarde : journalctl --user -u declined-tor"
+
+# Seconde adresse, pour les inconnus seulement, tenue par un second Tor. Rien ici ne touche au premier.
+ONION_PUBLIC=""
+if [ "$OUVERT" = oui ]; then
+    mkdir -p "$BASE/tor-public-donnees"
+    LD_LIBRARY_PATH="$BASE/tor" "$BASE/tor/tor" --verify-config -f "$BASE/torrc-public" >/dev/null 2>&1 || stop "Tor refuse la configuration du public. Rien n'a changé pour tes amis."
+    systemctl --user enable declined-tor-public.service >/dev/null 2>&1
+    systemctl --user restart declined-tor-public.service
+    for _ in $(seq 1 30); do
+        ONION_PUBLIC="$(cat "$BASE/tor-public-donnees/onion/hostname" 2>/dev/null || true)"
+        printf '%s' "$ONION_PUBLIC" | grep -Eq '^[a-z2-7]{56}\.onion$' && break
+        ONION_PUBLIC=""
+        sleep 1
+    done
+    [ -n "$ONION_PUBLIC" ] || stop "le second Tor n'a pas donné d'adresse. Regarde : journalctl --user -u declined-tor-public. Rien n'a changé pour tes amis."
+    [ "$ONION_PUBLIC" != "$ONION" ] || stop "les deux adresses .onion sont les mêmes, ce qui ne doit jamais arriver."
+fi
 
 info "4/5 Accès : $MODE"
 if [ ! -f "$BASE/config.toml" ]; then
@@ -226,8 +265,21 @@ if [ -n "$AJOUT" ]; then
     A="$AJOUT" awk '!f && /^\[/ { print ENVIRON["A"] "\n"; f = 1 } { print }' "$BASE/config.toml.neuf" > "$BASE/config.toml.neuf2"
     mv "$BASE/config.toml.neuf2" "$BASE/config.toml.neuf"
 fi
+# Adresse et prise du public, dans la partie [public] : les autres réglages de cette partie sont gardés.
+if [ -n "$ONION_PUBLIC" ]; then
+    grep -qE '^\[public\]' "$BASE/config.toml.neuf" || printf '\n# Place offerte aux inconnus (docs/RELAY.md). Ouvrir, refermer : declined-relay public on | off\n[public]\n' >> "$BASE/config.toml.neuf"
+    A="onion = \"$ONION_PUBLIC\"
+socket = \"$BASE/porte-public/public.sock\"" awk '
+        /^\[/ { dedans = /^\[public\]/ }
+        dedans && /^(onion|socket|bind) *=/ { next }
+        { print }
+        /^\[public\]/ { print ENVIRON["A"] }' "$BASE/config.toml.neuf" > "$BASE/config.toml.neuf2"
+    mv "$BASE/config.toml.neuf2" "$BASE/config.toml.neuf"
+fi
 cp -p "$BASE/config.toml" "$BASE/config.toml.avant"
-mv "$BASE/config.toml.neuf" "$BASE/config.toml"
+cat -s "$BASE/config.toml.neuf" > "$BASE/config.toml.neuf2"   # sans quoi une ligne vide s'ajoute à chaque passage
+mv "$BASE/config.toml.neuf2" "$BASE/config.toml"
+rm -f "$HOME/declined-relais/config.toml.neuf"
 
 for s in declined-porte.socket declined-porte.service declined-relay.service declined-tunnel.socket declined-tunnel.service; do systemctl --user stop "$s" 2>/dev/null || true; done
 for s in declined-porte.socket declined-tunnel.socket; do systemctl --user disable "$s" >/dev/null 2>&1 || true; done
@@ -253,8 +305,21 @@ cat > "$BASE/appairer.sh" <<'FIN'
 cd "$(dirname "$(readlink -f "$0")")" && exec ./bin/declined-relay --config config.toml pair "$@"
 FIN
 install -m 0700 "$ICI/verifier.sh" "$BASE/verifier.sh"
+install -m 0700 "$ICI/revenir.sh" "$BASE/revenir.sh"
 chmod 0700 "$BASE/appairer.sh"
 vert "Le relais tourne."
+case "$OUVERT" in
+    oui)
+        echo
+        "$BASE/bin/declined-relay" --config "$BASE/config.toml" public on
+        ;;
+    non)
+        # D'abord fermer, puis arrêter leur Tor. L'adresse et ses clés restent : rouvrir rend la même.
+        "$BASE/bin/declined-relay" --config "$BASE/config.toml" public off >/dev/null
+        systemctl --user disable --now declined-tor-public.service >/dev/null 2>&1 || true
+        echo "Fermé aux inconnus. Rien ne change pour tes amis."
+        ;;
+esac
 
 MOI="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<NF;i++) if ($i=="src") {print $(i+1); exit}}')"
 echo; echo "Ce qu'il te reste à faire :"

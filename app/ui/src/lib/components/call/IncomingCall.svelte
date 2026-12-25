@@ -5,6 +5,7 @@
   import { call } from "../../call/call.svelte";
   import { pushLayer } from "../../state/layers";
   import { tooltip } from "../../actions/tooltip";
+  import { vp } from "../../state/viewport.svelte";
   import { Phone, Video, X } from "../../icons";
   import Avatar from "../ui/Avatar.svelte";
 
@@ -16,7 +17,7 @@
 </script>
 
 <div class="card" role="alertdialog" aria-labelledby="inc-t" aria-describedby="inc-s">
-  <Avatar src={core.avatarUrl(fromUserId)} decor={styleOf(fromUserId)} size={80} alt="" />
+  <Avatar src={core.avatarUrl(fromUserId)} decor={styleOf(fromUserId)} size={vp.mobile ? 120 : 80} alt="" />
   <h2 id="inc-t" class="ellipsis">{group && dm ? core.dmTitle(dm) : from}</h2>
   <p id="inc-s">{group ? `${from} t'appelle` : "Appel entrant"}</p>
   <div class="acts">
@@ -27,6 +28,39 @@
 </div>
 
 <style>
+  /* Téléphone : tout l'écran, deux grands boutons en bas. */
+  :global([data-mobile]) .card {
+    inset: 0;
+    width: auto;
+    margin: 0;
+    padding: calc(var(--safe-t) + 18vh) 24px calc(var(--safe-b) + 56px);
+    border: 0;
+    border-radius: 0;
+    background: var(--wash, none) var(--bg-app);
+  }
+  :global([data-mobile]) h2 {
+    font-size: var(--fs-24);
+    line-height: calc(30px * var(--font-scale));
+  }
+  :global([data-mobile]) p {
+    font-size: var(--fs-16);
+  }
+  :global([data-mobile]) .acts {
+    justify-content: space-between;
+    width: 100%;
+    max-width: 320px;
+    margin-top: auto;
+  }
+  :global([data-mobile]) .acts button {
+    width: 72px;
+    height: 72px;
+  }
+  :global([data-mobile]) .no :global(svg),
+  :global([data-mobile]) .cam :global(svg),
+  :global([data-mobile]) .yes :global(svg) {
+    width: 30px;
+    height: 30px;
+  }
   .card {
     position: fixed;
     left: 50%;

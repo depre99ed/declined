@@ -16,6 +16,7 @@ use tokio::sync::broadcast;
 use crate::channel_log::{MsgOpKind, PollSpec, VoiceMeta};
 use crate::engine::capsules::CapsuleBackup;
 use crate::engine::forum::ForumTagInput;
+use crate::engine::own::{AccountBackup, Erase};
 use crate::engine::privacy::Backup;
 use crate::engine::state::*;
 use crate::engine::view::asset_ref;
@@ -43,8 +44,9 @@ pub struct App {
     pub(crate) build: BuildProof,
     kdf: KdfParams,
     events: broadcast::Sender<CoreEvent>,
-    engine: RwLock<Option<Arc<Engine>>>,
-    vault: Mutex<Option<Arc<Vault>>>,
+    /// Partagés avec la tâche qui efface tout quand un autre de mes appareils l'ordonne.
+    engine: Arc<RwLock<Option<Arc<Engine>>>>,
+    vault: Arc<Mutex<Option<Arc<Vault>>>>,
     /// Une seule ouverture, création ou restauration à la fois.
     gate: Arc<tokio::sync::Mutex<()>>,
     recorders: Mutex<Vec<String>>,
@@ -52,9 +54,9 @@ pub struct App {
     /// Clés USB branchées, suivies par la coque.
     drives: Mutex<Vec<Drive>>,
     /// Clé USB qui a ouvert le coffre : la retirer verrouille.
-    usb: Mutex<Option<Secret<32>>>,
+    usb: Arc<Mutex<Option<Secret<32>>>>,
     /// Réglages utiles avant déverrouillage (thème, raccourci de panique) : rien de personnel.
-    prefs: Mutex<Value>,
+    pub(crate) prefs: Arc<Mutex<Value>>,
     tor: Mutex<Option<String>>,
     /// Fichiers que l'utilisateur a désignés (la coque active le contrôle).
     pub paths: Arc<Paths>,
@@ -66,12 +68,19 @@ pub struct App {
     /// sans effet plutôt que de couper toute connexion.
     pub can_hide_tor: AtomicBool,
     pub sealer: Mutex<Option<Sealer>>,
-    pub(crate) personas: RwLock<Vec<Arc<Persona>>>,
+    pub(crate) personas: Arc<RwLock<Vec<Arc<Persona>>>>,
     pub(crate) persona_gate: tokio::sync::Mutex<()>,
     /// Événements des identités séparées, déjà traduits.
     pub(crate) raw: broadcast::Sender<Value>,
     /// Destinataire des sons et images reçus.
     sink: Mutex<Option<MediaSink>>,
+    /// Téléphone : l'écran de l'appli est verrouillé, le cœur continue de recevoir (voir `phone.rs`).
+    pub(crate) veiled: AtomicBool,
+    /// La fenêtre est réellement exclue des captures. La coque le dit après l'avoir vérifié.
+    pub capture_protected: AtomicBool,
+    /// Ce que montre un appareil qui rejoint un compte, et de quoi l'arrêter.
+    joining: Mutex<Option<LinkState>>,
+    stop_join: tokio::sync::Notify,
 }
 
 const HEADER: &str = "vault.header";
@@ -94,6 +103,7 @@ fn ok<T: serde::Serialize>(v: T) -> Res<Value> {
     Ok(serde_json::to_value(v)?)
 }
 
+const MAIN_ONLY: &str = "Ajoute des amis et rejoins des serveurs depuis ton appareil principal : c'est lui que tes amis vérifient avec les mots.";
 const DONE: Res<Value> = Ok(Value::Null);
 
 impl App {
@@ -117,24 +127,28 @@ impl App {
             build,
             kdf,
             events,
-            engine: RwLock::new(None),
-            vault: Mutex::new(None),
+            engine: Arc::default(),
+            vault: Arc::default(),
             gate: Arc::default(),
             recorders: Mutex::default(),
             remotes: Mutex::default(),
             drives: Mutex::default(),
-            usb: Mutex::new(None),
-            prefs: Mutex::new(prefs),
+            usb: Arc::default(),
+            prefs: Arc::new(Mutex::new(prefs)),
             tor: Mutex::new(None),
             paths: Arc::default(),
             panicking: AtomicBool::new(false),
             closing: Arc::default(),
             can_hide_tor: AtomicBool::new(false),
             sealer: Mutex::new(None),
-            personas: RwLock::default(),
+            personas: Arc::default(),
             persona_gate: tokio::sync::Mutex::new(()),
             raw: broadcast::channel(4096).0,
             sink: Mutex::new(None),
+            veiled: AtomicBool::new(false),
+            capture_protected: AtomicBool::new(cfg!(windows)),
+            joining: Mutex::new(None),
+            stop_join: tokio::sync::Notify::new(),
         })
     }
 
@@ -167,7 +181,7 @@ impl App {
         self.engine.read().unwrap().clone().ok_or("locked".into())
     }
 
-    fn phase(&self) -> AppPhase {
+    pub(crate) fn phase(&self) -> AppPhase {
         if self.engine.read().unwrap().is_some() {
             AppPhase::Unlocked
         } else if self.data().join(HEADER).exists() {
@@ -177,8 +191,8 @@ impl App {
         }
     }
 
-    fn emit_phase(&self) {
-        let _ = self.events.send(CoreEvent::AppPhase { phase: self.phase() });
+    pub(crate) fn emit_phase(&self) {
+        let _ = self.events.send(CoreEvent::AppPhase { phase: self.shown_phase() });
     }
 
     pub fn panic_hotkey(&self) -> String {
@@ -285,13 +299,13 @@ impl App {
         let official = declined_crypto::release::embedded_public_key().is_some() && crate::engine::check_build(&self.build);
         let needs = self.header().is_ok_and(|h| h.needs_key);
         let usb_key = if !needs { "none" } else if guard::right_usb_key(&self.data(), &self.drives.lock().unwrap()) { "present" } else { "missing" };
-        let retry_at = Some(Attempts::load(&guard::attempts_path(&self.data())).retry_at).filter(|t| *t > now_ms() && self.phase() == AppPhase::Locked);
-        AppState { phase: self.phase(), version: self.version.clone(), official, usb_key: usb_key.into(), asks_password: !self.data().join(OPEN_KEY).exists(), retry_at }
+        let retry_at = Some(Attempts::load(&guard::attempts_path(&self.data())).retry_at).filter(|t| *t > now_ms() && self.shown_phase() == AppPhase::Locked);
+        AppState { phase: self.shown_phase(), version: self.version.clone(), official, usb_key: usb_key.into(), asks_password: !self.data().join(OPEN_KEY).exists(), retry_at }
     }
 
     fn security(&self, st: &State) -> SecurityStatus {
         SecurityStatus {
-            capture_protection: cfg!(windows),
+            capture_protection: self.capture_protected.load(Ordering::Relaxed),
             recording_software: self.recorders.lock().unwrap().clone(),
             official: st.official,
             fingerprint: st.fingerprint().to_string(),
@@ -333,8 +347,99 @@ impl App {
         *self.vault.lock().unwrap() = Some(vault.clone());
         *self.engine.write().unwrap() = Some(eng.clone());
         self.open_personas(&eng, &vault).await?;
+        self.watch_erase(&eng).await;
         self.emit_phase();
         Ok(())
+    }
+
+    /// Appareil retiré, ou panique depuis un autre de mes appareils : tout disparaît d'ici, sans rien demander.
+    /// Sur une tâche à part : elle doit aller au bout même si plus personne n'attend.
+    async fn watch_erase(&self, eng: &Arc<Engine>) {
+        let erased = eng.st.lock().await.erased.clone();
+        let (weak, data, dir, events) = (Arc::downgrade(eng), self.data(), self.dir.clone(), self.events.clone());
+        let (engine, vault, usb, prefs, personas) = (self.engine.clone(), self.vault.clone(), self.usb.clone(), self.prefs.clone(), self.personas.clone());
+        tokio::spawn(async move {
+            let why = loop {
+                // Le moteur s'arrête (verrouillage) : cette tâche aussi.
+                if tokio::time::timeout(std::time::Duration::from_secs(5), erased.notified()).await.is_err() && weak.strong_count() == 0 {
+                    return;
+                }
+                let Some(e) = weak.upgrade() else { return };
+                let why = e.st.lock().await.erase;
+                if let Some(why) = why {
+                    break (e, why);
+                }
+            };
+            let (e, why) = why;
+            // Laisse partir l'accusé : l'autre saura que c'est fait.
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            *vault.lock().unwrap() = None;
+            *usb.lock().unwrap() = None;
+            let mine = engine.write().unwrap().take_if(|x| Arc::ptr_eq(x, &e)).is_some();
+            if !mine {
+                return; // déjà verrouillé ou effacé ; au prochain déverrouillage, l'ordre reviendra
+            }
+            // La clé de tout le reste d'abord.
+            let header = data.join(HEADER);
+            let _ = tokio::task::spawn_blocking(move || {
+                let gone = header.with_extension("gone");
+                std::fs::rename(&header, &gone).and_then(|_| crate::store::overwrite_then_remove(&gone))
+            })
+            .await;
+            let apart = std::mem::take(&mut *personas.write().unwrap());
+            for p in apart {
+                let _ = p.engine.clone().panic().await;
+            }
+            let r = if why == Erase::Panic { e.clone().panic().await } else { e.erase_here().await };
+            if let Err(x) = r {
+                tracing::error!("effacement : {x}");
+            }
+            let _ = std::fs::remove_file(dir.join("prefs.json"));
+            *prefs.lock().unwrap() = json!({});
+            let _ = events.send(CoreEvent::AppPhase { phase: AppPhase::NoVault });
+        });
+    }
+
+    // ------------------------------------------------------------ rejoindre un compte existant
+
+    fn show_join(&self, s: Option<LinkState>) {
+        *self.joining.lock().unwrap() = s.clone();
+        let _ = self.events.send(CoreEvent::DeviceLink { link: s });
+    }
+
+    /// Cet appareil devient un appareil ajouté du compte montré par le code. Rien n'est écrit avant d'avoir
+    /// tout reçu ; si le coffre ne peut pas être créé, l'appareil principal annule de son côté.
+    /// Rejoindre ce compte demande Tor (voir `engine::link::needs_tor`).
+    pub fn join_needs_tor(&self, code: &str) -> bool {
+        crate::engine::link::needs_tor(code)
+    }
+
+    async fn join_account(&self, code: String, name: String, password: String) -> Res<()> {
+        Self::check_password(&password)?;
+        if self.phase() != AppPhase::NoVault {
+            return Err("Une identité existe déjà sur cet appareil.".into());
+        }
+        let tor = self.tor.lock().unwrap().clone();
+        let tor = if self.wants_tor() { tor.or_else(|| Some("http://127.0.0.1:9".into())) } else { tor.filter(|_| crate::engine::link::needs_tor(&code)) };
+        let r = async {
+            let (joined, thanks) = tokio::select! {
+                r = crate::engine::link::join(&code, &name, tor, |s| self.show_join(Some(s))) => r?,
+                _ = self.stop_join.notified() => return Err("annulé".into()),
+            };
+            self.create(password, Origin::Linked(Box::new(joined))).await?;
+            if let Err(x) = thanks.say().await {
+                // Il a peut-être tout reçu, peut-être pas. Lui seul le sait : s'il a annulé, il ordonnera à
+                // cet appareil de s'effacer dès qu'ils se parleront.
+                tracing::warn!("fin de l'ajout : {x}");
+            }
+            Ok(())
+        }
+        .await;
+        match &r {
+            Ok(()) => self.show_join(None),
+            Err(Fail(x)) => self.show_join(Some(LinkState { phase: "failed".into(), name: String::new(), words: Vec::new(), progress: 0.0, error: Some(x.clone()) })),
+        }
+        r
     }
 
     fn not_panicking(&self) -> Res<()> {
@@ -368,6 +473,14 @@ impl App {
     }
 
     async fn unlock(&self, password: String) -> Res<()> {
+        if self.is_veiled() {
+            if self.lift_veil(&password).await? {
+                return Ok(());
+            }
+            // Mauvais mot de passe : verrouillage complet, puis le chemin ordinaire et ses protections
+            // (essais comptés, mot de passe de contrainte).
+            self.lock().await?;
+        }
         let _g = self.gate.lock().await;
         match self.phase() {
             AppPhase::Unlocked => return Ok(()),
@@ -409,8 +522,8 @@ impl App {
     // ------------------------------------------------------------ ouverture sans mot de passe
 
     fn seal(&self, on: bool, b: &[u8]) -> Res<Vec<u8>> {
-        let f = self.sealer.lock().unwrap().clone().ok_or(Fail::from("Indisponible sur ce PC."))?;
-        f(on, b).ok_or("Windows a refusé de protéger la clé.".into())
+        let f = self.sealer.lock().unwrap().clone().ok_or(Fail::from("Indisponible sur cet appareil."))?;
+        f(on, b).ok_or(if cfg!(windows) { "Windows a refusé de protéger la clé." } else { "Le téléphone n'a pas ouvert la clé." }.into())
     }
 
     fn save_open_key(&self, s: &Stretched) -> Res<()> {
@@ -427,7 +540,7 @@ impl App {
     /// Au lancement, si le mot de passe n'est plus demandé. Une clé USB demandée le reste.
     async fn auto_unlock(&self) -> Res<()> {
         let _g = self.gate.lock().await;
-        if self.phase() != AppPhase::Locked {
+        if self.shown_phase() != AppPhase::Locked {
             return Ok(());
         }
         let raw = std::fs::read(self.data().join(OPEN_KEY)).map_err(|_| Fail::from("wrong_password"))?;
@@ -437,6 +550,10 @@ impl App {
         std::hint::black_box(&plain);
         let s = s?;
         match self.try_open(&s) {
+            Ok(_) if self.is_veiled() => {
+                self.unveil();
+                Ok(())
+            }
             Ok((vault, key)) => {
                 *self.usb.lock().unwrap() = key;
                 self.launch(Arc::new(vault), Origin::Existing, None).await
@@ -450,13 +567,13 @@ impl App {
         }
     }
 
-    async fn stretch(&self, password: String) -> Res<Stretched> {
+    pub(crate) async fn stretch(&self, password: String) -> Res<Stretched> {
         let header = self.header()?;
         Ok(tokio::task::spawn_blocking(move || header.stretch(&password)).await.map_err(|e| Fail(e.to_string()))??)
     }
 
     /// Ouvre avec le mot de passe et, si le coffre la demande, une des clés USB branchées (rendue).
-    fn try_open(&self, s: &Stretched) -> Res<(Vault, Option<Secret<32>>)> {
+    pub(crate) fn try_open(&self, s: &Stretched) -> Res<(Vault, Option<Secret<32>>)> {
         let header = self.header()?;
         if !header.needs_key {
             return Vault::unlock_with(&header, s, None).map(|v| (v, None)).map_err(|_| "wrong_password".into());
@@ -557,6 +674,7 @@ impl App {
     pub async fn lock(&self) -> Res<()> {
         let g = self.gate.clone().lock_owned().await;
         let eng = self.engine.write().unwrap().take();
+        self.veiled.store(false, Ordering::SeqCst);
         *self.closing.lock().unwrap() = eng.clone();
         *self.vault.lock().unwrap() = None;
         *self.usb.lock().unwrap() = None;
@@ -584,6 +702,7 @@ impl App {
     /// autres : sans mot de passe, il n'y a pas de clé pour signer l'ordre).
     pub async fn panic(&self) -> Res<()> {
         self.panicking.store(true, Ordering::SeqCst);
+        self.veiled.store(false, Ordering::SeqCst);
         let eng = self.engine.write().unwrap().take().or_else(|| self.closing.lock().unwrap().take());
         *self.vault.lock().unwrap() = None;
         // La clé de tout le reste d'abord : si le PC est débranché l'instant d'après, plus rien ne se lit.
@@ -628,12 +747,15 @@ impl App {
     }
 
     fn remember_prefs(&self, s: &Settings) {
-        let v = json!({ "theme": s.theme, "fontScale": s.font_scale, "panicHotkey": s.panic_hotkey, "torEnabled": s.tor_enabled, "hideTor": s.hide_tor, "relayCalls": s.relay_calls, "autoUpdate": s.auto_update, "lockWithWindows": s.lock_with_windows, "wipeAfterErrors": s.wipe_after_errors, "background": s.close_to_tray && !s.ghost_mode, "autostart": s.autostart, "ghost": s.ghost_mode });
+        let v = json!({ "theme": s.theme, "fontScale": s.font_scale, "panicHotkey": s.panic_hotkey, "torEnabled": s.tor_enabled, "hideTor": s.hide_tor, "relayCalls": s.relay_calls, "autoUpdate": s.auto_update, "lockWithWindows": s.lock_with_windows, "wipeAfterErrors": s.wipe_after_errors, "background": s.close_to_tray && !s.ghost_mode, "autostart": s.autostart, "ghost": s.ghost_mode, "autoLockMinutes": s.auto_lock_minutes });
         *self.prefs.lock().unwrap() = v.clone();
         let _ = std::fs::write(self.dir.join("prefs.json"), v.to_string());
     }
 
     pub fn read_blob(&self, path: &str, range: Option<&str>) -> Res<BlobStream> {
+        if self.is_veiled() {
+            return Err("locked".into());
+        }
         let mut last = Err("locked".into());
         for e in self.engines() {
             last = e.read_blob(path, range);
@@ -673,7 +795,7 @@ impl App {
                 let new: String = get(&a, "newPassword")?;
                 Self::check_password(&new)?;
                 self.paths.check(Path::new(&path))?;
-                let raw = std::fs::read(path).map_err(|_| Fail::from("Fichier illisible."))?;
+                let raw = crate::disk::read(Path::new(&path)).map_err(|_| Fail::from("Fichier illisible."))?;
                 let plain = tokio::task::spawn_blocking(move || backup::import(&raw, &bp)).await.map_err(|e| Fail(e.to_string()))?.map_err(|_| Fail::from("wrong_password"))?;
                 let (mut b, rest): (Backup, &[u8]) = postcard::take_from_bytes(&plain).map_err(|_| Fail::from("Ce fichier de secours vient d'une version trop différente."))?;
                 // À la suite depuis la 1.0.4 : absents d'un fichier plus ancien.
@@ -683,7 +805,9 @@ impl App {
                 // Puis, depuis la 1.0.6, les capsules : le compte principal, puis chaque identité.
                 let (capsules, rest): (Vec<Vec<CapsuleBackup>>, &[u8]) = postcard::take_from_bytes(rest).unwrap_or((Vec::new(), &[]));
                 // Puis mes autocollants.
-                let stickers: Vec<(String, crate::engine::stickers::MySticker)> = postcard::from_bytes(rest).unwrap_or_default();
+                let (stickers, rest): (Vec<(String, crate::engine::stickers::MySticker)>, &[u8]) = postcard::take_from_bytes(rest).unwrap_or((Vec::new(), &[]));
+                // Puis, depuis la 1.1.0, la racine du compte, s'il a (ou a eu) plusieurs appareils.
+                let account: Option<AccountBackup> = postcard::from_bytes(rest).unwrap_or_default();
                 let personas = std::mem::take(&mut b.personas);
                 self.create(new, Origin::Backup(Box::new(b))).await?;
                 self.restore_personas(personas).await?;
@@ -711,14 +835,31 @@ impl App {
                         st.my_extra = extra;
                         st.refresh_card()?;
                     }
+                    if let Some(a) = account {
+                        st.restore_account(a)?;
+                    }
                 }
                 return ok(self.engine()?.st.lock().await.view_me());
+            }
+            "joinAccount" => {
+                self.join_account(get(&a, "code")?, get(&a, "deviceName")?, get(&a, "password")?).await?;
+                return ok(self.engine()?.st.lock().await.view_me());
+            }
+            "cancelJoin" => {
+                self.stop_join.notify_waiters();
+                self.show_join(None);
+                return DONE;
+            }
+            "getDeviceLink" => {
+                let mine = self.engine().ok().and_then(|e| e.link_view());
+                return ok(mine.or_else(|| self.joining.lock().unwrap().clone()));
             }
             "unlock" => return self.unlock(get(&a, "password")?).await.map(|_| Value::Null),
             "autoUnlock" => return self.auto_unlock().await.map(|_| Value::Null),
             "lock" => return self.lock().await.map(|_| Value::Null),
             "panic" => return self.panic().await.map(|_| Value::Null),
-            "getSettings" if self.engine().is_err() => {
+            "softLock" => return self.soft_lock().await.map(|_| Value::Null),
+            "getSettings" if self.engine().is_err() || self.is_veiled() => {
                 // De quoi afficher l'écran de verrouillage au bon thème.
                 let mut v = serde_json::to_value(Settings::default())?;
                 if let (Some(o), Some(p)) = (v.as_object_mut(), self.prefs.lock().unwrap().as_object()) {
@@ -727,6 +868,9 @@ impl App {
                 return Ok(v);
             }
             _ => {}
+        }
+        if self.is_veiled() {
+            return Err("locked".into());
         }
         let e = self.engine()?;
         let mut a = a;
@@ -839,7 +983,11 @@ impl App {
                 }
                 return DONE;
             }
-            "applyPreset" => return ok(self.update_settings(&e, guard::preset(&get::<String>(&a, "preset")?)?, None).await?),
+            "applyPreset" => {
+                let voice = e.st.lock().await.settings.voice_change.clone();
+                let patch = guard::preset_over(&get::<String>(&a, "preset")?, &voice)?;
+                return ok(self.update_settings(&e, patch, None).await?);
+            }
             "setGhostMode" => {
                 let on: bool = get(&a, "on")?;
                 let now = serde_json::to_value(&e.st.lock().await.settings)?;
@@ -851,14 +999,33 @@ impl App {
                     // Les réglages d'avant reviendront tels quels.
                     let before: serde_json::Map<String, Value> = ghost.as_object().into_iter().flatten().map(|(k, _)| (k.clone(), now[k].clone())).collect();
                     e.st.lock().await.store.put("before_ghost", &Value::Object(before).to_string())?;
-                    ghost
+                    guard::preset_over("ghost", now["voiceChange"].as_str().unwrap_or("off"))?
                 } else {
                     let before = e.st.lock().await.store.get::<String>("before_ghost")?;
                     before.and_then(|b| serde_json::from_str(&b).ok()).map_or_else(|| guard::preset("balanced"), Ok)?
                 };
                 return ok(self.update_settings(&e, patch, Some(on)).await?);
             }
+            // ---- mes appareils
+            "startDeviceLink" => {
+                self.check(get(&a, "password")?).await?;
+                return ok(e.start_link().await?);
+            }
+            "confirmDeviceLink" => return e.decide_link(get(&a, "accept")?).map(|_| Value::Null),
+            "cancelDeviceLink" => {
+                e.cancel_link().await;
+                return DONE;
+            }
+            // Cet appareil quitte le compte : il prévient l'appareil principal, puis efface tout ici.
+            "leaveAccount" => {
+                self.check(get(&a, "password")?).await?;
+                e.leave_account().await?;
+                return DONE;
+            }
             "exportBackup" => {
+                if !e.st.lock().await.is_main() {
+                    return Err("Le fichier de secours se crée sur ton appareil principal : lui seul a la clé qui autorise les autres.".into());
+                }
                 let (path, pw): (String, String) = (get(&a, "path")?, get(&a, "backupPassword")?);
                 Self::check_password(&pw)?;
                 self.paths.check(Path::new(&path))?;
@@ -888,13 +1055,15 @@ impl App {
                     plain.extend(postcard::to_allocvec(&Personal { sounds: st.my_sounds()?, extra: st.my_extra.clone() })?);
                     plain.extend(postcard::to_allocvec(&capsules)?);
                     plain.extend(postcard::to_allocvec(&st.my_stickers()?)?);
+                    plain.extend(postcard::to_allocvec(&st.export_account())?);
                     if left_out {
                         st.toast("warning", "Des fichiers de capsules trop gros ne sont pas dans le fichier de secours.");
                     }
                 }
                 let kdf = self.kdf;
                 let sealed = tokio::task::spawn_blocking(move || backup::export_with_params(&plain, &pw, kdf)).await.map_err(|e| Fail(e.to_string()))??;
-                write_atomic(Path::new(&path), &sealed)?;
+                let to = Path::new(&path);
+                if crate::disk::is_lent(to) { crate::disk::write_lent(to, &sealed)? } else { write_atomic(to, &sealed)? }
                 let mut st = e.st.lock().await;
                 st.last_backup = Some(now_ms());
                 st.store.put("last_backup", &now_ms())?;
@@ -916,6 +1085,7 @@ impl App {
                 let needs_tor = e.tor_proxy.is_none() && !i.relays.is_empty() && i.relays.iter().all(tor_only);
                 return Ok(json!({ "kind": if friend { "friend" } else { "server" }, "needsTor": needs_tor }));
             }
+            "previewInvite" | "sendFriendRequest" | "joinServer" if !e.st.lock().await.is_main() => return Err(MAIN_ONLY.into()),
             "previewInvite" => return ok(e.preview_invite(&get::<String>(&a, "code")?).await?),
             "sendFriendRequest" => {
                 confirmed(&a)?;
@@ -1056,6 +1226,12 @@ impl App {
             "addRelay" => return ok(e.add_relay(&get::<String>(&a, "ticket")?, &get::<String>(&a, "label").unwrap_or_default()).await?),
             "removeRelay" => return e.remove_relay(&get::<String>(&a, "url")?).await.map(|_| Value::Null),
             "testRelay" => return Ok(e.test_relay(&get::<String>(&a, "url")?).await),
+            "getCommunityRelay" => {
+                if a["retry"] == true {
+                    e.community_again();
+                }
+                return ok(e.community_view().await);
+            }
             "getConnectionState" => return ok(e.connection_state()),
             "getDiagnostics" => return Ok(e.diagnostics().await),
             "getDefaultSettings" => return ok(Settings::default()),
@@ -1303,9 +1479,7 @@ impl App {
             s.lease_days = s.lease_days.clamp(1, 3650);
             s.decoy_level = s.decoy_level.clamp(1, 5);
             s.my_messages_expire = s.my_messages_expire.filter(|t| *t > 0).map(|t| t.clamp(60, 365 * 86_400));
-            if !matches!(s.voice_change.as_str(), "off" | "low" | "high" | "neutral") {
-                s.voice_change = "off".into();
-            }
+            s.voice_change = guard::voice_mode(&s.voice_change).into();
             s.auto_lock_minutes = s.auto_lock_minutes.min(24 * 60);
             s.font_scale = s.font_scale.clamp(0.75, 1.75);
             s.input_volume = s.input_volume.clamp(0.0, 2.0);
@@ -1361,26 +1535,31 @@ impl App {
         };
         self.remember_prefs(&s);
         if net_changed {
-            // Le réseau redémarre entièrement : aucune connexion d'avant ne doit survivre.
-            let _g = self.gate.lock().await;
-            let vault = self.vault()?;
-            let old = self.engine.write().unwrap().take();
-            *self.closing.lock().unwrap() = old.clone();
-            let personas = std::mem::take(&mut *self.personas.write().unwrap());
-            let all = old.into_iter().chain(personas.iter().map(|p| p.engine.clone())).collect();
-            drop(personas);
-            let nets = shut(None, all).await;
-            *self.closing.lock().unwrap() = None;
-            nets.join_all().await;
-            if let Err(x) = self.launch(vault, Origin::Existing, None).await {
-                // Plus de moteur : l'appli est verrouillée, et l'écran doit le dire.
-                *self.vault.lock().unwrap() = None;
-                *self.usb.lock().unwrap() = None;
-                self.emit_phase();
-                return Err(x);
-            }
+            self.relaunch().await?;
         }
         Ok(s)
+    }
+
+    /// Le réseau redémarre entièrement : aucune connexion d'avant ne doit survivre.
+    pub async fn relaunch(&self) -> Res<()> {
+        let _g = self.gate.lock().await;
+        let vault = self.vault()?;
+        let old = self.engine.write().unwrap().take();
+        *self.closing.lock().unwrap() = old.clone();
+        let personas = std::mem::take(&mut *self.personas.write().unwrap());
+        let all = old.into_iter().chain(personas.iter().map(|p| p.engine.clone())).collect();
+        drop(personas);
+        let nets = shut(None, all).await;
+        *self.closing.lock().unwrap() = None;
+        nets.join_all().await;
+        if let Err(x) = self.launch(vault, Origin::Existing, None).await {
+            // Plus de moteur : l'appli est verrouillée, et l'écran doit le dire.
+            *self.vault.lock().unwrap() = None;
+            *self.usb.lock().unwrap() = None;
+            self.emit_phase();
+            return Err(x);
+        }
+        Ok(())
     }
 
     /// Tout ce qui se règle dans l'état, sans attendre.
@@ -1408,6 +1587,16 @@ impl App {
                 DONE
             }
             "getSecurityStatus" => ok(self.security(st)),
+            "listDevices" => ok(st.view_devices()),
+            "renameDevice" => {
+                st.rename_device(&s("name")?)?;
+                DONE
+            }
+            "removeDevice" => {
+                let id = hex::decode(s("deviceId")?).ok().and_then(|b| b.try_into().ok()).ok_or(Fail::from("appareil inconnu"))?;
+                st.remove_device(&id, true)?;
+                DONE
+            }
             // ---- mes autocollants
             "listMyStickers" => ok(st.view_my_stickers()?),
             "renameMySticker" => {
@@ -1468,6 +1657,8 @@ impl App {
             // ---- personnes
             "listUsers" => ok(st.contacts.iter().filter(|(_, c)| !c.transient).filter_map(|(u, _)| st.view_user(u)).collect::<Vec<_>>()),
             "getUser" => ok(st.view_user(&s("userId")?).ok_or(Fail::from("personne inconnue"))?),
+            // Les nouvelles relations se nouent sur l'appareil principal : les mots de vérification portent sur lui.
+            "createFriendInvite" | "createServerInvite" if !st.is_main() => Err(MAIN_ONLY.into()),
             "createFriendInvite" => ok(st.create_invite(node, get(a, "maxUses")?, get(a, "expiresInSeconds")?, None)?),
             "listFriendInvites" | "listServerInvites" => {
                 let sid: Option<String> = get(a, "serverId")?;
@@ -1512,7 +1703,7 @@ impl App {
             "blockUser" => {
                 let u = s("userId")?;
                 st.set_rel(&u, Relationship::Blocked);
-                st.purge_outbox(&u);
+                st.forget_queues(&u);
                 let dm = crate::engine::state::dm_id(&st.me, &u);
                 st.drop_capsules(|r| r.space == dm);
                 forget_token(st, &u);
@@ -1525,7 +1716,9 @@ impl App {
                 st.enqueue(&u, &AppPayload::FriendRemove, true, None);
                 st.refused.clear();
                 if st.contacts.get(&u).is_some_and(|c| c.online) {
-                    st.on_connected(&u);
+                    for n in st.contacts.get(&u).map(|c| c.up.iter().copied().collect::<Vec<_>>()).unwrap_or_default() {
+                        st.on_connected(&u, n);
+                    }
                 }
                 DONE
             }
@@ -1547,6 +1740,8 @@ impl App {
                     c.rec.key_changed = false;
                 }
                 st.save_contact(&u);
+                st.repin(&u);
+                st.contact_changed(&u);
                 st.emit_user(&u);
                 DONE
             }
@@ -2087,11 +2282,7 @@ impl App {
             "startDmCall" => ok(st.voice_join(&s("dmId")?, true, get(a, "video")?, tor)?),
             "acceptCall" => ok(st.voice_join(&s("dmId")?, false, false, tor)?),
             "declineCall" => {
-                let id = s("dmId")?;
-                if let Some(u) = st.voice.ringing.remove(&id) {
-                    let scope = st.scope(&id)?;
-                    st.enqueue(&u, &AppPayload::Voice { scope, msg: VoiceMsg::Decline }, false, None);
-                }
+                st.voice_decline(&s("dmId")?)?;
                 DONE
             }
             "leaveVoice" => {
@@ -2147,11 +2338,7 @@ fn confirmed(a: &Value) -> Res<()> {
 
 fn forget_token(st: &mut State, uid: &str) {
     if !st.everyone().iter().any(|u| u == uid) {
-        if let Some(c) = st.contacts.get_mut(uid) {
-            c.rec.my_token = None;
-        }
-        st.save_contact(uid);
-        st.tokens_dirty = true;
+        st.forget_tokens(uid);
     }
 }
 
@@ -2195,8 +2382,8 @@ async fn sound_file(e: &Engine, path: &str) -> Res<Vec<u8>> {
     let (_, src) = e.take_source(path)?;
     tokio::task::spawn_blocking(move || match src {
         Err(b) => Ok(b),
-        Ok(p) if std::fs::metadata(&p)?.len() > 8 << 20 => Err("Ce son est trop lourd.".into()),
-        Ok(p) => Ok(std::fs::read(p)?),
+        Ok(p) if crate::disk::len(&p)? > 8 << 20 => Err("Ce son est trop lourd.".into()),
+        Ok(p) => Ok(crate::disk::read(&p)?),
     })
     .await
     .map_err(|e| Fail(e.to_string()))?

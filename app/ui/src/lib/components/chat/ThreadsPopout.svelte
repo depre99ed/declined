@@ -10,7 +10,7 @@
   import CreateThreadModal from "./CreateThreadModal.svelte";
   import { openThread } from "./messageActions";
 
-  let { channel }: { channel: Channel } = $props();
+  let { channel, onjump, bare = false }: { channel: Channel; /** Téléphone : onglet d'une page, à refermer avant d'ouvrir le fil. */ onjump?: () => void; bare?: boolean } = $props();
   $effect(() => {
     core.loadThreads(channel.id);
   });
@@ -20,7 +20,7 @@
   const canCreate = $derived(core.canIn(channel.id, "CREATE_THREADS"));
 </script>
 
-<div class="threads">
+<div class={["threads", { bare }]}>
   <header>
     <MessagesSquare size={20} />
     <h2>Fils</h2>
@@ -48,6 +48,7 @@
             type="button"
             onclick={() => {
               ui.popout = null;
+              onjump?.();
               openThread(t.id);
             }}
           >
@@ -61,6 +62,39 @@
 </div>
 
 <style>
+  .threads.bare {
+    flex: 1 0 auto;
+    width: 100%;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: none;
+  }
+  .threads.bare header > :global(:not(.btn)) {
+    display: none;
+  }
+  .threads.bare .list {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    overflow: visible;
+  }
+  .threads.bare header {
+    padding: 0 0 12px;
+    border: 0;
+  }
+  .threads.bare header > :global(.btn) {
+    flex: 1;
+    height: 44px;
+  }
+  .threads.bare .row {
+    min-height: 60px;
+    border: 0;
+    border-radius: var(--m-r);
+    background: var(--m-card);
+  }
   .threads {
     width: 480px;
     max-height: 70vh;

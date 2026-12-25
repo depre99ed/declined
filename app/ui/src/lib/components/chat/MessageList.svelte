@@ -8,6 +8,8 @@
   import { core, errorText } from "../../state/core.svelte";
   import { nav } from "../../state/nav.svelte";
   import { ui } from "../../state/ui.svelte";
+  import { vp } from "../../state/viewport.svelte";
+  import { swipeReply } from "../mobile/swipeReply";
   import { dayLabel, sameDay, timeOnly } from "../../util/format";
   import { CircleAlert } from "../../icons";
   import Message from "./Message.svelte";
@@ -264,7 +266,7 @@
   {/if}
 
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div class="scroller scroll" inert={veil.on} bind:this={scroller} onscroll={onScroll} onkeydown={onKey} role="log" aria-live="polite" aria-label="Messages">
+  <div class="scroller scroll" inert={veil.on} use:swipeReply={(id) => { const m = messages.find((x) => x.id === id); if (!m || m.kind !== "default" || m.once || ctx.starter || !ctx.can("SEND_MESSAGES")) return; ctx.replyTo = m; ctx.composer?.focus(); }} bind:this={scroller} onscroll={onScroll} onkeydown={onKey} role="log" aria-live="polite" aria-label="Messages">
     {#if !chan?.loaded && !chan?.error}
       <div class="skeleton" aria-busy="true" aria-label="Chargement des messages">
         {#each Array(6) as _, i (i)}
@@ -342,6 +344,38 @@
     flex-direction: column;
     justify-content: flex-end;
     min-height: 100%;
+  }
+  :global([data-mobile]) .spacer {
+    height: 32px;
+  }
+  :global([data-mobile]) .divider,
+  :global([data-mobile]) .unread-divider {
+    margin-inline: 12px;
+  }
+  :global([data-mobile]) .newbar {
+    left: 0;
+    right: 0;
+    height: 36px;
+    border-radius: 0;
+  }
+  :global([data-mobile]) .nb-main,
+  :global([data-mobile]) .nb-read {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :global([data-mobile]) .nb-read {
+    flex: none;
+  }
+  :global([data-mobile]) .present {
+    left: 16px;
+    right: 16px;
+    bottom: 8px;
+    height: 44px;
+    border-radius: var(--m-r);
+  }
+  :global([data-mobile]) .present button {
+    height: 100%;
   }
   .older {
     height: 48px;

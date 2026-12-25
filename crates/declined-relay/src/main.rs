@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use declined_relay::common::PairingTicket;
+use declined_relay::common::{PairingTicket, PublicRelay};
 use declined_relay::server::{self, Clock, Config, SystemClock, service};
 use clap::{Parser, Subcommand};
 
@@ -36,6 +36,11 @@ enum Cmd {
     },
     /// Affiche un résumé (nombre de boîtes, place utilisée...). Ne modifie rien.
     Status,
+    /// Relais ouvert aux inconnus, par Tor seulement : l'ouvrir, le refermer, voir où il en est (sans redémarrer).
+    Public {
+        #[arg(value_enum, default_value = "status")]
+        quoi: PublicCmd,
+    },
     /// Affiche l'identifiant iroh du service boîte aux lettres.
     NodeId,
     /// Vérifie que le relais répond (utilisé par Docker / systemd).
@@ -66,6 +71,45 @@ enum Cmd {
     },
     /// Affiche un fichier de configuration d'exemple commenté.
     ExampleConfig,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug)]
+enum PublicCmd {
+    On,
+    Off,
+    Status,
+}
+
+const PUBLIC_REFUSED: &str = "les inconnus ont besoin de leur propre adresse Tor (`onion` et `socket` dans la partie [public] de la configuration). Pour l'installer : ./installer.sh --ouvert-a-tous oui";
+
+fn mio(b: u64) -> String {
+    format!("{:.1} Mio", b as f64 / 1048576.0)
+}
+
+/// Counters of the public service. The running relay writes them every 20 seconds.
+fn public_status(cfg: &Config) {
+    let open = service::public_switch(&cfg.data_dir).unwrap_or(cfg.public.enabled) && cfg.can_be_public();
+    println!("Service public : {}", if open { "OUVERT à tous, par Tor" } else { "fermé" });
+    let p = &cfg.public;
+    let Some(c) = service::public_counters(&cfg.data_dir) else {
+        if open {
+            println!("Pas encore de compteurs : le relais est arrêté, ou vient de s'ouvrir.");
+        }
+        return;
+    };
+    let age = SystemClock.now().saturating_sub(c.at);
+    if open && age > 120 {
+        println!("Attention : compteurs vieux de {} min, le relais est peut-être arrêté.", age / 60);
+    }
+    println!("Boîtes publiques : {} sur {}", c.mailboxes, p.max_mailboxes);
+    println!("Place utilisée : {} sur {} ({} dépôts)", mio(c.bytes), mio(p.disk_mib * 1024 * 1024), c.blobs);
+    println!("Liaisons : {} sur {}, dont {} en train de demander une boîte", c.connections, p.connections, c.waiting_room);
+    println!("Débit : {} Kio/s au plus{}", p.total_kib_per_second, if c.friends_busy { ", ralenti en ce moment pour tes amis" } else { "" });
+    println!("Difficulté : {} (au calme : {})", c.work_bits, p.work_bits);
+    println!("Depuis le démarrage : {} boîtes ouvertes ; refus : {} faute de boîte libre, {} calculs faux, {} faute de place", c.opened, c.refused_full, c.refused_work, c.refused_places);
+    if c.disk_short {
+        println!("Attention : le disque n'a plus que la place promise à tes amis. Les dépôts publics sont refusés.");
+    }
 }
 
 fn load(path: &std::path::Path) -> Config {
@@ -148,9 +192,28 @@ fn main() {
                     s.blob_bytes as f64 / 1048576.0
                 );
                 println!("Codes d'appairage en attente : {}", s.pending_pairings);
+                if service::public_switch(&cfg.data_dir).unwrap_or(cfg.public.enabled) || service::public_counters(&cfg.data_dir).is_some() {
+                    println!("(Dépôts des boîtes publiques compris.)\n");
+                    public_status(&cfg);
+                }
             }
             Err(e) => fail(&format!("lecture impossible : {e}")),
         },
+        Cmd::Public { quoi } => {
+            if let PublicCmd::On | PublicCmd::Off = quoi {
+                let on = matches!(quoi, PublicCmd::On);
+                if on && !cfg.can_be_public() {
+                    fail(PUBLIC_REFUSED);
+                }
+                service::set_public_switch(&cfg.data_dir, on).unwrap_or_else(|e| fail(&format!("écriture impossible : {e}")));
+                println!("{}", if on { "Ouvert à tous. Le relais en marche suit dans les deux secondes." } else { "Fermé. Les inconnus sont déconnectés dans les deux secondes ; leurs messages s'effacent à leur échéance." });
+            }
+            public_status(&cfg);
+            if let (Some(onion), Ok(k)) = (cfg.public.onion.as_ref().filter(|_| cfg.can_be_public()), server::public_secret_key(&cfg)) {
+                println!("Ligne à mettre dans l'appli compilée (DECLINED_COMMUNITY_RELAY) :");
+                println!("{}", PublicRelay { onion: onion.clone(), mailbox_node: k.public() });
+            }
+        }
         Cmd::NodeId => match server::mailbox_secret_key(&cfg) {
             Ok(k) => println!("{}", k.public().to_z32()),
             Err(e) => fail(&format!("clé illisible : {e}")),
@@ -172,23 +235,15 @@ fn fail(msg: &str) -> ! {
     std::process::exit(1);
 }
 
-/// Visitors of the Unix socket, passed on to the relay's own loopback port.
+/// Visitors of the Unix socket. No fixed number of places here: strangers could take them all. The front sorts them,
+/// and shows out the ones who say nothing.
 #[cfg(unix)]
-async fn door(l: tokio::net::UnixListener, to: std::net::SocketAddr) {
-    let slots = Arc::new(tokio::sync::Semaphore::new(512));
+async fn door(l: tokio::net::UnixListener, front: server::public::Front) {
     loop {
-        let Ok(slot) = slots.clone().acquire_owned().await else { return };
-        let Ok((mut from, _)) = l.accept().await else {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            continue;
-        };
-        tokio::spawn(async move {
-            if let Ok(mut relay) = tokio::net::TcpStream::connect(to).await {
-                let _ = relay.set_nodelay(true);
-                let _ = tokio::io::copy_bidirectional(&mut from, &mut relay).await;
-            }
-            drop(slot);
-        });
+        match l.accept().await {
+            Ok((from, _)) => drop(tokio::spawn(front.clone().serve(from))),
+            Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
+        }
     }
 }
 
@@ -233,12 +288,14 @@ fn run(cfg: Config) {
         .init();
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
+        // Disk work: a crowd waits its turn rather than starting threads the service may not have.
+        .max_blocking_threads(32)
         .enable_all()
         .build()
         .unwrap_or_else(|e| fail(&format!("démarrage impossible : {e}")));
     rt.block_on(async move {
         #[cfg(unix)]
-        let (socket, to) = (cfg.onion_socket.clone(), cfg.onion_bind);
+        let (socket, strangers, to) = (cfg.onion_socket.clone(), cfg.public.socket.clone(), cfg.onion_bind);
         #[cfg(unix)]
         let pair = cfg.cert_path.clone().zip(cfg.key_path.clone()).filter(|_| cfg.tls == server::config::TlsMode::Onion);
         let relay = match server::start(cfg, Arc::new(SystemClock), false).await {
@@ -250,9 +307,18 @@ fn run(cfg: Config) {
             let _ = std::fs::remove_file(&p);
             let l = tokio::net::UnixListener::bind(&p)
                 .unwrap_or_else(|e| fail(&format!("prise {} : {e}", p.display())));
-            tokio::spawn(door(l, to));
+            tokio::spawn(door(l, relay.front.clone()));
             if let (Some(pair), Some(dir)) = (pair, p.parent()) {
                 public_door(pair, dir, to);
+            }
+        }
+        #[cfg(unix)]
+        if let (Some(p), Some(side)) = (strangers, &relay.public) {
+            let _ = std::fs::remove_file(&p);
+            match tokio::net::UnixListener::bind(&p) {
+                Ok(l) => drop(tokio::spawn(door(l, side.front.clone()))),
+                // Friends must not lose their relay for this.
+                Err(e) => tracing::error!("prise du public {} : {e}. Personne ne peut entrer par là.", p.display()),
             }
         }
         let ctrl_c = tokio::signal::ctrl_c();

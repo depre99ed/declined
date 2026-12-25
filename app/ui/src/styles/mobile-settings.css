@@ -1,0 +1,477 @@
+/*
+  Pages de réglages sur téléphone (compte, serveur, salon). Les composants gardent leur mise en page du PC ;
+  ici, seulement ce qui change sous [data-mobile] : une colonne, cartes, boutons pleine largeur.
+*/
+[data-mobile] .m-settings {
+  overflow-wrap: break-word;
+}
+/* Le titre est déjà dans la barre du haut. */
+[data-mobile] .m-settings .head {
+  margin-bottom: 16px;
+}
+[data-mobile] .m-settings .head h1 {
+  display: none;
+}
+[data-mobile] .m-settings .head:not(:has(p)) {
+  display: none;
+}
+[data-mobile] .m-settings .head p {
+  margin: 0;
+  color: var(--interactive-normal);
+}
+[data-mobile] .m-settings .sep {
+  height: 0;
+  margin: 12px 0;
+}
+[data-mobile] .m-settings .btn.lg {
+  height: 40px;
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+[data-mobile] .m-settings > .btn.lg,
+[data-mobile] .m-settings > .zone > .btn.lg {
+  width: 100%;
+}
+/* Déposer un fichier n'a pas de sens au doigt. */
+[data-mobile] .m-settings[data-page="emojis"] .tip {
+  display: none;
+}
+
+/* Champs */
+[data-mobile] .field > .label,
+[data-mobile] .m-settings .l:where(div, span):not(.m-row .l) {
+  font-size: var(--fs-14);
+  font-weight: 500;
+  color: var(--interactive-normal);
+}
+[data-mobile] .field > .box {
+  background: transparent;
+  border-color: var(--line-input);
+}
+[data-mobile] .field > .box:focus-within {
+  border-color: var(--accent);
+}
+[data-mobile] .field > .box.md,
+[data-mobile] .field > .box.lg {
+  height: 48px;
+  padding: 0 16px;
+  border-radius: var(--m-r);
+}
+[data-mobile] .field > .box.sm {
+  height: 40px;
+}
+[data-mobile] .select {
+  height: 48px;
+  padding: 0 12px 0 16px;
+  border-color: var(--line-input);
+  border-radius: var(--m-r);
+  background: transparent;
+}
+
+[data-mobile] .field textarea,
+[data-mobile] .field > .box:has(textarea) {
+  background: transparent;
+  border-radius: var(--m-r);
+}
+
+/* Tableaux : une carte par ligne */
+/* Seulement des en-têtes : les pastilles de thème portent aussi ce nom de classe. */
+[data-mobile] .m-settings [role="table"] .th,
+[data-mobile] .m-settings[data-page="roles"] div.th {
+  display: none;
+}
+[data-mobile] .m-settings [role="table"] {
+  border-radius: var(--m-r);
+  background: var(--m-card);
+  overflow: hidden;
+}
+[data-mobile] .m-settings [role="table"] .tr {
+  position: relative;
+  border: 0;
+  padding: 8px 12px;
+}
+[data-mobile] .m-settings [role="table"] .tr + .tr:not(.th + .tr)::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 56px;
+  right: 0;
+  height: 1px;
+  background: var(--m-line);
+}
+[data-mobile] .m-settings .cap {
+  margin-bottom: 8px;
+  font-weight: 400;
+  color: var(--interactive-normal);
+}
+
+/* Profil du serveur : l'aperçu d'abord */
+[data-mobile] .m-settings .cols {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 16px;
+}
+[data-mobile] .m-settings .cols > * {
+  width: 100%;
+  max-width: none;
+  position: static;
+}
+[data-mobile] .m-settings .cols .card {
+  width: 100%;
+}
+[data-mobile] .m-settings .btns {
+  flex-wrap: wrap;
+}
+[data-mobile] .m-settings .btns .btn {
+  height: 40px;
+}
+
+/* Émojis, autocollants, sons */
+[data-mobile] .m-settings[data-page="emojis"] .tr {
+  grid-template-columns: 44px minmax(0, 1fr) auto 44px;
+}
+[data-mobile] .m-settings[data-page="stickers"] .tr {
+  grid-template-columns: 64px minmax(0, 1fr) auto 44px;
+  gap: 12px;
+}
+[data-mobile] .m-settings[data-page="sounds"] .tr {
+  grid-template-columns: 44px minmax(0, 1fr) auto 44px;
+}
+[data-mobile] .m-settings[data-page="sounds"] .tr .by {
+  display: none;
+}
+[data-mobile] .m-settings:is([data-page="emojis"], [data-page="stickers"]) .tr .by .ellipsis {
+  display: none;
+}
+[data-mobile] .m-settings .del,
+[data-mobile] .m-settings .ear {
+  width: 44px;
+  height: 44px;
+}
+
+/* Sons de l'appli : le bouton passe sous le nom, sinon il est écrasé. */
+[data-mobile] .m-settings [data-section="sons"] li.cue {
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-areas:
+    "play name reset"
+    "play file reset"
+    ". pick pick";
+  gap: 0 8px;
+  padding: 8px 0 12px;
+}
+[data-mobile] .m-settings .cue > :nth-child(1) {
+  grid-area: play;
+  width: 44px;
+  height: 44px;
+}
+[data-mobile] .m-settings .cue > :nth-child(2) {
+  grid-area: name;
+}
+[data-mobile] .m-settings .cue > :nth-child(3) {
+  grid-area: file;
+}
+[data-mobile] .m-settings .cue > :nth-child(4) {
+  grid-area: reset;
+  width: 44px;
+}
+[data-mobile] .m-settings .cue > :nth-child(5) {
+  grid-area: pick;
+  justify-self: start;
+  min-height: 40px;
+  margin-top: 8px;
+}
+
+/* Membres : nom, rôles dessous, « … » à droite (le menu contient tout le reste) */
+[data-mobile] .m-settings[data-page="members"] .bar {
+  flex-wrap: wrap;
+  padding: 0 0 12px;
+  border: 0;
+}
+[data-mobile] .m-settings[data-page="members"] .bar .s {
+  order: -1;
+  flex: 1 0 100%;
+  width: 100%;
+}
+[data-mobile] .m-settings[data-page="members"] .tr:not(.th) {
+  grid-template-columns: minmax(0, 1fr) 44px;
+  gap: 4px 8px;
+}
+[data-mobile] .m-settings[data-page="members"] .date {
+  display: none;
+}
+[data-mobile] .m-settings[data-page="members"] .roles {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  flex-wrap: wrap;
+  padding: 0 0 4px 44px;
+}
+[data-mobile] .m-settings[data-page="members"] .roles .role {
+  height: 28px;
+}
+/* Donner un rôle : dans le menu « … ». */
+[data-mobile] .m-settings[data-page="members"] .roles .add,
+[data-mobile] .m-settings[data-page="members"] .roles:not(:has(.role:not(.add))) {
+  display: none;
+}
+[data-mobile] .m-settings[data-page="members"] .act button:not(:last-child) {
+  display: none;
+}
+[data-mobile] .m-settings[data-page="members"] .act button {
+  width: 44px;
+  height: 44px;
+}
+
+/* Rôles */
+[data-mobile] .m-settings .def {
+  height: auto;
+  min-height: 74px;
+  padding: 12px;
+  border: 0;
+  border-radius: var(--m-r);
+  background: var(--m-card);
+}
+[data-mobile] .m-settings .def .dt b {
+  color: var(--text-normal);
+}
+[data-mobile] .m-settings .tools {
+  gap: 8px;
+  margin-top: 16px;
+}
+[data-mobile] .m-settings .tools {
+  flex-wrap: wrap;
+}
+[data-mobile] .m-settings .tools .s {
+  flex: 1 1 180px;
+}
+[data-mobile] .m-settings .tools .btn {
+  flex: 1 0 auto;
+  height: 48px;
+  border-radius: var(--m-r);
+}
+[data-mobile] .m-settings[data-page="roles"] .tip {
+  font-size: var(--fs-12);
+  line-height: calc(16px * var(--font-scale));
+  color: var(--interactive-normal);
+}
+[data-mobile] .m-settings[data-page="roles"] ul {
+  margin-top: 16px;
+  border-radius: var(--m-r);
+  background: var(--m-card);
+  overflow: hidden;
+}
+[data-mobile] .m-settings[data-page="roles"] li:not(.none) {
+  grid-template-columns: minmax(0, 1fr) auto 48px;
+  height: 56px;
+  padding-left: 12px;
+  border: 0;
+}
+[data-mobile] .m-settings[data-page="roles"] li + li {
+  border-top: 1px solid var(--m-line);
+}
+[data-mobile] .m-settings[data-page="roles"] .acts button {
+  width: 48px;
+  height: 48px;
+  border: 0;
+  background: none;
+  color: var(--interactive-normal);
+}
+[data-mobile] .m-settings[data-page="roles"] .acts button:not(:last-child) {
+  display: none;
+}
+[data-mobile] .m-bare .col {
+  display: none; /* la liste des rôles est la page d'avant */
+}
+[data-mobile] .m-bare .ed {
+  margin: 0;
+}
+[data-mobile] .m-bare .ed .in {
+  max-width: none;
+  padding: 16px 12px calc(120px + var(--safe-b));
+}
+[data-mobile] .m-bare .tabs {
+  gap: 24px;
+}
+[data-mobile] .m-bare .sep {
+  margin: 16px 0;
+}
+[data-mobile] .m-bare .colors {
+  flex-wrap: wrap;
+}
+[data-mobile] .m-bare .sw {
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  width: 100%;
+  gap: 8px;
+}
+[data-mobile] .m-bare .sw button {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+}
+[data-mobile] .m-bare .perm,
+[data-mobile] .m-bare .row {
+  align-items: center;
+  gap: 16px;
+}
+[data-mobile] .m-bare .perm {
+  margin-bottom: 14px;
+  padding-bottom: 14px;
+}
+[data-mobile] .m-bare .d {
+  font-size: var(--fs-12);
+  line-height: calc(16px * var(--font-scale));
+}
+[data-mobile] .m-bare li {
+  height: 52px;
+}
+[data-mobile] .m-bare li button {
+  padding: 12px;
+  margin-right: -12px;
+}
+[data-mobile] .m-bare .mt .btn {
+  height: 48px;
+}
+
+/* Invitations */
+[data-mobile] .m-settings[data-page="invites"] .top {
+  flex-direction: column-reverse;
+  align-items: stretch;
+  gap: 16px;
+}
+[data-mobile] .m-settings[data-page="invites"] .tr:not(.th) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 4px 12px;
+}
+[data-mobile] .m-settings[data-page="invites"] .code {
+  grid-column: 1 / 3;
+  grid-row: 2;
+  min-height: 44px;
+}
+[data-mobile] .m-settings[data-page="invites"] .rv {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+/* Journal, bannissements */
+[data-mobile] .m-settings[data-page="audit"] .filters {
+  gap: 8px;
+}
+[data-mobile] .m-settings[data-page="audit"] li {
+  border: 0;
+  border-radius: var(--m-r);
+  background: var(--m-card);
+}
+
+/* Permissions d'un salon : à qui, puis quoi */
+[data-mobile] .m-settings[data-page="permissions"] .split {
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 16px;
+}
+[data-mobile] .m-settings[data-page="permissions"] .priv {
+  padding-bottom: 8px;
+}
+[data-mobile] .m-settings[data-page="permissions"] .who {
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: var(--m-r);
+  background: var(--m-card);
+}
+[data-mobile] .m-settings[data-page="permissions"] .who .t {
+  min-height: 44px;
+}
+[data-mobile] .m-settings[data-page="permissions"] .wh button {
+  padding: 14px;
+  margin: -14px;
+}
+[data-mobile] .m-settings[data-page="permissions"] .perm {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding-bottom: 14px;
+}
+[data-mobile] .m-settings[data-page="permissions"] h2,
+[data-mobile] .m-bare h2 {
+  font-size: var(--fs-16);
+}
+
+/* Compte : relais, voix, liaisons */
+[data-mobile] .m-settings[data-page="network"] li .top {
+  flex-wrap: wrap;
+}
+[data-mobile] .m-settings[data-page="network"] li .id {
+  flex-basis: 100%;
+}
+[data-mobile] .m-settings[data-page="network"] li .name {
+  flex-wrap: wrap;
+}
+[data-mobile] .m-settings[data-page="network"] li .st {
+  flex: 1;
+}
+[data-mobile] .m-settings[data-page="network"] li:last-child {
+  border: 0;
+  padding-bottom: 0;
+}
+[data-mobile] .m-settings[data-page="network"] .use {
+  flex-wrap: wrap;
+}
+[data-mobile] .m-settings[data-page="network"] .use .bar {
+  width: 100%;
+}
+[data-mobile] .m-settings[data-page="network"] form {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 16px;
+}
+[data-mobile] .m-settings[data-page="network"] form .f2 {
+  width: 100%;
+}
+[data-mobile] .m-settings[data-page="network"] form .btn {
+  margin: 0;
+}
+[data-mobile] .m-settings .two {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+[data-mobile] .m-settings .half {
+  width: 100%;
+}
+[data-mobile] .m-settings .mt {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+[data-mobile] .m-settings .mt .bars {
+  flex: 1 1 100%;
+  gap: 2px;
+  min-width: 0;
+}
+[data-mobile] .m-settings .mt .bars span {
+  flex: 0 1 4px;
+  min-width: 1px;
+}
+[data-mobile] .m-settings[data-page="advanced"] [role="table"] {
+  background: none;
+}
+[data-mobile] .m-settings[data-page="advanced"] [role="table"] .tr {
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  padding: 8px 0;
+}
+[data-mobile] .m-settings[data-page="advanced"] [role="table"] .tr:not(.th) > :nth-child(4) {
+  display: none;
+}
+[data-mobile] .m-settings[data-page="advanced"] dl {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  margin: 12px 0;
+}
+[data-mobile] .m-settings[data-page="advanced"] dd {
+  margin-bottom: 10px;
+}
+
+/* Fenêtres : grands boutons */
+[data-mobile] .sheet .btn.sm,
+[data-mobile] .sheet .btn.md,
+[data-mobile] .sheet .btn.lg {
+  min-height: 40px;
+}

@@ -12,7 +12,7 @@
   import Notice from "../ui/Notice.svelte";
   import { openUserSettings } from "../../open";
 
-  let { kind, serverId, channelId }: { kind: "friend" | "server"; serverId?: string; channelId?: string } = $props();
+  let { kind, serverId, channelId, stamp = 0 }: { kind: "friend" | "server"; serverId?: string; channelId?: string; /** Change quand un code est créé ailleurs. */ stamp?: number } = $props();
 
   let maxUses = $state(kind === "friend" ? 1 : 0);
   let expires = $state<number | null>(kind === "friend" ? 86400 : 604800);
@@ -23,6 +23,7 @@
   let copied = $state(false);
 
   $effect(() => {
+    void stamp;
     refresh();
   });
 
@@ -30,7 +31,8 @@
   const reach = $derived.by(() => {
     const s = core.settings;
     if (!s) return "ok";
-    if (!s.relays.length) return "none";
+    // Le premier passage par Tor prend du temps : un code fait avant ne contiendrait pas mon relais.
+    if (!s.relays.length) return s.communityRelay && s.torEnabled ? "soon" : "none";
     if (s.relays.some((r) => !/\.onion\/?$/.test(r.url))) return "ok";
     return s.torEnabled ? "tor" : "tor_off";
   });
@@ -81,9 +83,14 @@
   const active = $derived(list.filter((i) => !i.revoked && (i.expiresAt === null || i.expiresAt > Date.now()) && (i.maxUses === 0 || i.uses < i.maxUses)));
 </script>
 
+{#if !core.isMain}
+  <Notice>Les codes d'invitation se créent sur ton appareil principal : les mots de vérification de tes amis portent sur lui.</Notice>
+{:else}
 <div class="creator">
   {#if reach === "none"}
     <Notice tone="warning">Tu n'as pas de relais : ce code marchera seulement sur ton réseau, pas par Internet. Si ton ami a un relais, demande-lui plutôt son code et colle-le ici, dans Ajouter. <button type="button" class="lnk" onclick={openRelays}>Ajouter un relais</button></Notice>
+  {:else if reach === "soon"}
+    <Notice tone="warning">Ton relais se prépare à travers Tor : compte une à deux minutes la première fois. Attends que ce message disparaisse, sinon ton code marchera seulement sur ton réseau. <button type="button" class="lnk" onclick={openRelays}>Voir où il en est</button></Notice>
   {:else if reach === "tor_off"}
     <Notice tone="warning">Ton relais n'est joignable que par Tor, qui est coupé ici : personne ne pourra te joindre avec ce code. <button type="button" class="lnk" onclick={openRelays}>Régler Tor</button></Notice>
   {:else if reach === "tor"}
@@ -142,6 +149,7 @@
     </ul>
   {/if}
 </div>
+{/if}
 
 <style>
   .lnk {

@@ -1,5 +1,6 @@
 <!-- « Voix connectée » au-dessus de la barre utilisateur (capture 5) : état et détails de la liaison, bruit, raccrocher, caméra, partage. -->
 <script lang="ts">
+  import { isPhone } from "../../util/platform";
   import { core } from "../../state/core.svelte";
   import { nav } from "../../state/nav.svelte";
   import { ui } from "../../state/ui.svelte";
@@ -53,7 +54,9 @@
     <button class="wide" class:on={!!call.camera} type="button" disabled={!canVideo} aria-pressed={!!call.camera} aria-label={camLabel} use:tooltip={camLabel} onclick={() => call.toggleCamera()}>
       {#if call.camera}<Video size={20} />{:else}<VideoOff size={20} />{/if}
     </button>
-    <button class="wide" class:on={!!call.screen} type="button" disabled={!canVideo} aria-pressed={!!call.screen} aria-label={shareLabel} use:tooltip={shareLabel} data-menu-trigger onclick={(e) => (call.screen ? menuAbove(e.currentTarget, screenMenu(share), "Partage d'écran", 0) : share())}><MonitorUp size={20} /></button>
+    {#if !isPhone}
+      <button class="wide" class:on={!!call.screen} type="button" disabled={!canVideo} aria-pressed={!!call.screen} aria-label={shareLabel} use:tooltip={shareLabel} data-menu-trigger onclick={(e) => (call.screen ? menuAbove(e.currentTarget, screenMenu(share), "Partage d'écran", 0) : share())}><MonitorUp size={20} /></button>
+    {/if}
     <SoundboardButton side="top" class="wide"><Drum size={20} /></SoundboardButton>
   </div>
 </div>

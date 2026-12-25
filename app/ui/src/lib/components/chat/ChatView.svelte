@@ -7,6 +7,9 @@
   import { core, errorText } from "../../state/core.svelte";
   import { nav } from "../../state/nav.svelte";
   import { ui } from "../../state/ui.svelte";
+  import { vp } from "../../state/viewport.svelte";
+  import ChatBar from "../mobile/ChatBar.svelte";
+  import { call } from "../../call/call.svelte";
   import { droppedFiles } from "../../util/drop";
   import { Upload, TriangleAlert, CircleDot, ShieldAlert, Ban } from "../../icons";
   import ChatHeader from "./ChatHeader.svelte";
@@ -55,6 +58,7 @@
   const topic = $derived(forum && nav.openThread && core.threads[nav.openThread]?.parentChannelId === channelId ? nav.openThread : null);
 
   const rightPanel = $derived.by(() => {
+    if (vp.mobile) return null; // membres, profil et recherche ont leur page (mobile/ChannelDetails)
     if (nav.searchOpen) return "search";
     if (nav.openThread && core.threads[nav.openThread] && !thread) return "thread";
     if (liveDm?.kind === "dm") return nav.prefs.showDmProfile ? "profile" : null;
@@ -90,8 +94,12 @@
   }
 </script>
 
-<ChatHeader {server} dm={liveDm} channel={liveChannel} {thread} />
-{#if liveDm}<DmCallPanel dm={liveDm} />{/if}
+{#if vp.mobile}
+  {#if !topic}<ChatBar {server} dm={liveDm} channel={liveChannel} {thread} />{/if}
+{:else}
+  <ChatHeader {server} dm={liveDm} channel={liveChannel} {thread} />
+{/if}
+{#if liveDm && !(vp.mobile && call.isIn(liveDm.id))}<DmCallPanel dm={liveDm} />{/if}
 
 <div class="content">
   {#if forum && server && liveChannel}
@@ -266,6 +274,22 @@
   .btxt strong {
     color: var(--text-strong);
     font-weight: 600;
+  }
+  :global([data-mobile]) .notice {
+    margin: 8px 12px 0;
+  }
+  :global([data-mobile]) .block {
+    flex-wrap: wrap;
+    margin: 0 16px max(10px, var(--safe-b));
+    border-radius: 20px;
+    background: var(--m-composer);
+  }
+  :global([data-mobile]) .btxt {
+    flex-basis: calc(100% - 40px);
+  }
+  :global([data-mobile]) .block > :global(.btn) {
+    flex: 1;
+    height: 44px;
   }
   .side {
     flex: none;

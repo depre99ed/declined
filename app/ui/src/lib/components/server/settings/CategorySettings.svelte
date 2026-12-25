@@ -3,6 +3,7 @@
   import { core } from "../../../state/core.svelte";
   import { ui } from "../../../state/ui.svelte";
   import { Info, Trash2 } from "../../../icons";
+  import { vp } from "../../../state/viewport.svelte";
   import FullSettings from "../../ui/FullSettings.svelte";
   import ConfirmModal from "../../ui/ConfirmModal.svelte";
   import CategoryOverview from "./CategoryOverview.svelte";
@@ -24,9 +25,10 @@
 
 {#if category}
   <FullSettings
-    label="Paramètres de la catégorie {category.name}"
-    groups={[{ title: category.name, items: [{ id: "overview", label: "Vue d'ensemble", icon: Info }] }, { items: [{ label: "Supprimer la catégorie", icon: Trash2, danger: true, action: remove }] }]}
+    label={vp.mobile ? "Paramètres de la catégorie" : `Paramètres de la catégorie ${category.name}`}
+    groups={[{ title: vp.mobile ? undefined : category.name, items: [{ id: "overview", label: "Vue d'ensemble", icon: Info }] }, { items: [{ label: "Supprimer la catégorie", icon: Trash2, danger: true, action: remove }] }]}
     bind:page
+    root="overview"
     {onclose}
   >
     <CategoryOverview {category} />

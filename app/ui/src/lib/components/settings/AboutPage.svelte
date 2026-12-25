@@ -1,5 +1,6 @@
 <!-- À propos : version, licence, et textes des composants libres livrés avec l'appli (outils/licences.py). -->
 <script lang="ts">
+  import { words } from "../../util/words";
   import { core } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
   import Section from "./Section.svelte";
@@ -9,7 +10,7 @@
 </script>
 
 <Section id="apropos" title="À propos">
-  <Row label="Version" text="Version installée sur ce PC.">
+  <Row label="Version" text="Version installée sur {words.here}.">
     {#snippet control()}<span class="v selectable">{core.appState?.version}</span>{/snippet}
   </Row>
   <Row label="Licence" text="Logiciel libre : chacun peut lire le code, le modifier et le partager, à condition de publier aussi ses changements.">

@@ -1,0 +1,156 @@
+/*
+  Téléphone (moins de 700 px de large, voir state/viewport.svelte.ts). Rien ici ne touche la version PC :
+  tout est sous [data-mobile]. Mesures relevées sur les captures de référence (411 × 914 px CSS).
+*/
+:root[data-mobile] {
+  /* Encoches. L'appli Android peut les annoncer elle-même (--native-*) quand la WebView ne les donne pas. */
+  --safe-t: max(env(safe-area-inset-top, 0px), var(--native-top, 0px));
+  --safe-t0: var(--safe-t); /* reste vrai à l'intérieur du cadre, qui a déjà dégagé le haut */
+  --safe-b: max(env(safe-area-inset-bottom, 0px), var(--native-bottom, 0px));
+  --safe-l: max(env(safe-area-inset-left, 0px), var(--native-left, 0px));
+  --safe-r: max(env(safe-area-inset-right, 0px), var(--native-right, 0px));
+
+  --server-icon: 48px;
+  --header-h: 55px;
+  --m-bar: 57px; /* barre du haut des pages */
+  --m-row: 56px; /* ligne d'une liste groupée */
+  --m-r: 12px; /* cartes, champs */
+  --m-r-sheet: 24px;
+  --m-pad: 16px;
+  --t-page: 220ms;
+
+  --m-veil: rgba(0, 0, 0, 0.8);
+  --m-sheet: #0a0a0c; /* feuilles, pages de détail */
+  --m-card: #151517; /* carte sur une feuille */
+  --m-page-card: #0c0c0c; /* carte sur une page noire */
+  --m-press: #1f1f22;
+  --m-line: #2f2f32; /* filet dans une carte */
+  --m-tile: #1b1b1e; /* bouton carré, onglets segmentés */
+  --m-tile-line: #27272b;
+  --m-seg-on: #39393d;
+  --m-handle: #2c2c2f;
+  --m-handle-strong: #81828a;
+  --m-composer: #19191c;
+  --m-composer-line: #252529;
+}
+:root[data-mobile][data-theme="dark"] {
+  --m-sheet: #2b2d31;
+  --m-card: #36383e;
+  --m-page-card: #2b2d31;
+  --m-press: #404249;
+  --m-line: #44464d;
+  --m-tile: #383a40;
+  --m-tile-line: #44464d;
+  --m-seg-on: #4e5058;
+  --m-handle: #5c5e66;
+  --m-composer: #383a40;
+  --m-composer-line: #44464d;
+}
+/* Clavier affiché : la barre de gestes d'Android est dessous. */
+:root[data-mobile][data-keyboard] {
+  --safe-b: 0px;
+}
+
+[data-mobile] body {
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-text-size-adjust: 100%;
+}
+[data-mobile] #app {
+  height: var(--app-h, 100%);
+}
+/* L'appui long ouvre le menu du message : il ne doit pas sélectionner le texte (« Copier le texte » s'y trouve). */
+[data-mobile] .selectable,
+[data-mobile] .selectable * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+[data-mobile] .native-select,
+[data-mobile] .native-select * {
+  user-select: text;
+  -webkit-user-select: text;
+}
+[data-mobile] .scroll,
+[data-mobile] .scroll-thin {
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+[data-mobile] .scroll::-webkit-scrollbar,
+[data-mobile] .scroll-thin::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+[data-mobile] .declined-tooltip {
+  display: none;
+}
+[data-mobile] button {
+  touch-action: manipulation;
+}
+
+/* Petits boutons dessinés, zone touchée agrandie. */
+[data-mobile] :is(.notice button:not(.btn), .toast button, .fbtn) {
+  position: relative;
+}
+[data-mobile] :is(.notice button:not(.btn), .toast button, .fbtn, .head .actions button)::after {
+  content: "";
+  position: absolute;
+  inset: -10px;
+}
+[data-mobile] .main .btn.sm {
+  height: 40px;
+}
+
+/* ---------- Listes groupées (feuilles, réglages) ---------- */
+[data-mobile] .m-group {
+  border-radius: var(--m-r);
+  background: var(--m-card);
+  overflow: hidden;
+}
+[data-mobile] .m-title {
+  margin: 0 0 7px;
+  padding-top: 24px;
+  font-size: var(--fs-16);
+  font-weight: 400;
+  line-height: calc(20px * var(--font-scale));
+  color: var(--interactive-normal);
+}
+[data-mobile] .m-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: var(--m-row);
+  padding: 8px 16px;
+  font-size: var(--fs-16);
+  font-weight: 400;
+  line-height: calc(20px * var(--font-scale));
+  color: var(--text-normal);
+  text-align: left;
+}
+[data-mobile] .m-row > svg {
+  flex: none;
+}
+[data-mobile] .m-row > .chev {
+  margin-left: auto;
+  color: var(--interactive-normal);
+}
+/* Filet aligné sur le texte, jusqu'au bord droit de la carte. */
+[data-mobile] .m-row + .m-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: var(--m-inset, 56px);
+  right: 0;
+  height: 1px;
+  background: var(--m-line);
+}
+[data-mobile] button.m-row:active {
+  background: var(--m-press);
+}
+[data-mobile] .m-row:disabled {
+  color: var(--text-muted);
+}

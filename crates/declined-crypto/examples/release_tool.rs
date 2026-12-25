@@ -10,6 +10,8 @@
 //!     vérifie <fichier>.sig
 //! cargo run -p declined-crypto --example release_tool -- manifest <release-key.secret> <installeur> <version> <adresse> <nouveautés.txt> <latest.json>
 //!     écrit l'annonce signée que les applis installées iront lire
+//! cargo run -p declined-crypto --example release_tool -- android <release-key.secret> <apk> <adresse> <latest.json>
+//!     ajoute l'appli Android de la même version à cette annonce
 //! ```
 
 use declined_crypto::HybridSignature;
@@ -70,7 +72,22 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("annonce signée : {out}");
             Ok(())
         }
-        _ => Err("usage : release_tool keygen <dossier> | sign <clé secrète> <fichier> | verify <clé publique> <fichier> | manifest <clé secrète> <installeur> <version> <adresse> <nouveautés> <latest.json>".into()),
+        // Version et nouveautés sont celles de l'annonce ; « +android » dans ce qui est signé empêche qu'un paquet
+        // soit présenté à l'autre système (voir update.rs).
+        [cmd, key, file, url, out] if cmd == "android" => {
+            let sk = ReleaseSecretKey::from_secret_bytes(&fs::read(key).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            let apk = fs::read(file).map_err(|e| e.to_string())?;
+            let mut m: serde_json::Value = serde_json::from_slice(&fs::read(out).map_err(|e| format!("{out} : {e} (fais d'abord « manifest »)"))?).map_err(|e| e.to_string())?;
+            let (version, notes) = (m["version"].as_str().ok_or("annonce sans version")?, m["notes"].as_str().unwrap_or_default());
+            let (hash, size) = (hash_build(&apk), apk.len() as u64);
+            let sig = sign_update(&sk, &update_digest(&format!("{version}+android"), url, size, &hash, notes));
+            m["android"] = serde_json::json!({ "url": url, "size": size, "hash": hex(&hash), "signature": hex(sig.as_bytes()) });
+            fs::write(out, m.to_string()).map_err(|e| e.to_string())?;
+            println!("appli Android ajoutée à l'annonce : {out}");
+            Ok(())
+        }
+        _ => Err("usage : release_tool keygen <dossier> | sign <clé secrète> <fichier> | verify <clé publique> <fichier> | manifest <clé secrète> <installeur> <version> <adresse> <nouveautés> <latest.json> | android <clé secrète> <apk> <adresse> <latest.json>".into()),
     }
 }
 

@@ -1,10 +1,10 @@
 # Security review brief
 
-For independent reviewers. Declined is a free (AGPL-3.0-or-later) Discord-like messenger for Windows: messages, files, voice, video and screen sharing between friends, with no central server, no account and no telemetry. A group can self-host one small relay.
+For independent reviewers. Declined is a free (AGPL-3.0-or-later) Discord-like messenger for Windows, with an Android trial version: messages, files, voice, video and screen sharing between friends, with no central server, no account and no telemetry. A group can self-host one small relay; a small community relay, reachable only through Tor, is offered to newcomers.
 
 **Status: never reviewed by an independent expert.** Most of the code was written with AI assistance, by a very small team, in a short time. That makes an outside review more useful, not less.
 
-> Written for version 1.0.6 (24 December 2026).
+> Written for version 1.1.0 (December 2026).
 
 ## What we would like reviewed, in order
 
@@ -12,6 +12,7 @@ For independent reviewers. Declined is a free (AGPL-3.0-or-later) Discord-like m
 |---|---|---|---|---|
 | 1 | Pairwise sessions: hybrid handshake and KEM ratchet | `crates/declined-crypto/src/{session,kem,sig,kdf}.rs` | about 1,100 lines | Is the composition sound? This is our own assembly of standard primitives, and our biggest risk. |
 | 2 | Identity, device certificates, invitations, verification words | `identity.rs`, `invite.rs`, `words.rs` | about 900 lines | Can anyone insert themselves between two people who did compare the words? |
+| 2b | Several devices on one account: root key, signed device list, pinning, linking by QR code | `identity.rs`, `link.rs`, `crates/declined-core/src/engine/{devices,own,link}.rs` | about 3,000 lines | Can someone holding the identity key alone (a stolen, unlocked phone) stay in, come back, or block their own removal? |
 | 3 | Call frames and files | `call.rs`, `file.rs` | about 350 lines | Key changes when people join or leave a call, nonce reuse, replay. |
 | 4 | Local vault, backup file, duress password | `vault.rs`, `crates/declined-core/src/{store,app}.rs` | | What does a stolen, powered-off PC reveal? |
 | 5 | Handling of hostile input in the engine | `crates/declined-core/src/engine/` | about 14,700 lines | Permissions, limits, parsing of data from other members. |
@@ -58,7 +59,7 @@ Protection from malware on an unlocked PC, from a recipient who keeps what they 
 
 ## Build and run the checks
 
-Rust stable, on Windows (the only platform we test):
+Rust stable. We run the whole suite on Windows and on Linux (the engine and the relay):
 
 ```
 cargo test -p declined-crypto

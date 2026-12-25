@@ -93,6 +93,10 @@
 </section>
 
 <style>
+  /* Au doigt, la bande se fait glisser. */
+  :global([data-mobile]) .go {
+    display: none;
+  }
   .stage {
     position: relative;
     /* Une bannière est en 2:1 : montrée entière dès que la fenêtre le permet. */

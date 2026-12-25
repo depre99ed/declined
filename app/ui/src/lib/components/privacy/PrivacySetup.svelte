@@ -4,6 +4,7 @@
   chaque réglage est enregistré tout de suite, on peut donc revenir en arrière ou s'arrêter à tout moment.
 -->
 <script lang="ts">
+  import { vp } from "../../state/viewport.svelte";
   import type { PresetId } from "../../api/types";
   import { core } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
@@ -89,18 +90,20 @@
     </div>
   </AuthShell>
 {:else}
-  <AuthShell title="C'est réglé" text="Deux protections de plus existent. Elles demandent un peu d'organisation, et peuvent attendre : tu les retrouveras dans Paramètres, Sécurité." back={() => step--} width={696} top>
+  <AuthShell title="C'est réglé" text={vp.mobile ? "Une protection de plus existe. Elle peut attendre : tu la retrouveras dans Paramètres, Sécurité." : "Deux protections de plus existent. Elles demandent un peu d'organisation, et peuvent attendre : tu les retrouveras dans Paramètres, Sécurité."} back={() => step--} width={696} top>
     <div class="rows">
       <Row label="Mot de passe de contrainte" text="Si on te force à ouvrir Declined, ce deuxième mot de passe efface tout et ouvre une appli vide." center>
         {#snippet control()}
           {#if core.protection?.duress}<span class="ok">Défini</span>{:else}<Button variant="secondary" size="lg" onclick={() => ui.openModal(DuressModal, {})}>Définir</Button>{/if}
         {/snippet}
       </Row>
+      {#if !vp.mobile}
       <Row label="Clé USB" text="Declined ne s'ouvre qu'avec ton mot de passe et une clé USB branchée." center>
         {#snippet control()}
           {#if core.protection?.usbKey}<span class="ok">Configurée</span>{:else}<Button variant="secondary" size="lg" onclick={() => ui.openModal(UsbModal, {})}>Configurer</Button>{/if}
         {/snippet}
       </Row>
+      {/if}
     </div>
     <div class="actions">
       <span class="grow"></span>

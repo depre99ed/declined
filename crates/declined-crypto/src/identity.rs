@@ -3,8 +3,10 @@
 //! * **Identité** : paire de signature hybride long terme (Ed25519 + ML-DSA-87).
 //! * **Appareil** : identifiant réseau iroh (`node_id`, clé publique Ed25519 de
 //!   32 octets) + clé KEM hybride d'appareil + pré-clés KEM signées. L'identité
-//!   certifie l'appareil ([`DeviceCert`]) et la liste de ses appareils
-//!   ([`DeviceList`]).
+//!   certifie l'appareil ([`DeviceCert`]).
+//! * **Racine** ([`RootKeyPair`]) : seconde paire de signature, gardée par
+//!   l'appareil principal. Elle ne signe que la liste des appareils
+//!   ([`DeviceList`]) : posséder la clé d'identité ne suffit pas pour en ajouter un.
 
 use crate::error::{CryptoError, Result};
 use crate::kem::{KEM_PK_LEN, KemPublic, KemSecret};
@@ -280,6 +282,19 @@ impl DeviceKeyPair {
         (dev, cert)
     }
 
+    /// Côté nouvel appareil : ses clés, et la demande de certificat à envoyer à l'appareil
+    /// principal. Les clés secrètes ne sortent pas d'ici.
+    pub fn request(account: &Fingerprint, node_secret: &[u8; 32]) -> (PendingDevice, CertRequest) {
+        use ed25519_dalek::Signer;
+        let node = ed25519_dalek::SigningKey::from_bytes(node_secret);
+        let node_id = node.verifying_key().to_bytes();
+        let kem = KemSecret::generate();
+        let ns = node.sign(&DeviceCert::node_part(account, &node_id, kem.public())).to_bytes();
+        let node_sig = (ns[..32].try_into().expect("32"), ns[32..].try_into().expect("32"));
+        let req = CertRequest { node_id, kem: kem.public().clone(), node_sig };
+        (PendingDevice { node_id, kem }, req)
+    }
+
     /// Identifiant réseau de cet appareil.
     pub fn node_id(&self) -> &[u8; 32] {
         &self.node_id
@@ -329,6 +344,46 @@ impl DeviceKeyPair {
 
     pub(crate) fn prekey(&self, id: u32) -> Option<&KemSecret> {
         self.prekeys.iter().find(|p| p.id == id).map(|p| &p.kem)
+    }
+}
+
+/// Clés d'un nouvel appareil en attente de leur certificat.
+pub struct PendingDevice {
+    node_id: [u8; 32],
+    kem: KemSecret,
+}
+
+impl PendingDevice {
+    /// Termine avec le certificat reçu, s'il porte bien sur ces clés-ci et sur cette identité.
+    pub fn finish(self, cert: DeviceCert, identity: &IdentityPublic) -> Result<DeviceKeyPair> {
+        cert.verify(identity)?;
+        if cert.node_id != self.node_id || cert.kem != *self.kem.public() {
+            return Err(CryptoError::State("certificat d'un autre appareil"));
+        }
+        let prekeys = vec![Prekey { id: 1, kem: KemSecret::generate() }];
+        Ok(DeviceKeyPair { node_id: self.node_id, kem: self.kem, prekeys, cert })
+    }
+}
+
+/// Demande de certificat d'un nouvel appareil : ses clés publiques et l'accord de sa clé réseau.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct CertRequest {
+    /// Identifiant réseau iroh de l'appareil.
+    pub node_id: [u8; 32],
+    /// Sa clé KEM hybride.
+    pub kem: KemPublic,
+    /// Voir [`DeviceCert::node_sig`].
+    pub node_sig: ([u8; 32], [u8; 32]),
+}
+
+impl IdentityKeyPair {
+    /// Certifie un nouvel appareil de cette identité, après avoir vérifié l'accord de sa clé réseau.
+    pub fn certify(&self, req: &CertRequest) -> Result<DeviceCert> {
+        let fp = self.fingerprint();
+        let sig = self.sign_ctx("device-cert", &DeviceCert::signed_part(&fp, &req.node_id, &req.kem));
+        let cert = DeviceCert { identity: fp, node_id: req.node_id, kem: req.kem.clone(), sig, node_sig: req.node_sig };
+        cert.verify(&self.public())?;
+        Ok(cert)
     }
 }
 
@@ -401,28 +456,74 @@ impl PrekeyBundle {
     }
 }
 
-/// Liste signée des appareils d'une identité (multi-appareils : prévu, V1 = un seul).
+/// Appareils d'un compte, au plus (le principal compris).
+pub const MAX_DEVICES: usize = 5;
+
+/// Clé racine d'un compte : elle ne sort jamais de l'appareil principal, sauf dans le fichier de
+/// secours, et ne signe que la liste des appareils.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct RootKeyPair(SigningKey);
+
+/// Clé publique racine, épinglée par les correspondants (2624 octets encodée).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct RootPublic(VerifyingKey);
+
+impl core::fmt::Debug for RootKeyPair {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "RootKeyPair(…)")
+    }
+}
+
+impl RootKeyPair {
+    /// Génère la racine d'un compte.
+    pub fn generate() -> Self {
+        RootKeyPair(SigningKey::generate())
+    }
+    /// Clé publique.
+    pub fn public(&self) -> RootPublic {
+        RootPublic(self.0.public().clone())
+    }
+    /// Graines secrètes (64 octets) pour le fichier de secours.
+    pub fn to_secret_bytes(&self) -> Secret<64> {
+        self.0.to_secret_bytes()
+    }
+    /// Reconstruit la racine à partir de ses graines.
+    pub fn from_secret_bytes(b: &[u8]) -> Result<Self> {
+        Ok(RootKeyPair(SigningKey::from_secret_bytes(b)?))
+    }
+}
+
+impl RootPublic {
+    /// Encodage : `Ed25519 (32) ‖ ML-DSA-87 (2592)`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.0.to_bytes()
+    }
+    /// Relit une clé publique racine.
+    pub fn from_bytes(b: &[u8]) -> Result<Self> {
+        Ok(RootPublic(VerifyingKey::from_bytes(b)?))
+    }
+}
+
+/// Liste des appareils d'un compte, signée par sa clé racine. Le premier est l'appareil principal.
 ///
 /// `version` doit croître strictement : refuser toute liste de version
 /// inférieure ou égale à la dernière acceptée (anti-retour en arrière).
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct DeviceList {
     /// Identité propriétaire.
     pub identity: Fingerprint,
     /// Numéro de version, strictement croissant.
     pub version: u64,
-    /// Date d'émission (secondes Unix).
-    pub issued_at: u64,
-    /// Certificats des appareils actifs.
+    /// Certificats des appareils actifs, le principal d'abord.
     pub devices: Vec<DeviceCert>,
-    /// Signature hybride de l'identité.
+    /// Signature hybride de la racine.
     pub sig: HybridSignature,
 }
 
 impl DeviceList {
-    fn signed_part(fp: &Fingerprint, version: u64, issued_at: u64, devices: &[DeviceCert]) -> Vec<u8> {
+    fn signed_part(fp: &Fingerprint, version: u64, devices: &[DeviceCert]) -> Vec<u8> {
         let mut w = Writer::new();
-        w.u8(VERSION).raw(&fp.0).u64(version).u64(issued_at).u32(devices.len() as u32);
+        w.u8(VERSION).raw(&fp.0).u64(version).u32(devices.len() as u32);
         for d in devices {
             w.raw(&hash256("device-list/entry", &[&d.to_bytes()]));
         }
@@ -430,28 +531,58 @@ impl DeviceList {
     }
 
     /// Émet une liste d'appareils.
-    pub fn issue(identity: &IdentityKeyPair, version: u64, issued_at: u64, devices: Vec<DeviceCert>) -> Self {
-        let fp = identity.fingerprint();
-        let sig = identity.sign_ctx("device-list", &Self::signed_part(&fp, version, issued_at, &devices));
-        DeviceList { identity: fp, version, issued_at, devices, sig }
+    pub fn issue(root: &RootKeyPair, identity: &Fingerprint, version: u64, devices: Vec<DeviceCert>) -> Self {
+        let sig = root.0.sign("device-list", &Self::signed_part(identity, version, &devices));
+        DeviceList { identity: *identity, version, devices, sig }
     }
 
-    /// Vérifie la signature de la liste et chacun des certificats.
-    pub fn verify(&self, identity: &IdentityPublic) -> Result<()> {
+    /// Vérifie la signature de la racine, puis chacun des certificats (identité et clé réseau).
+    /// Refuse une liste vide, trop longue, ou qui nomme deux fois le même appareil.
+    pub fn verify(&self, root: &RootPublic, identity: &IdentityPublic) -> Result<()> {
         if identity.fingerprint() != self.identity {
             return Err(CryptoError::FingerprintMismatch);
         }
-        identity.verify_ctx(
-            "device-list",
-            &Self::signed_part(&self.identity, self.version, self.issued_at, &self.devices),
-            &self.sig,
-        )?;
+        if self.devices.is_empty() || self.devices.len() > MAX_DEVICES {
+            return Err(CryptoError::Malformed("nombre d'appareils"));
+        }
+        if self.devices.iter().enumerate().any(|(i, d)| self.devices[..i].iter().any(|e| e.node_id == d.node_id)) {
+            return Err(CryptoError::Malformed("appareil en double"));
+        }
+        root.0.verify("device-list", &Self::signed_part(&self.identity, self.version, &self.devices), &self.sig)?;
         self.devices.iter().try_for_each(|d| d.verify(identity))
     }
 
     /// Vrai si `node_id` figure dans la liste.
     pub fn contains(&self, node_id: &[u8; 32]) -> bool {
         self.devices.iter().any(|d| &d.node_id == node_id)
+    }
+
+    /// Encodage : `version(1) ‖ empreinte(32) ‖ numéro(8) ‖ nombre(1) ‖ certificats ‖ signature`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut w = Writer::new();
+        w.u8(VERSION).raw(&self.identity.0).u64(self.version).u8(self.devices.len() as u8);
+        for d in &self.devices {
+            w.raw(&d.to_bytes());
+        }
+        w.raw(self.sig.as_bytes());
+        w.done()
+    }
+
+    /// Décodage borné (appeler ensuite [`verify`](Self::verify)).
+    pub fn from_bytes(b: &[u8]) -> Result<Self> {
+        let mut r = Reader::new(b);
+        let v = r.u8()?;
+        if v != VERSION {
+            return Err(CryptoError::UnsupportedVersion(v));
+        }
+        let (identity, version, n) = (Fingerprint(r.array()?), r.u64()?, r.u8()? as usize);
+        if n == 0 || n > MAX_DEVICES {
+            return Err(CryptoError::Malformed("nombre d'appareils"));
+        }
+        let devices = (0..n).map(|_| DeviceCert::read(&mut r)).collect::<Result<Vec<_>>>()?;
+        let sig = HybridSignature::read(&mut r)?;
+        r.finish()?;
+        Ok(DeviceList { identity, version, devices, sig })
     }
 }
 
@@ -532,26 +663,67 @@ mod tests {
     }
 
     #[test]
-    fn device_list() {
-        let id = IdentityKeyPair::generate();
+    fn device_list_is_signed_by_the_root_only() {
+        let (id, root) = (IdentityKeyPair::generate(), RootKeyPair::generate());
+        let (pk, fp) = (id.public(), id.fingerprint());
         let (_, c1) = DeviceKeyPair::generate(&id, &[1u8; 32]);
         let (_, c2) = DeviceKeyPair::generate(&id, &[2u8; 32]);
         let n2 = c2.node_id;
-        let list = DeviceList::issue(&id, 3, 1_800_000_000, vec![c1.clone(), c2]);
-        list.verify(&id.public()).unwrap();
+        let list = DeviceList::issue(&root, &fp, 3, vec![c1.clone(), c2.clone()]);
+        list.verify(&root.public(), &pk).unwrap();
         assert!(list.contains(&n2) && !list.contains(&[3u8; 32]));
-        // retirer un appareil ou changer la version invalide la signature
-        let mut cut = list.clone();
-        cut.devices.pop();
-        assert!(cut.verify(&id.public()).is_err());
-        let mut rolled = list.clone();
-        rolled.version = 9;
-        assert!(rolled.verify(&id.public()).is_err());
-        // un appareil certifié par quelqu'un d'autre ne passe pas
+        assert_eq!(DeviceList::from_bytes(&list.to_bytes()).unwrap(), list);
+        assert_eq!(RootPublic::from_bytes(&root.public().to_bytes()).unwrap(), root.public());
+        assert_eq!(RootKeyPair::from_secret_bytes(root.to_secret_bytes().expose()).unwrap().public(), root.public());
+
+        // Qui a volé la clé d'identité (mais pas la racine) ne peut ni ajouter un appareil…
+        let thief = RootKeyPair::generate();
+        let (_, c3) = DeviceKeyPair::generate(&id, &[3u8; 32]);
+        assert_eq!(DeviceList::issue(&thief, &fp, 9, vec![c1.clone(), c3.clone()]).verify(&root.public(), &pk), Err(CryptoError::InvalidSignature));
+        let as_root = RootKeyPair::from_secret_bytes(id.to_secret_bytes().expose()).unwrap();
+        assert!(DeviceList::issue(&as_root, &fp, 9, vec![c1.clone(), c3.clone()]).verify(&root.public(), &pk).is_err());
+        // … ni toucher à une liste : retrait, ajout, ordre (donc principal), numéro.
+        let edits: [fn(&mut DeviceList, &DeviceCert); 4] = [|l, _| drop(l.devices.pop()), |l, c| l.devices.push(c.clone()), |l, _| l.devices.swap(0, 1), |l, _| l.version = 9];
+        for f in edits {
+            let mut bad = list.clone();
+            f(&mut bad, &c3);
+            assert_eq!(bad.verify(&root.public(), &pk), Err(CryptoError::InvalidSignature));
+        }
+        // Même signée par la racine : vide, trop longue, en double, ou l'appareil de quelqu'un d'autre.
         let other = IdentityKeyPair::generate();
         let (_, foreign) = DeviceKeyPair::generate(&other, &[7u8; 32]);
-        let bad = DeviceList::issue(&id, 4, 0, vec![c1, foreign]);
-        assert!(bad.verify(&id.public()).is_err());
+        for d in [vec![], vec![c1.clone(); 6], vec![c1.clone(), c1.clone()], vec![c1.clone(), foreign]] {
+            assert!(DeviceList::issue(&root, &fp, 4, d).verify(&root.public(), &pk).is_err());
+        }
+        assert_eq!(list.verify(&root.public(), &other.public()), Err(CryptoError::FingerprintMismatch));
+        // Décodage hostile : jamais de panique, jamais d'octets en trop.
+        let b = list.to_bytes();
+        for cut in [0, 1, 40, 41, 42, 7000, b.len() - 1] {
+            assert!(DeviceList::from_bytes(&b[..cut]).is_err());
+        }
+        assert!(DeviceList::from_bytes(&[&b[..], &[0]].concat()).is_err());
+        let mut many = b.clone();
+        many[41] = 255;
+        assert!(DeviceList::from_bytes(&many).is_err());
+    }
+
+    #[test]
+    fn a_new_device_is_certified_without_showing_its_secrets() {
+        let id = IdentityKeyPair::generate();
+        let (pending, req) = DeviceKeyPair::request(&id.fingerprint(), &[5u8; 32]);
+        let cert = id.certify(&req).unwrap();
+        let dev = pending.finish(cert.clone(), &id.public()).unwrap();
+        dev.prekey_bundle(&id).verify().unwrap();
+        assert_eq!(dev.node_id(), &cert.node_id);
+        // Demande faite pour une autre identité, ou au nom d'un appareil qui n'a rien accepté.
+        let other = IdentityKeyPair::generate();
+        assert_eq!(other.certify(&req), Err(CryptoError::InvalidSignature));
+        let mut stolen = req.clone();
+        stolen.kem = KemSecret::generate().public().clone();
+        assert_eq!(id.certify(&stolen), Err(CryptoError::InvalidSignature));
+        // Certificat d'un autre appareil du même compte.
+        let (p2, _) = DeviceKeyPair::request(&id.fingerprint(), &[6u8; 32]);
+        assert!(p2.finish(cert, &id.public()).is_err());
     }
 
     /// Mallory certifie l'appareil d'Alice comme étant le sien : refusé sans la clé de l'appareil.

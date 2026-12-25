@@ -16,6 +16,20 @@
 </div>
 
 <style>
+  :global([data-mobile]) .toasts {
+    top: calc(var(--safe-t) + 8px);
+    left: 12px;
+    right: 12px;
+    transform: none;
+  }
+  :global([data-mobile]) .toast {
+    max-width: 100%;
+    border-radius: var(--m-r);
+  }
+  :global([data-mobile]) .x {
+    padding: 12px;
+    margin: -10px -8px -10px 0;
+  }
   .toasts {
     position: fixed;
     top: 48px;

@@ -5,7 +5,8 @@
   import AuthShell from "./AuthShell.svelte";
   import Button from "../ui/Button.svelte";
   import PasswordInput from "../ui/PasswordInput.svelte";
-  import { HardDrive } from "../../icons";
+  import { HardDrive, Fingerprint } from "../../icons";
+  import { isPhone } from "../../util/platform";
 
   let password = $state("");
   let error = $state<string | null>(null);
@@ -13,6 +14,43 @@
   let help = $state(false);
   let erase = $state<"no" | "ask" | "busy">("no");
   let form = $state<HTMLFormElement>();
+
+  // Téléphone : empreinte proposée dès que cet écran est devant, puis par le bouton.
+  let finger = $state(false);
+  let asking = $state(false);
+  let due = $state(false);
+  async function byFinger() {
+    if (asking || busy) return;
+    asking = true;
+    error = null;
+    try {
+      await core.backend.autoUnlock();
+      if (core.appState) core.appState.phase = "unlocked";
+      await core.load();
+    } catch {
+      // Annulée ou refusée : il reste le mot de passe. Clé perdue (nouvelle empreinte ajoutée au téléphone) : plus de bouton.
+      const s = await core.backend.phoneState().catch(() => null);
+      finger = s?.openMode === "fingerprint" && !s.fingerprintDue;
+    } finally {
+      asking = false;
+    }
+  }
+  $effect(() => {
+    if (!isPhone) return;
+    let asked = false;
+    const look = async () => {
+      if (document.hidden || asked) return;
+      asked = true;
+      const s = await core.backend.phoneState().catch(() => null);
+      finger = s?.openMode === "fingerprint" && s.fingerprint === "ready" && !s.fingerprintDue;
+      due = !!s?.fingerprintDue;
+      // Au lancement, `core.init` vient de la demander : pas deux fois de suite.
+      if (finger && s?.veiled) void byFinger();
+    };
+    void look();
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  });
 
   const usb = $derived(core.appState?.usbKey ?? "none");
   const wait = $derived(Math.max(0, (core.appState?.retryAt ?? 0) - core.now));
@@ -66,8 +104,10 @@
     {#if usb === "missing"}
       <p class="usb" role="status"><HardDrive size={20} /> Branche ta clé USB</p>
     {/if}
-    <PasswordInput label="Mot de passe" bind:value={password} {error} autocomplete="current-password" autofocus disabled={busy || wait > 0} />
+    <PasswordInput label="Mot de passe" bind:value={password} {error} autocomplete="current-password" autofocus={!isPhone} disabled={busy || wait > 0} />
     <Button type="submit" size="lg" full loading={busy} disabled={!password || wait > 0}>{wait ? `Réessaie dans ${clock(wait + 999)}` : "Déverrouiller"}</Button>
+    {#if due}<p class="due">Ton mot de passe est redemandé tous les trois jours et après un redémarrage du téléphone. Ton empreinte suffira ensuite.</p>{/if}
+    {#if finger}<Button variant="secondary" size="lg" full loading={asking} disabled={busy} onclick={byFinger}><Fingerprint size={18} /> Utiliser mon empreinte</Button>{/if}
   </form>
   <div class="help">
     <button type="button" aria-expanded={help} onclick={() => (help = !help)}>Mot de passe oublié</button>
@@ -100,6 +140,11 @@
     font-size: var(--fs-16);
     font-weight: 500;
     color: var(--text-normal);
+  }
+  .due {
+    font-size: var(--fs-14);
+    line-height: calc(20px * var(--font-scale));
+    color: var(--text-muted);
   }
   .usb :global(svg) {
     color: var(--interactive-normal);

@@ -60,7 +60,7 @@ impl State {
         let rec = OnceRec { scope: Some(scope.clone()), at: m.at, files: m.attachments.iter().map(|a| a.id.clone()).collect(), opened_at: Some(now_ms()), ..Default::default() };
         self.save_once(id, rec);
         self.drop_once(&scope, id, m.at);
-        self.enqueue(&m.author, &AppPayload::Opened { scope, msg: id.into() }, true, None);
+        self.send_mine(std::slice::from_ref(&m.author), &AppPayload::Opened { scope, msg: id.into() }, None, Vec::new());
         let mut v = self.view_message(chan, id).ok_or(Fail::from("message introuvable"))?;
         self.emit(CoreEvent::MessageUpdated { message: v.clone() });
         (v.content, v.attachments) = (m.content, attachments);
@@ -120,6 +120,15 @@ impl State {
                 self.forget_file(&f);
             }
             self.emit_message(&scope.chan, id, false);
+        }
+    }
+
+    /// Un autre de mes appareils l'a ouverte.
+    pub(super) fn opened_elsewhere(&mut self, scope: &Scope, id: &str, at: i64, files: Vec<String>) {
+        self.save_once(id, OnceRec { scope: Some(scope.clone()), at, opened_at: Some(now_ms()), ..Default::default() });
+        self.drop_once(scope, id, at);
+        for f in files {
+            self.forget_file(&f);
         }
     }
 
@@ -275,15 +284,16 @@ impl State {
     pub fn duress_orders(&self) -> Vec<Order> {
         let order = WipeOrder::issue(&self.identity, None, WipeScope::Everything, now_ms() as u64 / 1000);
         let Ok(bytes) = encode(&order).and_then(|b| encode(&AppPayload::Wipe(b))) else { return Vec::new() };
-        self.contacts
-            .values()
-            .filter(|c| !c.transient)
-            .filter_map(|c| {
-                let bundle = declined_crypto::PrekeyBundle::from_bytes(&c.card.bundle).ok()?;
+        // Tous les appareils de mes contacts, et les miens.
+        self.everywhere()
+            .iter()
+            .filter_map(|k| self.dest(k))
+            .filter_map(|d| {
+                let bundle = declined_crypto::PrekeyBundle::from_bytes(&d.bundle).ok()?;
                 let ct = declined_crypto::order::seal(&bundle.cert, &bytes).ok()?;
-                let mut relays = c.card.relays.clone();
-                relays.extend(self.relays.iter().map(|r| r.desc.clone()).filter(|r| !c.card.relays.contains(r)));
-                Some((c.node, relays, c.card.direct.clone(), c.rec.mailbox.clone(), ct))
+                let mut relays = d.relays.clone();
+                relays.extend(self.relays.iter().map(|r| r.desc.clone()).filter(|r| !d.relays.contains(r)));
+                Some((d.node, relays, d.direct, d.mailbox, ct))
             })
             .collect()
     }

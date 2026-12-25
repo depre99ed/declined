@@ -15,7 +15,7 @@ use crate::engine::state::{now_ms, Fail, Res};
 /// Réglages d'un préréglage. L'interface a le même tableau pour l'affichage
 /// (`lib/privacy/presets.ts`) ; `outils/verifier_contrat.py` vérifie qu'ils disent la même chose.
 pub fn preset(name: &str) -> Res<Value> {
-    Ok(match name {
+    let mut v = match name {
         "comfort" => json!({
             "sendTyping": true, "sendReadReceipts": true, "sharePresence": true, "decoyEnabled": true, "decoyLevel": 1,
             "delayMessages": false, "disguiseFiles": false, "constantCallRate": false, "relayCalls": false, "voiceChange": "off",
@@ -41,7 +41,35 @@ pub fn preset(name: &str) -> Res<Value> {
             "remoteControlAlert": true, "wipeAfterErrors": true
         }),
         _ => return Err("préréglage inconnu".into()),
-    })
+    };
+    // Un téléphone dont l'écran s'éteint doit encore recevoir : seul le mode fantôme ferme le coffre avec lui.
+    if cfg!(target_os = "android") && name != "ghost" {
+        v["lockWithWindows"] = Value::Bool(false);
+    }
+    Ok(v)
+}
+
+/// Voix modifiée enregistrée ou demandée, ramenée à un mode connu. L'ancienne « neutre » devient
+/// « Reportage ».
+pub fn voice_mode(v: &str) -> &'static str {
+    match v {
+        "very_low" => "very_low",
+        "low" => "low",
+        "high" => "high",
+        "very_high" => "very_high",
+        "report" | "neutral" => "report",
+        _ => "off",
+    }
+}
+
+/// Réglages du préréglage `name` tels qu'ils s'appliquent : le mode fantôme ne coupe pas une voix déjà
+/// modifiée, il la passe en « Reportage ».
+pub fn preset_over(name: &str, voice_now: &str) -> Res<Value> {
+    let mut p = preset(name)?;
+    if name == "ghost" && voice_mode(voice_now) != "off" {
+        p["voiceChange"] = json!("report");
+    }
+    Ok(p)
 }
 
 // ---------------------------------------------------------------- erreurs de mot de passe
@@ -257,6 +285,16 @@ mod tests {
         assert!(k.len() == 2 && k[0] == a && k[1] == b);
         std::fs::write(d.path().join(KEY_FILE), b"autre chose").unwrap();
         assert!(usb_keys(&drives).is_empty());
+    }
+
+    #[test]
+    fn voice_modes_stay_readable() {
+        assert_eq!(voice_mode("neutral"), "report");
+        assert_eq!(voice_mode("low"), "low");
+        assert_eq!(voice_mode("n'importe quoi"), "off");
+        assert_eq!(preset_over("ghost", "low").unwrap()["voiceChange"], "report");
+        assert_eq!(preset_over("ghost", "off").unwrap()["voiceChange"], "off");
+        assert_eq!(preset_over("comfort", "report").unwrap()["voiceChange"], "off");
     }
 
     #[test]

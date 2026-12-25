@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="fond">#000000</color>
+    <color name="surface">#1A1B1E</color>
+    <color name="texte">#F2F3F5</color>
+    <color name="texte_doux">#A4A7AE</color>
+    <color name="accent">#3B6EF5</color>
+    <color name="logo">#5B8DEF</color>
+    <color name="logo_fond">#0B0C0E</color>
+    <color name="danger">#DA373C</color>
+    <color name="ok">#248046</color>
+</resources>

@@ -4,6 +4,7 @@ pub mod config;
 pub mod door;
 pub mod gate;
 pub mod name;
+pub mod public;
 pub mod service;
 pub mod store;
 pub mod util;
@@ -25,6 +26,8 @@ use iroh_relay::server::{
 };
 use iroh_relay::tls::CaTlsConfig;
 use tracing::{info, warn};
+
+use public::{Front, LANE_HEADER, Side};
 
 pub use config::Config;
 pub use service::MailboxService;
@@ -50,7 +53,26 @@ pub enum StartError {
     Endpoint(String),
 }
 
-/// Gatekeeper of the iroh relay: who may forward packets through it.
+/// Gatekeeper of the public iroh relay. The front has already counted the places, and only it knows the lane.
+#[derive(Debug)]
+struct PublicGate {
+    service: MailboxService,
+    mailbox_node: EndpointId,
+}
+
+impl AccessControl for PublicGate {
+    async fn on_connect(&self, req: &ClientRequest) -> Access {
+        let id = req.endpoint_id();
+        let lane = || {
+            let person = self.service.stranger(req.auth_token().as_deref())?;
+            let key = req.headers().get(LANE_HEADER)?.to_str().ok()?;
+            Some(self.service.hall().claim(key, person, self.service.owns(person, id.as_bytes())))
+        };
+        if id == self.mailbox_node || lane() == Some(true) { Access::Allow } else { Access::Deny { reason: None } }
+    }
+}
+
+/// Gatekeeper of the friends' iroh relay: who may forward packets through it.
 #[derive(Debug)]
 pub struct RelayGate {
     service: MailboxService,
@@ -65,11 +87,7 @@ impl AccessControl for RelayGate {
     async fn on_connect(&self, req: &ClientRequest) -> Access {
         let id = req.endpoint_id();
         let deny = Access::Deny { reason: None };
-        if id != self.mailbox_node
-            && !self
-                .service
-                .relay_access_allowed(req.auth_token().as_deref())
-        {
+        if id != self.mailbox_node && !self.service.relay_access_allowed(req.auth_token().as_deref()) {
             return deny;
         }
         let mut live = self.live.lock().expect("poisoned");
@@ -166,7 +184,25 @@ pub struct RunningRelay {
     pub bound_port: u16,
     /// Port of the listener reserved for the Tor program, when it is a separate one.
     pub onion_port: Option<u16>,
+    /// Sorts visitors who speak plain HTTP: also serves those of a Unix socket.
+    pub front: Front,
+    /// The strangers' side, when the configuration gives it an address and a way in.
+    pub public: Option<PublicSide>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+/// A second relay and mailbox service, for strangers only. An app connected to both sides is seen by each as if the
+/// other did not exist: it can befriend someone on the other side without losing its place on its own.
+#[derive(Debug)]
+pub struct PublicSide {
+    pub relay: Server,
+    /// Not the friends' mailbox id: nobody can tell from it that both addresses lead to the same machine.
+    pub endpoint: Endpoint,
+    /// URL strangers use.
+    pub url: RelayUrl,
+    pub front: Front,
+    /// Port of `public.bind`.
+    pub port: Option<u16>,
 }
 
 impl RunningRelay {
@@ -185,6 +221,11 @@ impl RunningRelay {
             t.abort();
         }
         self.endpoint.close().await;
+        if let Some(p) = self.public {
+            p.endpoint.close().await;
+            let _ = p.relay.shutdown().await;
+        }
+        self.service.flush().await;
         let _ = self.relay.shutdown().await;
     }
 }
@@ -193,6 +234,83 @@ impl RunningRelay {
 pub fn mailbox_secret_key(cfg: &Config) -> std::io::Result<SecretKey> {
     let k = store::load_or_create_secret(&cfg.data_dir.join("keys").join("mailbox.key"))?;
     Ok(SecretKey::from_bytes(&k))
+}
+
+/// The same for the strangers' side.
+pub fn public_secret_key(cfg: &Config) -> std::io::Result<SecretKey> {
+    let k = store::load_or_create_secret(&cfg.data_dir.join("keys").join("public.key"))?;
+    Ok(SecretKey::from_bytes(&k))
+}
+
+/// The mailbox endpoint of one side: relay-only, it talks to its own relay (`url`, answering on `inner`) through
+/// this machine's loopback and to nothing else.
+async fn mailbox_endpoint(l: &config::Limits, secret: SecretKey, url: RelayUrl, host: &str, inner: SocketAddr, roots: Vec<rustls::pki_types::CertificateDer<'static>>) -> Result<Endpoint, StartError> {
+    let transport = QuicTransportConfig::builder()
+        .max_concurrent_bidi_streams(VarInt::from_u32(l.max_streams_per_connection))
+        .max_concurrent_uni_streams(VarInt::from_u32(0))
+        .max_idle_timeout(Some(
+            Duration::from_secs(60)
+                .try_into()
+                .expect("60 s fits a QUIC idle timeout"),
+        ))
+        .stream_receive_window(VarInt::from_u32(1024 * 1024))
+        .receive_window(VarInt::from_u32(8 * 1024 * 1024))
+        .build();
+    let mut b = Endpoint::builder(presets::Minimal)
+        .secret_key(secret)
+        .alpns(vec![ALPN_MAILBOX.to_vec()])
+        .relay_mode(RelayMode::Custom(RelayMap::from(RelayConfig::new(url, None))))
+        .clear_ip_transports()
+        .clear_address_lookup()
+        .net_report_config(crate::common::net_report_config())
+        .transport_config(transport)
+        .min_relay_protocol_version(iroh::RelayProtocolVersion::V3)
+        .dns_resolver(DnsResolver::custom(LoopbackResolver::new(host, inner)));
+    if !roots.is_empty() {
+        b = b.ca_tls_config(CaTlsConfig::default().with_extra_roots(roots));
+    }
+    b.bind().await.map_err(|e| StartError::Endpoint(e.to_string()))
+}
+
+/// Starts the strangers' side. It runs even while the service is closed (`public off`): it then lets nobody in, and
+/// says so to the apps that ask.
+async fn start_public(cfg: &Config, service: &MailboxService, tasks: &mut Vec<tokio::task::JoinHandle<()>>) -> Result<Option<PublicSide>, StartError> {
+    let Some(onion) = cfg.public.onion.as_ref().filter(|_| cfg.can_be_public()) else { return Ok(None) };
+    let bad = |e: iroh::RelayUrlParseError| StartError::Config(e.to_string());
+    let secret = public_secret_key(cfg)?;
+    let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    listener.set_nonblocking(true)?;
+    let inner = listener.local_addr()?;
+    let url: RelayUrl = format!("http://{onion}").parse().map_err(bad)?;
+    let internal: RelayUrl = format!("http://{onion}:{}", inner.port()).parse().map_err(bad)?;
+    let outside = match cfg.public.bind {
+        Some(b) => Some(tokio::net::TcpListener::bind(b).await?),
+        None => None,
+    };
+    let port = outside.as_ref().and_then(|l| l.local_addr().ok()).map(|a| a.port());
+    // The same address as reached from this machine, without Tor: what tests use.
+    let local: Option<RelayUrl> = match port.filter(|_| cfg.public.bind.is_some_and(|b| b.ip().is_loopback())) {
+        Some(p) => Some(format!("http://{onion}:{p}").parse().map_err(bad)?),
+        None => None,
+    };
+    let mut rc = relay::RelayConfig::from_http_listener(listener)?;
+    rc.relay_urls = Some(RelayUrls::new([url.clone(), internal.clone()].into_iter().chain(local)).map_err(|e| StartError::Config(e.to_string()))?);
+    rc.min_protocol_version = iroh::RelayProtocolVersion::V3;
+    rc.key_cache_capacity = Some(4 * 1024);
+    rc.listen_backlog = Some(256);
+    rc.access = Arc::new(PublicGate { service: service.clone(), mailbox_node: secret.public() });
+    let mut sc = relay::ServerConfig::default();
+    sc.relay = Some(rc);
+    let relay = Server::spawn(sc).await.map_err(|e| StartError::Relay(e.to_string()))?;
+    let endpoint = mailbox_endpoint(&cfg.limits, secret, internal, onion, inner, Vec::new()).await?;
+    let (svc, ep) = (service.clone(), endpoint.clone());
+    tasks.push(tokio::spawn(async move { svc.serve(ep, Side::Public).await }));
+    let front = Front { side: Side::Public, service: service.clone(), inner };
+    if let Some(l) = outside {
+        let f = front.clone();
+        tasks.push(accept(l, move |s| f.clone().serve(s)));
+    }
+    Ok(Some(PublicSide { relay, endpoint, url, front, port }))
 }
 
 fn load_certs(
@@ -222,6 +340,24 @@ fn load_certs(
     Ok((certs, key))
 }
 
+/// Serves each connection of `l` on its own.
+fn accept<F>(l: tokio::net::TcpListener, serve: impl Fn(tokio::net::TcpStream) -> F + Send + 'static) -> tokio::task::JoinHandle<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    tokio::spawn(async move {
+        loop {
+            match l.accept().await {
+                Ok((s, _)) => {
+                    let _ = s.set_nodelay(true);
+                    tokio::spawn(serve(s));
+                }
+                Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
+            }
+        }
+    })
+}
+
 /// Starts everything. `wait_online`: wait until the mailbox endpoint is connected to the
 /// relay (tests); in production the certificate may take a while to be issued.
 pub async fn start(
@@ -239,12 +375,25 @@ pub async fn start(
     let listener = std::net::TcpListener::bind(cfg.main_bind())?;
     listener.set_nonblocking(true)?;
     let bound_port = listener.local_addr()?.port();
+    // With a public side, the friends' need for bandwidth is measured before their iroh relay, which then listens on
+    // this machine's loopback only. Otherwise it keeps its port to itself, as it always has.
+    let plain = matches!(cfg.tls, TlsMode::InsecureLocalHttp | TlsMode::Onion);
+    let sorted = cfg.can_be_public();
+    let (listener, outside) = if sorted {
+        let ip = if cfg.tls == TlsMode::InsecureLocalHttp { cfg.https_bind.ip() } else { Ipv4Addr::LOCALHOST.into() };
+        let inner = std::net::TcpListener::bind((ip, 0))?;
+        inner.set_nonblocking(true)?;
+        (inner, Some(tokio::net::TcpListener::from_std(listener)?))
+    } else {
+        (listener, None)
+    };
+    let inner = listener.local_addr()?;
     let public_url: RelayUrl = cfg
         .public_url(bound_port)
         .parse()
         .map_err(|e: iroh::RelayUrlParseError| StartError::Config(e.to_string()))?;
     let internal_url: RelayUrl = cfg
-        .internal_url(bound_port)
+        .internal_url(inner.port())
         .parse()
         .map_err(|e: iroh::RelayUrlParseError| StartError::Config(e.to_string()))?;
 
@@ -335,48 +484,15 @@ pub async fn start(
         .await
         .map_err(|e| StartError::Relay(e.to_string()))?;
 
-    // The mailbox endpoint: relay-only, talks to this relay through loopback only.
-    let transport = QuicTransportConfig::builder()
-        .max_concurrent_bidi_streams(VarInt::from_u32(l.max_streams_per_connection))
-        .max_concurrent_uni_streams(VarInt::from_u32(0))
-        .max_idle_timeout(Some(
-            Duration::from_secs(60)
-                .try_into()
-                .expect("60 s fits a QUIC idle timeout"),
-        ))
-        .stream_receive_window(VarInt::from_u32(1024 * 1024))
-        .receive_window(VarInt::from_u32(8 * 1024 * 1024))
-        .build();
-    let mut b = Endpoint::builder(presets::Minimal)
-        .secret_key(secret)
-        .alpns(vec![ALPN_MAILBOX.to_vec()])
-        .relay_mode(RelayMode::Custom(RelayMap::from(RelayConfig::new(
-            internal_url.clone(),
-            None,
-        ))))
-        .clear_ip_transports()
-        .clear_address_lookup()
-        .net_report_config(crate::common::net_report_config())
-        .transport_config(transport)
-        .min_relay_protocol_version(iroh::RelayProtocolVersion::V3)
-        .dns_resolver(DnsResolver::custom(LoopbackResolver::new(
-            cfg.host(),
-            cfg.main_bind(),
-        )));
-    if !extra_roots.is_empty() {
-        b = b.ca_tls_config(CaTlsConfig::default().with_extra_roots(extra_roots));
-    }
-    let endpoint = b
-        .bind()
-        .await
-        .map_err(|e| StartError::Endpoint(e.to_string()))?;
+    let endpoint = mailbox_endpoint(l, secret, internal_url, cfg.host(), inner, extra_roots).await?;
 
     let mut tasks = Vec::new();
     {
         let svc = service.clone();
         let ep = endpoint.clone();
-        tasks.push(tokio::spawn(async move { svc.serve(ep).await }));
+        tasks.push(tokio::spawn(async move { svc.serve(ep, Side::Friends).await }));
     }
+    let public = start_public(&cfg, &service, &mut tasks).await?;
     {
         let svc = service.clone();
         tasks.push(tokio::spawn(async move {
@@ -387,25 +503,44 @@ pub async fn start(
             }
         }));
     }
-    if let (Some(l), Some(svc)) = (onion_listener, relay.relay_service().cloned()) {
-        tasks.push(tokio::spawn(async move {
-            loop {
-                match l.accept().await {
-                    Ok((s, _)) => {
-                        let _ = s.set_nodelay(true);
-                        tokio::spawn(svc.clone().handle_connection(s, None, Duration::from_secs(30)));
-                    }
-                    Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
-                }
-            }
-        }));
-    }
-    if wait_online
-        && tokio::time::timeout(Duration::from_secs(20), endpoint.online())
-            .await
-            .is_err()
     {
-        warn!("le service boîte aux lettres n'a pas pu joindre le relais");
+        let svc = service.clone();
+        tasks.push(tokio::spawn(async move { svc.public_loop().await }));
+    }
+    // With a certificate, the iroh relay only listens for HTTPS: those who come through Tor get a plain way in.
+    let plain_inner = match (&onion_listener, relay.relay_service().cloned()) {
+        (Some(_), Some(svc)) => {
+            let l = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+            let at = l.local_addr()?;
+            tasks.push(accept(l, move |s| svc.clone().handle_connection(s, None, Duration::from_secs(30))));
+            at
+        }
+        _ => inner,
+    };
+    let front = Front { side: Side::Friends, service: service.clone(), inner: plain_inner };
+    if let Some(l) = outside {
+        if plain {
+            let f = front.clone();
+            tasks.push(accept(l, move |s| f.clone().serve(s)));
+        } else {
+            let f = Front { side: Side::Friends, service: service.clone(), inner };
+            tasks.push(accept(l, move |s| f.clone().serve_tls(s)));
+        }
+    }
+    if let Some(l) = onion_listener {
+        let f = front.clone();
+        tasks.push(accept(l, move |s| f.clone().serve(s)));
+    }
+    if wait_online {
+        let online = async {
+            endpoint.online().await;
+            if let Some(p) = &public {
+                p.endpoint.online().await;
+            }
+        };
+        if tokio::time::timeout(Duration::from_secs(20), online).await.is_err() {
+            warn!("le service boîte aux lettres n'a pas pu joindre le relais");
+        }
     }
     info!(
         "relais prêt sur le port {bound_port} ; URL publique {public_url} ; boîte aux lettres {}",
@@ -418,6 +553,8 @@ pub async fn start(
         public_url,
         bound_port,
         onion_port,
+        front,
+        public,
         tasks,
     })
 }

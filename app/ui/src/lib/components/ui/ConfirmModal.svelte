@@ -1,5 +1,6 @@
 <!-- Confirmation simple (quitter, supprimer, retirer un ami...). -->
 <script lang="ts">
+  import { here } from "../../util/platform";
   import Modal from "./Modal.svelte";
   import Button from "./Button.svelte";
   import { ui } from "../../state/ui.svelte";
@@ -32,7 +33,7 @@
 </script>
 
 <Modal {title} {onclose}>
-  <p class="text">{text}</p>
+  <p class="text">{here(text)}</p>
   {#snippet footer()}
     <Button variant="secondary" onclick={onclose}>{cancel}</Button>
     <Button variant={danger ? "danger" : "primary"} loading={busy} onclick={go} data-autofocus>{confirm}</Button>

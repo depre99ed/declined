@@ -1,5 +1,6 @@
 <!-- « Supprimer le message » avec aperçu (Maj+clic supprime sans confirmation, comme Discord). -->
 <script lang="ts">
+  import { vp } from "../../state/viewport.svelte";
   import { styleOf } from "../../decor/style.svelte";
   import type { Message } from "../../api/types";
   import { core, errorText } from "../../state/core.svelte";
@@ -34,7 +35,7 @@
       <Markdown content={message.content || (message.attachments.length ? `${message.attachments.length} pièce(s) jointe(s)` : "")} />
     </div>
   </div>
-  <p class="tip"><strong>Astuce :</strong> maintiens Maj en cliquant sur « Supprimer le message » pour ignorer cette confirmation.</p>
+  {#if !vp.mobile}<p class="tip"><strong>Astuce :</strong> maintiens Maj en cliquant sur « Supprimer le message » pour ignorer cette confirmation.</p>{/if}
   {#snippet footer()}
     <Button variant="secondary" onclick={onclose}>Annuler</Button>
     <Button variant="danger" loading={busy} onclick={go} data-autofocus>Supprimer</Button>

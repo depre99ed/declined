@@ -56,6 +56,37 @@ pub struct Backup {
     pub folders: Vec<ServerFolder>,
 }
 
+impl Backup {
+    pub(super) fn empty() -> Self {
+        Backup {
+            personas: Vec::new(),
+            version: 0,
+            identity: Vec::new(),
+            device_secret: [0; 32],
+            created_at: 0,
+            profile: Profile::default(),
+            card_rev: 0,
+            settings: String::new(),
+            relays: Vec::new(),
+            contacts: Vec::new(),
+            dms: Vec::new(),
+            spaces: Vec::new(),
+            assets: Vec::new(),
+            decorations: Vec::new(),
+            chans: Vec::new(),
+            leases: Vec::new(),
+            wiped: Vec::new(),
+            messages: Vec::new(),
+            hidden: BTreeSet::new(),
+            hidden_code: None,
+            folders: Vec::new(),
+        }
+    }
+}
+
+/// Écart d'horloge admis entre deux appareils, pour un ordre d'effacement.
+pub(super) const CLOCK_SLACK: i64 = 10 * 60_000;
+
 impl State {
     /// Heure fiable : ne recule jamais, même si l'horloge du PC est reculée.
     pub fn safe_now(&self) -> i64 {
@@ -159,23 +190,37 @@ impl State {
 
     /// Donne (ou prolonge, au plus deux fois par jour) à une personne le droit de garder mes messages.
     pub fn ensure_lease(&mut self, uid: &str) {
+        // Confié à mon appareil principal, un renouvellement passerait pour fait alors qu'il n'est pas parti.
+        if !self.reaches(uid) {
+            return;
+        }
         let Some(c) = self.contacts.get(uid).filter(|c| !c.transient) else { return };
         let now = now_ms() as u64 / 1000;
         let until = now + self.settings.lease_days.clamp(1, 3650) as u64 * DAY_S;
         let fp: Fingerprint = c.identity.fingerprint();
         let g = match self.my_leases.get(uid) {
             Some(g) if now < g.issued_at + DAY_S / 2 && g.expires_at.abs_diff(until) < DAY_S => return,
-            Some(g) => g.renew(&self.identity, now, until),
+            // Numéros épuisés (un appareil volé a pu les pousser au bout) : un bail neuf, avec une autre clé.
+            Some(g) => g.renew(&self.identity, now, until).or_else(|_| LeaseGrant::issue(&self.identity, &fp, &LeaseKey::generate(), now, until)),
             None => LeaseGrant::issue(&self.identity, &fp, &LeaseKey::generate(), now, until),
         };
         match g.map_err(Fail::from).and_then(|g| Ok((encode(&g)?, g))) {
             Ok((bytes, g)) => {
                 let _ = self.store.put_record("mylease", uid, &g);
+                self.tell_lease(uid, &g);
                 self.my_leases.insert(uid.into(), g);
                 self.enqueue(uid, &AppPayload::LeaseGrant(bytes), true, None);
             }
             Err(e) => tracing::error!("bail : {e}"),
         }
+    }
+
+    /// Un appareil retiré connaissait les clés de tous mes baux, et a pu en fausser les numéros : tout est neuf.
+    pub(super) fn replace_all_leases(&mut self) {
+        for u in std::mem::take(&mut self.my_leases).into_keys() {
+            let _ = self.store.delete_record("mylease", &u);
+        }
+        self.renew_all_leases();
     }
 
     pub fn renew_all_leases(&mut self) {
@@ -211,6 +256,7 @@ impl State {
                     }
                     c.rec.note.clear();
                     c.rec.mailbox = None;
+                    c.peer.devices.iter_mut().for_each(|d| d.mailbox = None);
                     c.custom = None;
                 }
                 // Ses images, sauf celles que quelqu'un d'autre (ou moi) utilise aussi.
@@ -221,7 +267,8 @@ impl State {
                     }
                 }
                 self.save_contact(from);
-                self.purge_outbox(from);
+                self.save_peer(from);
+                self.forget_queues(from);
                 self.need_compact = true;
                 self.emit_user(from);
             }
@@ -241,8 +288,14 @@ impl State {
     }
 
     /// Efface tout ce qu'une personne a écrit jusqu'à `until`, partout ou dans une conversation.
+    ///
+    /// `until` vient d'un ordre signé, mais sa date est celle de l'horloge de l'auteur, ou de qui a volé un de
+    /// ses appareils. Datée de loin, elle ferait refuser en silence tout ce qu'il écrira d'ici là : on n'efface
+    /// que ce qui peut exister, et une date à plus de dix minutes d'ici ne vaut pas mieux que « maintenant ».
     pub fn wipe_user(&mut self, uid: &str, until: i64, space: Option<&str>) {
-        self.erase_from(uid, until, space);
+        let now = now_ms();
+        self.erase_from(uid, until.min(now + DAY_S as i64 * 1000), space);
+        let until = if until > now + CLOCK_SLACK { now } else { until };
         // On s'en souvient : quelqu'un qui n'a pas reçu l'ordre ne pourra pas les faire revenir.
         let spaces: Vec<String> = match space {
             Some(s) => vec![s.into()],
@@ -328,9 +381,7 @@ impl State {
             Some(d) => vec![d.peer.clone()],
             None => self.member_ids(space),
         };
-        for u in to {
-            self.enqueue(&u, &AppPayload::Wipe(bytes.clone()), true, None);
-        }
+        self.send_mine(&to, &AppPayload::Wipe(bytes), None, Vec::new());
         let me = self.me.clone();
         self.drop_capsules(|r| r.space == space);
         self.wipe_user(&me, now_ms(), Some(space));
@@ -342,16 +393,23 @@ impl State {
         let now = now_ms() as u64 / 1000;
         let order = WipeOrder::issue(&self.identity, None, WipeScope::Everything, now);
         let Ok(bytes) = encode(&order).and_then(|b| encode(&AppPayload::Wipe(b))) else { return Vec::new() };
-        let all: Vec<Uid> = self.contacts.iter().filter(|(_, c)| !c.transient).map(|(u, _)| u.clone()).collect();
-        all.into_iter()
-            .filter_map(|u| {
+        self.everywhere()
+            .into_iter()
+            .filter_map(|k| {
                 // Session neuve : l'ordre doit être lisible même si l'autre a perdu les anciennes.
-                self.open_session(&u).ok()?;
-                let (node, ct) = self.encrypt_for(&u, &bytes).ok()?;
-                let mb = self.contacts.get(&u).and_then(|c| c.rec.mailbox.clone());
-                Some((u, node, mb, ct))
+                self.open_session(&k).ok()?;
+                let (node, ct) = self.encrypt_for(&k, &bytes).ok()?;
+                let mb = self.dest(&k).and_then(|d| d.mailbox);
+                Some((k, node, mb, ct))
             })
             .collect()
+    }
+
+    /// Tous les appareils à prévenir d'un effacement : les miens, et ceux de mes contacts qui me
+    /// connaissent (les autres le seront par mon appareil principal, prévenu lui aussi).
+    pub(super) fn everywhere(&self) -> Vec<String> {
+        let own = self.other_nodes().into_iter().map(|n| super::devices::device_addr(&self.me, &n));
+        own.chain(self.contacts.iter().filter(|(u, c)| !c.transient && self.is_known_by(u)).flat_map(|(u, _)| self.queues(u))).collect()
     }
 
     // ------------------------------------------------------------ ménage régulier
@@ -421,7 +479,7 @@ impl State {
         let due: Vec<Uid> = self.recheck.iter().filter(|(_, t)| t.elapsed() > Duration::from_secs(60)).map(|(u, _)| u.clone()).collect();
         for u in due {
             self.recheck.remove(&u);
-            if self.contacts.get(&u).is_some_and(|c| c.online) {
+            if self.is_up(&u) {
                 self.requeue(&u);
             }
         }

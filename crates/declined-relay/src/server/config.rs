@@ -112,6 +112,68 @@ impl Default for Limits {
     }
 }
 
+/// Public service: a small mailbox for anyone who asks, against a proof of work. Off by default. Everything here is
+/// apart from [`Limits`], which stay reserved for the owner and their friends.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Public {
+    /// Open to everybody. `declined-relay public on|off` changes it without a restart, and wins over this line.
+    pub enabled: bool,
+    /// Onion address for strangers, given by a second Tor program that serves nothing else. Never the friends' one:
+    /// strangers must not learn it, and an attack on this one must not slow friends down. Without it the public
+    /// service cannot open.
+    pub onion: Option<String>,
+    /// Unix socket where the relay waits for that second Tor program, in a directory of its own: this Tor must not
+    /// see the friends' socket.
+    pub socket: Option<PathBuf>,
+    /// Or an address, when the two do not share a directory (containers). To be reachable by that Tor alone.
+    pub bind: Option<SocketAddr>,
+    /// Public mailboxes at most.
+    pub max_mailboxes: u32,
+    /// Disk for all of them together (MiB).
+    pub disk_mib: u64,
+    /// Space per mailbox (MiB).
+    pub mailbox_mib: u64,
+    /// Largest file (MiB).
+    pub file_mib: u64,
+    /// Max lifetime of a message (days, 1..=14).
+    pub days: u32,
+    /// A mailbox its owner has not opened for this many days is deleted.
+    pub idle_days: u32,
+    /// Deposits per minute in one mailbox.
+    pub deposits_per_minute: u32,
+    /// Bandwidth per person (KiB/s).
+    pub kib_per_second: u32,
+    /// Bandwidth for the whole public (KiB/s), both directions together. Eight times less while friends need it.
+    pub total_kib_per_second: u32,
+    /// Simultaneous connections for the whole public.
+    pub connections: u32,
+    /// Difficulty of the proof of work when all is quiet (0..=12). One more doubles it: 7 is 1 to 2 s on a PC.
+    pub work_bits: u8,
+}
+
+impl Default for Public {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            onion: None,
+            socket: None,
+            bind: None,
+            max_mailboxes: 1000,
+            disk_mib: 10 * 1024,
+            mailbox_mib: 40,
+            file_mib: 25,
+            days: 7,
+            idle_days: 30,
+            deposits_per_minute: 30,
+            kib_per_second: 512,
+            total_kib_per_second: 2048,
+            connections: 300,
+            work_bits: declined_crypto::work::BASE_BITS,
+        }
+    }
+}
+
 /// The whole configuration file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -175,6 +237,9 @@ pub struct Config {
     /// Limits.
     #[serde(default)]
     pub limits: Limits,
+    /// Service for strangers. Off by default.
+    #[serde(default)]
+    pub public: Public,
     /// Endpoints allowed to create a mailbox without a pairing code.
     #[serde(default)]
     pub owners: Vec<OwnerEntry>,
@@ -241,6 +306,7 @@ impl Config {
             relay_access: RelayAccess::Token,
             log: d_log(),
             limits: Limits::default(),
+            public: Public::default(),
             owners: Vec::new(),
         }
     }
@@ -309,6 +375,34 @@ impl Config {
         {
             return bad("une limite vaut 0 (ou transfer_idle_secs < 5)");
         }
+        let p = &self.public;
+        if !(1..=14).contains(&p.days) || p.work_bits > declined_crypto::work::MAX_BITS {
+            return bad("`public.days` doit être entre 1 et 14, `public.work_bits` entre 0 et 12");
+        }
+        if p.max_mailboxes == 0 || p.disk_mib == 0 || p.file_mib == 0 || p.idle_days == 0 || p.deposits_per_minute == 0 || p.kib_per_second == 0 || p.total_kib_per_second == 0 || p.connections == 0 {
+            return bad("une limite de `[public]` vaut 0");
+        }
+        if p.mailbox_mib < p.file_mib {
+            return bad("`public.mailbox_mib` doit être au moins `public.file_mib`");
+        }
+        if let Some(o) = &p.onion {
+            if !crate::common::is_onion(o) {
+                return bad("`public.onion` doit être une adresse .onion v3 (56 caractères + .onion)");
+            }
+            if self.onion.as_ref() == Some(o) {
+                return bad("`public.onion` doit être une AUTRE adresse que `onion` : celle de tes amis ne se montre jamais aux inconnus");
+            }
+        }
+        let dir = |s: &Option<PathBuf>| s.as_ref().and_then(|s| s.parent()).map(PathBuf::from);
+        if dir(&p.socket).is_some() && dir(&p.socket) == dir(&self.onion_socket) {
+            return bad("`public.socket` doit être dans un autre dossier que `onion_socket` : le Tor du public ne doit pas voir la prise de tes amis");
+        }
+        if p.bind.is_some_and(|b| b.port() != 0 && [self.onion_bind.port(), self.https_bind.port()].contains(&b.port())) {
+            return bad("`public.bind` doit être un autre port que ceux de tes amis");
+        }
+        if p.enabled && !self.can_be_public() {
+            return bad("`public.enabled` exige `public.onion`, et `public.socket` ou `public.bind` : les inconnus ont leur propre adresse Tor");
+        }
         match self.tls {
             TlsMode::InsecureLocalHttp => {
                 if !self.https_bind.ip().is_loopback() {
@@ -345,6 +439,16 @@ impl Config {
             }
         }
         Ok(())
+    }
+
+    /// Strangers have an onion address and a way in of their own, or there is no public service.
+    pub fn can_be_public(&self) -> bool {
+        self.public.onion.is_some() && (self.public.socket.is_some() || self.public.bind.is_some())
+    }
+
+    /// URL strangers use.
+    pub fn stranger_url(&self) -> Option<String> {
+        self.public.onion.as_ref().map(|o| format!("http://{o}"))
     }
 
     /// Main listening address.
@@ -457,6 +561,27 @@ mod tests {
         let c = Config::parse(&format!("domain = \"a.b\"\nonion = \"{onion}\"\n")).unwrap();
         assert_eq!(c.public_url(8443), "https://a.b");
         assert!(Config::parse("domain = \"a.b\"\nonion = \"court.onion\"\n").is_err());
+    }
+
+    #[test]
+    fn the_public_service_is_off_by_default_and_needs_tor() {
+        let onion = "a".repeat(56) + ".onion";
+        let old = format!("tls = \"onion\"\nquic_discovery = false\nonion = \"{onion}\"\n[limits]\nmax_mailboxes = 64\n");
+        let c = Config::parse(&old).unwrap();
+        assert!(!c.public.enabled && !c.can_be_public(), "jamais de repli sur l'adresse des amis");
+        let own = "b".repeat(56) + ".onion";
+        let old = old.replace("[limits]", "onion_socket = \"/r/porte/relais.sock\"\n[limits]");
+        let with = |o: &str, d: &str| Config::parse(&format!("{old}[public]\nenabled = true\nonion = \"{o}\"\nsocket = \"{d}/public.sock\"\n"));
+        assert!(with(&own, "/r/porte-public").unwrap().can_be_public());
+        assert!(with(&onion, "/r/porte-public").is_err(), "la même adresse que les amis");
+        assert!(with(&own, "/r/porte").is_err(), "le même dossier que les amis");
+        assert!(with("relais.exemple.org", "/r/porte-public").is_err());
+        assert!(Config::parse(&format!("{old}[public]\nenabled = true\n")).is_err());
+        assert!(Config::parse(&format!("{old}[public]\nenabled = true\nonion = \"{own}\"\n")).is_err(), "sans prise");
+        assert!(Config::parse("domain = \"a.b\"\n[public]\nenabled = true\n").is_err());
+        for bad in ["days = 15", "connections = 0", "file_mib = 50", "work_bits = 13", "inconnu = 1"] {
+            assert!(Config::parse(&format!("{old}[public]\n{bad}\n")).is_err(), "{bad}");
+        }
     }
 
     #[test]

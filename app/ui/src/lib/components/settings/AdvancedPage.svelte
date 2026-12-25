@@ -1,5 +1,7 @@
 <!-- Avancé : tout ce que l'appli fait et tout ce qui se règle. Rien ici n'est nécessaire au quotidien. -->
 <script lang="ts">
+  import { words } from "../../util/words";
+  import { vp } from "../../state/viewport.svelte";
   import { core } from "../../state/core.svelte";
   import Toggle from "../ui/Toggle.svelte";
   import Select from "../ui/Select.svelte";
@@ -24,7 +26,7 @@
 <Section id="liaisons" title="Liaisons en cours" text="Par où passent tes données en ce moment, personne par personne. Ces adresses ne sont ni enregistrées ni envoyées."><AdvancedLinks /></Section>
 
 <Section id="connexion" title="Connexion">
-  <Row label="Port réseau" text="Fixe-le si tu veux ouvrir ce port sur ta box pour ce PC. 0 laisse Windows choisir. Changer coupe les liaisons un instant.">
+  <Row label="Port réseau" text={vp.mobile ? "Fixe-le si tu veux ouvrir ce port sur ta box pour ce téléphone. 0 laisse le système choisir. Changer coupe les liaisons un instant." : "Fixe-le si tu veux ouvrir ce port sur ta box pour ce PC. 0 laisse Windows choisir. Changer coupe les liaisons un instant."}>
     {#snippet control()}<NumberField label="Port réseau" value={s.udpPort} min={0} max={65535} onchange={(v) => core.setSettings({ udpPort: v })} />{/snippet}
   </Row>
   <Row label="Relève de la boîte aux lettres" text="Secondes entre deux visites à ton relais. 0 : toutes les 10 secondes, ou 4 avec Tor. Plus court, les messages en attente arrivent plus vite et ta connexion travaille plus.">
@@ -54,7 +56,7 @@
 </Section>
 
 <Section id="image" title="Image des appels" text="Ces choix s'appliquent au prochain démarrage de la caméra ou du partage.">
-  <Row label="Format vidéo" text="Si ton PC ne sait pas l'encoder, l'appli en prend un autre.">
+  <Row label="Format vidéo" text="Si {words.yours} ne sait pas l'encoder, l'appli en prend un autre.">
     {#snippet control()}<div class="sel"><Select label="Format vidéo" value={s.videoCodec} options={CODECS} onchange={(v) => core.setSettings({ videoCodec: v })} /></div>{/snippet}
   </Row>
   <Row label="Encoder avec la carte graphique" text="Coupé, le processeur fait le travail : utile si l'image se dégrade pendant un jeu.">
@@ -72,9 +74,11 @@
 </Section>
 
 <Section id="appli" title="Appli">
+  {#if !vp.mobile}
   <Row label="Libérer la mémoire en arrière-plan" text="Quand tu fais autre chose depuis 20 secondes, l'appli rend la mémoire dont elle n'a plus besoin. Rien ne s'arrête, et elle revient aussitôt.">
     {#snippet control()}<Toggle label="Libérer la mémoire en arrière-plan" checked={s.restInBackground} onchange={(v) => core.setSettings({ restInBackground: v })} />{/snippet}
   </Row>
+  {/if}
   <Row label="Animations" text="Coupées, tout apparaît d'un coup, et les décorations restent fixes.">
     {#snippet control()}<Toggle label="Animations" checked={s.animations} onchange={(v) => core.setSettings({ animations: v })} />{/snippet}
   </Row>
@@ -82,7 +86,7 @@
 
 <Section id="chiffrement" title="Chiffrement" text="Il n'y a rien à régler ici, exprès : un chiffrement qu'on peut affaiblir finit par l'être. Voici ce que l'appli utilise."><AdvancedCrypto /></Section>
 
-<Section id="journal" title="Journal" text="Ce que l'appli fait, ligne par ligne, pour comprendre un problème. Il reste en mémoire sur ce PC, et disparaît quand tu l'éteins ou que l'appli se verrouille."><AdvancedJournal /></Section>
+<Section id="journal" title="Journal" text="Ce que l'appli fait, ligne par ligne, pour comprendre un problème. Il reste en mémoire sur {words.here}, et disparaît quand tu l'éteins ou que l'appli se verrouille."><AdvancedJournal /></Section>
 
 <Section id="tous" title="Tous les réglages" text="La liste complète de ce que l'appli enregistre, y compris ce qui n'a pas de bouton ailleurs."><AdvancedAll /></Section>
 

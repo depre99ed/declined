@@ -1,5 +1,6 @@
 <!-- Mot de passe de contrainte : le définir, le changer ou le retirer. Les limites sont dites avant la validation. -->
 <script lang="ts">
+  import { words } from "../../util/words";
   import { tick } from "svelte";
   import { core, errorText } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
@@ -69,7 +70,7 @@
     {#if !remove}
       <Notice tone="warning">
         <ul>
-          <li>Il efface définitivement ton identité, tes messages et tes fichiers de ce PC, sans demander de confirmation.</li>
+          <li>Il efface définitivement ton identité, tes messages et tes fichiers de {words.here}, sans demander de confirmation.</li>
           <li>Il ordonne aussi à tes contacts d'effacer les messages que tu leur as envoyés.</li>
           <li>Détruire des données pendant une enquête peut être puni par la loi.</li>
         </ul>

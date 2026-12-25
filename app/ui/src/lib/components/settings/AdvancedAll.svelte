@@ -1,5 +1,6 @@
 <!-- Chaque réglage enregistré : valeur, valeur d'origine, changement direct. -->
 <script lang="ts">
+  import { vp } from "../../state/viewport.svelte";
   import type { Settings } from "../../api/types";
   import { core } from "../../state/core.svelte";
   import { copyText } from "../../util/clipboard";
@@ -8,7 +9,8 @@
   import Button from "../ui/Button.svelte";
   import TextInput from "../ui/TextInput.svelte";
   import Toggle from "../ui/Toggle.svelte";
-  import { EXPLAIN, READ_ONLY } from "./allSettings";
+  import { isPhone } from "../../util/platform";
+  import { DESKTOP_ONLY, EXPLAIN, EXPLAIN_PHONE, READ_ONLY } from "./allSettings";
 
   type Key = keyof Settings;
   const ALL = (Object.keys(EXPLAIN) as Key[]).sort((a, b) => a.localeCompare(b));
@@ -28,7 +30,8 @@
       .toLowerCase()
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "");
-  const keys = $derived(ALL.filter((k) => norm(k + " " + EXPLAIN[k]).includes(norm(query.trim())) && (!changed || (!same(k) && !READ_ONLY.has(k)))));
+  const explain = (k: Key) => (vp.mobile && EXPLAIN_PHONE[k]) || EXPLAIN[k];
+  const keys = $derived(ALL.filter((k) => !((vp.mobile || isPhone) && DESKTOP_ONLY.has(k)) && norm(k + " " + explain(k)).includes(norm(query.trim())) && (!changed || (!same(k) && !READ_ONLY.has(k)))));
   const count = (n: number) => `${n} élément${n > 1 ? "s" : ""}`;
   const show = (v: unknown) => (Array.isArray(v) ? count(v.length) : v && typeof v === "object" ? count(Object.keys(v).length) : v === null || v === "" ? "vide" : v === true ? "oui" : v === false ? "non" : String(v));
   const set = (k: Key, v: unknown) => core.setSettings({ [k]: v } as Partial<Settings>);
@@ -49,12 +52,12 @@
 </div>
 <ul>
   {#each keys as k (k)}
-    {@const v = s[k]}
+    {@const v = k === "hideTor" ? core.hidesTor : s[k]}
     {@const back = !same(k) && !!base && !READ_ONLY.has(k)}
     <li>
       <div>
         <code class="selectable">{k}</code>
-        <p>{EXPLAIN[k]}{back ? ` D'origine : ${show(base![k])}.` : ""}</p>
+        <p>{explain(k)}{back ? ` D'origine : ${show(base![k])}.` : ""}</p>
       </div>
       {#if back}
         <button type="button" class="ic" aria-label="Remettre {k} à sa valeur d'origine" use:tooltip={"Remettre la valeur d'origine"} onclick={() => set(k, base![k])}><RotateCcw size={18} /></button>

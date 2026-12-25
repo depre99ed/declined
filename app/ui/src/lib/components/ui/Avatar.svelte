@@ -54,7 +54,7 @@
       host.removeEventListener("mouseleave", off);
     };
   });
-  const TABLE: Record<number, [number, number]> = { 16: [6, 2], 20: [7, 2], 24: [8, 2.5], 32: [10, 3], 40: [12, 3], 56: [15, 4], 80: [16, 6], 92: [20, 6], 120: [24, 8] };
+  const TABLE: Record<number, [number, number]> = { 16: [6, 2], 20: [7, 2], 24: [8, 2.5], 32: [10, 3], 40: [12, 3], 56: [15, 4], 60: [13, 4], 80: [16, 6], 92: [20, 6], 120: [24, 8] };
   const geo = $derived(TABLE[size] ?? [Math.round(size * 0.3), Math.max(2, Math.round(size * 0.08))]);
   const dot = $derived(geo[0]);
   const ring = $derived(geo[1]);

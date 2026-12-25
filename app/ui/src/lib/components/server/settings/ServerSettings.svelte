@@ -21,6 +21,7 @@
   import BansPage from "./BansPage.svelte";
   import DeleteServerModal from "../DeleteServerModal.svelte";
 
+  import { initials } from "../../../util/avatar";
   let { serverId, page: initial, onclose }: { serverId: string; page?: ServerPageId; onclose: () => void } = $props();
   const server = $derived(core.server(serverId));
   const can = (p: Permission) => core.can(serverId, p);
@@ -57,7 +58,10 @@
 </script>
 
 {#if server}
-  <FullSettings label="Paramètres du serveur" {groups} bind:page wide={page === "profile" || page === "members"} bare={page === "roles" && !!roleId} {onclose}>
+  <FullSettings label="Paramètres du serveur" {groups} bind:page wide={page === "profile" || page === "members"} bare={page === "roles" && !!roleId} {onclose} direct={!!initial} onup={() => (page === "roles" && roleId ? ((roleId = null), true) : false)}>
+    {#snippet head()}
+      <div class="who"><span>{#if server.icon}<img src={server.icon.url} alt="" />{:else}{initials(server.name)}{/if}</span><p>{server.name}</p></div>
+    {/snippet}
     {#if page === "profile"}
       <ServerProfilePage {server} />
     {:else if page === "emojis"}
@@ -81,3 +85,31 @@
     {/if}
   </FullSettings>
 {/if}
+
+<style>
+  .who {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 26px 0 16px;
+    font-size: var(--fs-16);
+    font-weight: 500;
+  }
+  .who span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 64px;
+    height: 64px;
+    border-radius: 20px;
+    background: var(--bg-icon);
+    font-size: var(--fs-20);
+    overflow: hidden;
+  }
+  .who img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+</style>

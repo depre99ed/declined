@@ -202,7 +202,7 @@ impl Invite {
     }
 }
 
-fn base32_encode(data: &[u8]) -> String {
+pub(crate) fn base32_encode(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(5) * 8);
     let (mut acc, mut bits) = (0u32, 0u32);
     for &b in data {
@@ -220,7 +220,7 @@ fn base32_encode(data: &[u8]) -> String {
     out
 }
 
-fn base32_decode(s: &str) -> Option<Vec<u8>> {
+pub(crate) fn base32_decode(s: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(s.len() * 5 / 8);
     let (mut acc, mut bits) = (0u32, 0u32);
     for c in s.bytes() {

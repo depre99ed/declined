@@ -1,5 +1,6 @@
 <!-- Importer une décoration : fichier, genre, nom, aperçu avec le gabarit superposé. -->
 <script lang="ts">
+  import { vp } from "../../state/viewport.svelte";
   import { avatarOf } from "../../util/avatar";
   import type { ProfileStyle } from "../../api/types";
   import { core, errorText } from "../../state/core.svelte";
@@ -150,7 +151,7 @@
         >
           <ImagePlus size={24} />
           <span class="d1 ellipsis">{chosen ? chosen.name : path ? describePath(path).name : "Choisir une image ou la déposer ici"}</span>
-          <span class="d2">{path ? "Déposée telle quelle, sans aperçu. Pour qu'elle s'ajuste au gabarit, choisis-la en cliquant ici." : info ? `${info.width} × ${info.height} px${info.animated ? ", animée" : ""}` : "PNG, JPEG, APNG, GIF ou WebP. 1 Mo au maximum si elle est animée."}</span>
+          <span class="d2">{path ? vp.mobile ? "Déposée telle quelle, sans aperçu. Pour qu'elle s'ajuste au gabarit, choisis-la en appuyant ici." : "Déposée telle quelle, sans aperçu. Pour qu'elle s'ajuste au gabarit, choisis-la en cliquant ici." : info ? `${info.width} × ${info.height} px${info.animated ? ", animée" : ""}` : "PNG, JPEG, APNG, GIF ou WebP. 1 Mo au maximum si elle est animée."}</span>
         </button>
         <input class="file" type="file" accept="image/png,image/jpeg,image/apng,image/gif,image/webp" bind:this={input} tabindex="-1" aria-hidden="true" onchange={(e) => { choose(e.currentTarget.files?.[0]); e.currentTarget.value = ""; }} />
         <p class="tpl">Gabarit : {t.hint}.</p>

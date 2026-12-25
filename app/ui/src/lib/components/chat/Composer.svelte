@@ -4,10 +4,13 @@
   mode lent, badge éphémère. Flèche haut (zone vide) = modifier mon dernier message.
 -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import { isTauri } from "../../api";
   import { core, errorText } from "../../state/core.svelte";
   import { drafts, merge, type Draft } from "../../state/drafts";
   import { ui } from "../../state/ui.svelte";
+  import { vp } from "../../state/viewport.svelte";
+  import ComposerPanel, { type PanelKind } from "../mobile/ComposerPanel.svelte";
   import { autosize } from "../../actions/autosize";
   import { tooltip } from "../../actions/tooltip";
   import { describePath, mayHideData, releaseFile, type LocalFile } from "../../util/files";
@@ -16,7 +19,7 @@
   import { ephemeralLabel } from "../../util/ephemeral";
   import { stageFiles } from "../../util/stage";
   import { searchEmojis } from "../../util/emoji";
-  import { Plus, Smile, Paperclip, X, AtSign, Trash2, FileIcon, Timer, Upload, MessagesSquare, Hash, NumberOne, Mic, ChartBar, FileText, Sticker, LockKeyhole } from "../../icons";
+  import { Plus, Smile, Paperclip, X, AtSign, Trash2, FileIcon, Timer, Upload, MessagesSquare, Hash, NumberOne, Mic, ChartBar, FileText, Sticker, LockKeyhole, Send, Keyboard } from "../../icons";
   import Avatar from "../ui/Avatar.svelte";
   import Button from "../ui/Button.svelte";
   import Popout from "../ui/Popout.svelte";
@@ -56,6 +59,17 @@
   let pickerOpen = $state(false);
   let stickerBtn = $state<HTMLButtonElement>();
   let stickersOpen = $state(false);
+  /** Téléphone : panneau à la place du clavier. */
+  let panel = $state<PanelKind | null>(null);
+  const show = (k: PanelKind) => {
+    if (panel === k || (panel && panel !== "more" && k !== "more")) {
+      panel = null;
+      if (k !== "more") ta?.focus();
+      return;
+    }
+    panel = k;
+    ta?.blur();
+  };
   /** Identité séparée : mes autocollants n'y sont pas proposés. */
   const persona = $derived(!!(ctx.serverId ? core.server(ctx.serverId)?.separateIdentity : ctx.dm?.asIdentity));
   /** Lecture unique : ne vaut que pour le prochain message. */
@@ -108,7 +122,7 @@
       }
       files = [...files, ...taken];
       watch(taken);
-      ta?.focus();
+      if (!vp.mobile) ta?.focus();
     },
   };
 
@@ -129,7 +143,7 @@
   }
 
   $effect(() => {
-    if (!disabled) ta?.focus();
+    if (!disabled && !vp.mobile) ta?.focus();
   });
 
   function insertAtCaret(t: string) {
@@ -138,11 +152,38 @@
     const end = ta.selectionEnd ?? text.length;
     text = text.slice(0, start) + t + text.slice(end);
     queueMicrotask(() => {
-      ta!.focus();
+      if (!panel) ta!.focus(); // téléphone : le panneau d'émojis reste, sans clavier
       ta!.setSelectionRange(start + t.length, start + t.length);
       ta!.dispatchEvent(new Event("input"));
     });
   }
+
+  function emoji(e: import("../../api/types").EmojiRef) {
+    if (e.customId) {
+      map.set(`:${e.name}:`, `<:${e.name}:${e.customId}>`);
+      insertAtCaret(`:${e.name}: `);
+    } else insertAtCaret(e.unicode ?? "");
+  }
+
+  /** Une zone de texte ne sait pas couper son invite avec « … » : on mesure. */
+  let hint = $state(untrack(() => placeholder));
+  $effect(() => {
+    hint = placeholder;
+    if (!vp.mobile || !ta) return;
+    const g = document.createElement("canvas").getContext("2d")!;
+    const fit = () => {
+      if (!ta?.clientWidth) return;
+      const cs = getComputedStyle(ta);
+      g.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      let t = placeholder;
+      while (t.length > 8 && g.measureText(t === placeholder ? t : t + "…").width > ta.clientWidth - 2) t = t.slice(0, -1);
+      hint = t === placeholder ? t : t.trimEnd() + "…";
+    };
+    const ro = new ResizeObserver(fit);
+    ro.observe(ta);
+    void document.fonts.ready.then(fit);
+    return () => ro.disconnect();
+  });
 
   // ---------- Autocomplétion ----------
   type Sugg = { key: string; label: string; sub?: string; avatar?: string; emoji?: import("../../api/types").EmojiRef; channel?: boolean; insert: string; token?: string };
@@ -251,7 +292,7 @@
       ctx.replyTo = replyTo;
       ui.toast("error", errorText(e));
     }
-    ta?.focus();
+    if (!vp.mobile) ta?.focus();
   }
 
   // ---------- Texte trop long ----------
@@ -289,6 +330,7 @@
     }
     if (cooldown > 0 && !exempt) return;
     pickerOpen = false;
+    panel = null;
     recording = true;
   }
   async function sendVoice(clip: Clip) {
@@ -301,7 +343,7 @@
   }
   function endRecording() {
     recording = false;
-    queueMicrotask(() => ta?.focus());
+    if (!vp.mobile) queueMicrotask(() => ta?.focus());
   }
 
   function onKey(e: KeyboardEvent) {
@@ -323,7 +365,8 @@
         return;
       }
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    // Au clavier d'un téléphone, Entrée passe à la ligne ; le bouton envoie.
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && (!vp.mobile || e.ctrlKey)) {
       e.preventDefault();
       send();
     } else if (e.key === "Escape" && ctx.replyTo) {
@@ -377,6 +420,23 @@
     releaseFile(f.path);
   }
 
+  /** Photos prises ou choisies sur le téléphone. */
+  async function addPhotos(list: File[]) {
+    try {
+      ctx.composer?.addFiles(await stageFiles(list));
+      panel = null;
+    } catch (err) {
+      ui.toast("error", errorText(err));
+    }
+  }
+  const mobileActions = $derived([
+    { label: "Sondage", icon: ChartBar, onclick: () => ui.openModal(PollModal, { channelId: ctx.channelId }) },
+    ...(ctx.serverId && !ctx.thread && ctx.can("CREATE_THREADS") ? [{ label: "Fil", icon: MessagesSquare, onclick: () => ui.openModal(CreateThreadModal, { message: null, channelId: ctx.channelId }) }] : []),
+    { label: "Capsule", icon: LockKeyhole, onclick: () => ui.openModal(CapsuleModal, { channelId: ctx.channelId }) },
+    ...(canAttach ? [{ label: "Fichiers", icon: Paperclip, onclick: () => void pickFiles().then(() => (panel = null)) }] : []),
+  ]);
+  const ready = $derived(!!text.trim() || files.length > 0);
+
   function plusMenu() {
     if (!plusBtn) return;
     const r = plusBtn.getBoundingClientRect();
@@ -392,7 +452,7 @@
 
 <svelte:window onkeydown={typeAnywhere} />
 
-<div class="composer" class:disabled bind:this={root}>
+<div class="composer" class:disabled class:panelled={!!panel} bind:this={root}>
   {#if suggestions.length && query}
     <div class="auto" role="listbox" aria-label="Suggestions">
       <div class="atitle">
@@ -468,14 +528,18 @@
       <VoiceRecorder onsend={sendVoice} onclose={endRecording} />
     {:else}
     <div class="row">
+      {#if vp.mobile}
+        <button type="button" class={["plus", { open: panel === "more" }]} aria-label={panel === "more" ? "Fermer" : "Photos et actions"} aria-expanded={panel === "more"} {disabled} onclick={() => show("more")}><Plus size={24} /></button>
+      {:else}
       <button type="button" class="plus" bind:this={plusBtn} aria-label="Plus d'options" {disabled} data-menu-trigger onclick={plusMenu}><Plus size={22} /></button>
+      {/if}
       <textarea
         class="scroll"
         bind:this={ta}
         bind:value={text}
         use:autosize={{ max: 0.5, value: text }}
         rows="1"
-        {placeholder}
+        placeholder={hint}
         aria-label={placeholder}
         {disabled}
         onkeydown={onKey}
@@ -483,8 +547,20 @@
         onclick={() => (caret = ta?.selectionStart ?? 0)}
         onkeyup={(e) => !["ArrowUp", "ArrowDown", "Enter", "Tab"].includes(e.key) && (caret = ta?.selectionStart ?? 0)}
         onpaste={onPaste}
+        onfocus={() => (panel = null)}
       ></textarea>
       <div class="tools">
+        {#if vp.mobile}
+          {#if size > MAX - 200}<span class="count tabular" class:over={size > MAX}>{(MAX - size).toLocaleString("fr-FR")}</span>{/if}
+          {#if !text || once}<button type="button" class="tool" class:on={once} aria-label="Lecture unique" aria-pressed={once} {disabled} onclick={() => (once = !once)}><NumberOne size={24} /></button>{/if}
+          <button type="button" class="tool" aria-label={panel && panel !== "more" ? "Clavier" : "Émojis et autocollants"} {disabled} onclick={() => show("emoji")}>{#if panel && panel !== "more"}<Keyboard size={24} />{:else}<Smile size={24} />{/if}</button>
+          {#if ready || !canAttach}
+            <!-- L'appui ne prend pas le focus : le clavier reste ouvert après l'envoi. -->
+            <button type="button" class="send" aria-label="Envoyer" disabled={disabled || !ready || (cooldown > 0 && !exempt)} onmousedown={(e) => e.preventDefault()} onclick={send}><Send size={18} /></button>
+          {:else}
+            <button type="button" class="tool" aria-label="Enregistrer un message vocal" {disabled} onclick={record}><Mic size={24} /></button>
+          {/if}
+        {:else}
         {#if Number.isFinite(ephemeralSeconds)}
           <span class="eph" use:tooltip={`Ce message sera effacé chez tout le monde après ${ephemeralLabel(ephemeralSeconds)}`}><Timer size={14} /> {ephemeralLabel(ephemeralSeconds)}</span>
         {/if}
@@ -500,11 +576,27 @@
         {#if canAttach && !text.trim() && !files.length}
           <button type="button" class="tool" aria-label="Enregistrer un message vocal" use:tooltip={"Message vocal"} {disabled} onclick={record}><Mic size={22} /></button>
         {/if}
+        {/if}
       </div>
     </div>
     {/if}
   </div>
 </div>
+
+{#if panel}
+  <ComposerPanel
+    bind:kind={panel}
+    serverId={ctx.serverId}
+    {persona}
+    stickers={canAttach}
+    actions={mobileActions}
+    onphotos={canAttach ? addPhotos : undefined}
+    onpaths={(p) => (ctx.composer?.addFiles(p.map(describePath)), (panel = null))}
+    onsticker={(id, from) => ((panel = null), void sendSticker(id, from))}
+    onemoji={emoji}
+    onclose={() => (panel = null)}
+  />
+{/if}
 
 {#if stickersOpen}
   <Popout anchor={stickerBtn} side="top" align="end" gap={16} label="Autocollants" onclose={() => (stickersOpen = false)}>
@@ -517,10 +609,7 @@
     <EmojiPicker
       serverId={ctx.serverId}
       onpick={(e, keep) => {
-        if (e.customId) {
-          map.set(`:${e.name}:`, `<:${e.name}:${e.customId}>`);
-          insertAtCaret(`:${e.name}: `);
-        } else insertAtCaret(e.unicode ?? "");
+        emoji(e);
         if (!keep) pickerOpen = false;
       }}
     />
@@ -528,6 +617,107 @@
 {/if}
 
 <style>
+  /* ---------- Téléphone : barre flottante (57 px, à 16 px des bords) ---------- */
+  :global([data-mobile]) .composer {
+    padding: 0 16px max(10px, var(--safe-b));
+  }
+  :global([data-mobile]) .composer.panelled {
+    padding-bottom: 10px;
+  }
+  :global([data-mobile]) .box {
+    border-radius: 20px;
+    background: var(--m-composer);
+    border-color: var(--m-composer-line);
+    overflow: hidden;
+  }
+  :global([data-mobile]) .row {
+    min-height: 55px;
+  }
+  :global([data-mobile]) .plus {
+    align-self: flex-end;
+    width: 52px;
+    height: calc(33px + 22px * var(--font-scale));
+    padding-left: 4px;
+  }
+  .plus :global(svg) {
+    transition: transform var(--t-mid) var(--ease);
+  }
+  .plus.open {
+    color: var(--text-strong);
+  }
+  .plus.open :global(svg) {
+    transform: rotate(45deg);
+  }
+  :global([data-mobile]) textarea {
+    padding: 17px 0 16px;
+    line-height: calc(22px * var(--font-scale));
+    max-height: 30vh;
+  }
+  :global([data-mobile]) textarea:placeholder-shown {
+    text-overflow: ellipsis;
+  }
+  :global([data-mobile]) .tools {
+    align-self: flex-end;
+    height: calc(33px + 22px * var(--font-scale));
+    padding-right: 7px;
+  }
+  :global([data-mobile]) .tool {
+    width: 42px;
+    height: 48px;
+  }
+  .send {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    margin: 0 4px 0 2px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--white);
+  }
+  .send:active {
+    background: var(--accent-active);
+  }
+  .send:disabled {
+    opacity: 0.4;
+  }
+  :global([data-mobile]) .auto {
+    left: 16px;
+    right: 16px;
+    bottom: calc(100% + 8px);
+    max-height: min(300px, 40vh);
+    border-radius: var(--m-r);
+  }
+  :global([data-mobile]) .arow {
+    height: 44px;
+  }
+  :global([data-mobile]) .replybar {
+    min-height: 44px;
+  }
+  :global([data-mobile]) .x {
+    padding: 14px;
+    margin: -14px -6px -14px -8px;
+  }
+  :global([data-mobile]) .ping {
+    height: 44px;
+  }
+  :global([data-mobile]) .tray {
+    gap: 12px;
+    padding: 12px;
+  }
+  :global([data-mobile]) .card {
+    width: 128px;
+  }
+  :global([data-mobile]) .thumb {
+    height: 96px;
+  }
+  :global([data-mobile]) .rm {
+    top: 0;
+    right: 0;
+    width: 40px;
+    height: 40px;
+  }
   .composer {
     position: relative;
     flex: none;

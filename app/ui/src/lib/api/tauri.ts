@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { Backend } from "./backend";
 import type * as T from "./types";
 import { learnFiles } from "../util/files";
+import { isPhone } from "../util/platform";
 
 const core = (method: string, args?: unknown) => invoke("core", { method, args: args ?? {} });
 
@@ -14,6 +15,22 @@ const save = (defaultName: string) => invoke<string | null>("pick_save", { defau
 
 /** Taille et aperçu d'un fichier que l'utilisateur vient de choisir ; le cœur refuse tout autre chemin. */
 const describe = (path: string) => core("describeFile", { path }) as Promise<T.FileInfo>;
+
+/** Trames d'appel sur Android : un canal à part. Le pont ordinaire y écrirait chaque octet en toutes lettres.
+ *  Octets bruts, ou base64 si le moteur d'affichage du téléphone est trop ancien : Android le dit en réponse à « ready ». */
+interface PhoneMedia {
+  postMessage(m: ArrayBufferLike | string): void;
+  onmessage: ((e: MessageEvent<ArrayBuffer | string>) => void) | null;
+}
+const phoneMedia = (globalThis as { declinedMedia?: PhoneMedia }).declinedMedia;
+let rawBytes = false;
+
+function toText(b: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+const fromText = (t: string) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
 
 const special: Partial<Backend> = {
   // À l'écran, les messages de service (« X a épinglé… ») se mêlent aux vrais.
@@ -32,7 +49,9 @@ const special: Partial<Backend> = {
     return paths;
   },
   pickSavePath: ({ defaultName }) => save(defaultName),
+  // Android : le pont ne porte que du texte. En base64, une photo passe en un instant ; en liste de nombres, en secondes.
   stageFile: ({ name, bytes }) =>
+    isPhone ? invoke<string>("phone_stage", { name, data: toText(bytes) }) :
     invoke<string>("stage_file", bytes, { headers: { "x-name": encodeURIComponent(name) } }),
   idleMs: () => invoke<number>("idle_ms"),
   journal: ({ on }) => invoke<[boolean, T.JournalLine[]]>("journal", { on: on ?? null }),
@@ -40,6 +59,26 @@ const special: Partial<Backend> = {
   overlayUpdate: ({ content }) => invoke<{ missing: string[] }>("overlay_update", { content }),
   overlayAvatar: ({ url }) => invoke<void>("overlay_avatar", { url }),
   copyText: ({ text, guard }) => invoke<void>("copy_text", { text, guard }),
+  phoneState: async () => (isPhone ? invoke<T.PhoneState>("phone_state") : null),
+  phoneWatch: async () => (isPhone ? invoke<T.PhoneWatch | null>("phone_watch") : null),
+  phoneAsk: async ({ what }) => isPhone && invoke<boolean>("phone_ask", { what }),
+  phoneOpenMode: ({ mode, password }) => invoke<void>("phone_open_mode", { mode, password }),
+  async phonePhotos() {
+    const paths = await invoke<string[]>("phone_photos");
+    void learnFiles(paths, describe);
+    return paths;
+  },
+  async phoneCamera() {
+    const data = await invoke<string | null>("phone_camera");
+    return data ? new File([fromText(data).slice()], "photo.jpg", { type: "image/jpeg" }) : null;
+  },
+  phoneRoutes: async () => (isPhone ? invoke<T.AudioRoute[]>("phone_routes") : []),
+  phoneRoute: ({ id }) => invoke<void>("phone_route", { id }),
+  onPhoneRequest(handler) {
+    if (!isPhone) return () => {};
+    const un = listen<{ stale: boolean }>("phone-request", (e) => handler(e.payload));
+    return () => void un.then((f) => f());
+  },
   firewallStatus: () => invoke<T.FirewallState>("firewall_status"),
   firewallAllow: () => invoke<boolean>("firewall_allow"),
   torStatus: () => invoke<T.TorStatus>("tor_status"),
@@ -59,11 +98,19 @@ const special: Partial<Backend> = {
     return path;
   },
   sendMediaFrame(frame) {
+    if (phoneMedia) return phoneMedia.postMessage(!rawBytes ? toText(frame) : frame.buffer.byteLength === frame.byteLength ? frame.buffer : frame.slice().buffer);
     void invoke("media_send", frame).catch(() => {});
   },
   subscribeMedia(handler) {
     const [channel, video] = [new Channel<ArrayBuffer>(), new Channel<ArrayBuffer>()];
     let active = true;
+    if (phoneMedia) {
+      phoneMedia.onmessage = ({ data }) => {
+        if (data === "bytes" || data === "text") rawBytes = data === "bytes";
+        else if (active) handler(typeof data === "string" ? fromText(data) : new Uint8Array(data));
+      };
+      phoneMedia.postMessage("ready"); // Android ne répond qu'à qui lui a déjà parlé
+    }
     channel.onmessage = video.onmessage = (b) => active && handler(new Uint8Array(b));
     void invoke("media_subscribe", { channel, video });
     return () => {

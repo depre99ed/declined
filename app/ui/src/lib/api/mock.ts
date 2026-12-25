@@ -45,13 +45,15 @@ export class MockBackend implements Backend {
     closeToTray: true,
     autostart: false,
     shareRelay: true,
+    communityRelay: false,
+    openPort: false,
     theme: "black",
     fontScale: 1,
     compactMode: false,
     defaultEphemeralSeconds: null,
     panicHotkey: "Ctrl+Alt+Shift+X",
     autoUpdate: true,
-    relays: [{ url: "https://mon-relais.example", label: "HomeLab", isMine: true, online: true, mailbox: { usedBytes: 48_300_000, quotaBytes: 1_073_741_824, waiting: 3 } }],
+    relays: [{ url: "https://mon-relais.example", label: "HomeLab", isMine: true, community: false, online: true, mailbox: { usedBytes: 48_300_000, quotaBytes: 1_073_741_824, waiting: 3 } }],
     inputDeviceId: null,
     outputDeviceId: null,
     videoDeviceId: null,
@@ -311,6 +313,7 @@ export class MockBackend implements Backend {
     await wait(900);
     this.password = a.password;
     this.lastBackupAt = null;
+    this.settings.relays = []; // identité neuve : la proposition du relais de la communauté s'affiche
     this.me = { ...this.me, username: a.username, displayName: a.displayName, avatar: undefined, bio: "", customStatus: undefined, bannerColor: undefined, style: { custom: {} }, createdAt: Date.now() };
     this.setPhase("unlocked");
     return clone(this.me);
@@ -358,6 +361,101 @@ export class MockBackend implements Backend {
     await wait(1100);
     this.lastBackupAt = Date.now();
     this.emit({ type: "security.updated", status: await this.getSecurityStatus() });
+  }
+  private devices: T.DeviceView[] = [{ id: "d_pc", name: "Appareil principal", main: true, this: true, online: true, lastSeen: null, pending: false, detached: false }];
+  private link: T.LinkState | null = null;
+  private setLink(link: T.LinkState | null) {
+    this.link = link;
+    this.emit({ type: "device.link", link: clone(link) });
+  }
+  async listDevices(): Promise<T.DeviceView[]> {
+    // « ?ajoute » : vu depuis un appareil ajouté. « ?appareils » : deux appareils de plus.
+    const more: T.DeviceView[] = [
+      { id: "d_tel", name: "Téléphone", main: false, this: false, online: true, lastSeen: Date.now(), pending: false, detached: false },
+      { id: "d_port", name: "Portable du salon", main: false, this: false, online: false, lastSeen: Date.now() - 3 * DAY, pending: false, detached: false },
+    ];
+    if (this.query.has("ajoute")) return [{ ...this.devices[0], this: false }, { ...more[0], this: true }];
+    if (this.query.has("appareils") && this.devices.length === 1) this.devices.push(...more);
+    return clone(this.devices);
+  }
+  async startDeviceLink(a: { password: string }): Promise<T.LinkCode> {
+    await wait(700);
+    if (a.password !== this.password) fail("wrong_password");
+    if (this.devices.length >= 5) fail("Cinq appareils au maximum : retires-en un d'abord.");
+    // Un vrai QR code vient du cœur ; ici, un motif au hasard de la même forme.
+    const size = 85;
+    const eye = (x: number, y: number) => Math.max(Math.abs(x - 3), Math.abs(y - 3));
+    const at = (x: number, y: number) => {
+      for (const [ox, oy] of [[0, 0], [size - 7, 0], [0, size - 7]]) {
+        const d = eye(x - ox, y - oy);
+        if (d <= 4) return d !== 2 && d !== 4;
+      }
+      return Math.random() < 0.48;
+    };
+    let modules = "";
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) modules += at(x, y) ? "1" : "0";
+    this.setLink({ phase: "waiting", name: "", words: [], progress: 0, error: null });
+    setTimeout(() => this.link?.phase === "waiting" && this.setLink({ phase: "confirm", name: "Téléphone", words: ["cascade", "piment", "voilier"], progress: 0, error: null }), 4000);
+    return { code: "DCLA" + "ABCDEFGHJKLMNPQRSTUVWXYZ234567".repeat(16), size, modules, expiresAt: Date.now() + 120_000 };
+  }
+  async getDeviceLink(): Promise<T.LinkState | null> {
+    return clone(this.link);
+  }
+  async confirmDeviceLink(a: { accept: boolean }): Promise<void> {
+    if (this.link?.phase !== "confirm") fail("Aucun appareil n'attend.");
+    const base = this.link!;
+    if (!a.accept) return this.setLink({ ...base, phase: "failed", error: "Ajout refusé. Rien n'a été envoyé." });
+    for (let p = 0; p <= 10; p++) {
+      this.setLink({ ...base, phase: "sending", progress: p / 10 });
+      await wait(150);
+    }
+    this.devices.push({ id: "d_" + this.devices.length, name: base.name, main: false, this: false, online: true, lastSeen: Date.now(), pending: false, detached: false });
+    this.setLink({ ...base, phase: "done", progress: 1 });
+    this.emit({ type: "devices.changed" });
+  }
+  async cancelDeviceLink(): Promise<void> {
+    this.setLink(null);
+  }
+  async removeDevice(a: { deviceId: T.Id }): Promise<void> {
+    await wait(300);
+    this.devices = this.devices.filter((d) => d.id !== a.deviceId);
+    this.emit({ type: "devices.changed" });
+  }
+  async renameDevice(a: { name: string }): Promise<void> {
+    await latency();
+    this.devices[0].name = a.name;
+    this.emit({ type: "devices.changed" });
+  }
+  async leaveAccount(a: { password: string }): Promise<void> {
+    await wait(900);
+    if (a.password !== this.password) fail("wrong_password");
+    this.setPhase("no_vault");
+  }
+  async joinAccount(a: { code: string; deviceName: string; password: string }): Promise<T.Me> {
+    await wait(900);
+    if (!a.code.trim().toLowerCase().startsWith("dcla")) {
+      const error = "Ce n'est pas un code d'ajout d'appareil, ou il est incomplet.";
+      this.setLink({ phase: "failed", name: "", words: [], progress: 0, error });
+      fail(error);
+    }
+    const words = ["cascade", "piment", "voilier"];
+    this.setLink({ phase: "confirm", name: "", words, progress: 0, error: null });
+    await wait(4000);
+    for (let p = 0; p <= 10; p++) {
+      if (!this.link) fail("annulé");
+      this.setLink({ phase: "sending", name: "", words, progress: p / 10, error: null });
+      await wait(200);
+    }
+    this.password = a.password;
+    this.settings.relays = []; // chaque appareil a ses propres relais
+    this.settings.communityRelay = false;
+    this.settings.openPort = false;
+    this.setLink(null);
+    this.setPhase("unlocked");
+    return clone(this.me);
+  }
+  async cancelJoin(): Promise<void> {
+    this.setLink(null);
   }
   async importBackup(a: { path: string; backupPassword: string; newPassword: string }): Promise<T.Me> {
     await wait(1100);
@@ -1660,7 +1758,7 @@ export class MockBackend implements Backend {
     await wait(250);
     const states = (this.voice[a.channelId] ??= []);
     if (!states.some((s) => s.userId === ME_ID)) states.push(this.vs(ME_ID, a.channelId));
-    this.call = { channelId: a.channelId, serverId: this.servers.find((s) => s.channels.some((c) => c.id === a.channelId))?.id, participants: clone(states), startedAt: Date.now(), ping: 32, quality: "good", ringing: [], declined: [], answered: states.length > 1, whisper: [], mic: { asks: [], lent: [], used: [], borrow: [], passing: [] } };
+    this.call = { channelId: a.channelId, serverId: this.servers.find((s) => s.channels.some((c) => c.id === a.channelId))?.id, participants: clone(states), startedAt: Date.now(), ping: 32, quality: "good", ringing: [], declined: [], answered: states.length > 1, whisper: [], mic: { asks: [], lent: [], used: [], borrow: [], passing: [] }, passage: this.settings.openPort && !this.settings.relayCalls ? "open" : "off" };
     this.emit({ type: "call.updated", call: clone(this.call) });
     this.emitVoice(a.channelId);
     // Le ping bouge un peu, comme en vrai.
@@ -1778,7 +1876,7 @@ export class MockBackend implements Backend {
     await wait(500);
     const ticket = a.ticket.trim();
     if (!/^declined-relais:.{8,}$/.test(ticket)) fail("Ce ticket n'est pas valide. Copie la ligne entière affichée par le relais.");
-    const r: T.RelayConfig = { url: `https://relais-${ticket.length}.example`, label: a.label || "Relais", isMine: false, online: true, mailbox: null };
+    const r: T.RelayConfig = { url: `https://relais-${ticket.length}.example`, label: a.label || "Relais", isMine: false, community: false, online: true, mailbox: null };
     this.settings.relays.push(r);
     return clone(r);
   }
@@ -1788,6 +1886,26 @@ export class MockBackend implements Backend {
   async testRelay(): Promise<{ ok: boolean; latencyMs: number | null; error?: string }> {
     await wait(600);
     return { ok: true, latencyMs: 28 };
+  }
+  // Démonstration dans l'adresse : « ?communaute=0 » (version sans ce relais), « ?communaute=ferme » (il refuse).
+  private communityAt = 0;
+  async getCommunityRelay(a: { retry?: boolean } = {}): Promise<T.CommunityRelay> {
+    const demo = this.query.get("communaute");
+    const s = this.settings;
+    const mine = s.relays.find((r) => r.community);
+    if (demo === "0") return { available: false, state: "off", error: null };
+    if (!s.communityRelay || s.relays.some((r) => r.isMine && !r.community)) {
+      this.communityAt = 0;
+      s.relays = s.relays.filter((r) => !r.community);
+      return { available: true, state: s.communityRelay ? "replaced" : "off", error: null };
+    }
+    if (mine) return { available: true, state: "ready", error: null };
+    if (!s.torEnabled) return { available: true, state: "tor", error: null };
+    if (!this.communityAt || a.retry) this.communityAt = Date.now();
+    if (Date.now() - this.communityAt < 4000) return { available: true, state: "asking", error: null };
+    if (demo === "ferme") return { available: true, state: "error", error: "Le relais de la communauté est fermé en ce moment." };
+    s.relays.unshift({ url: `http://${"a".repeat(56)}.onion/`, label: "Relais de la communauté", isMine: true, community: true, online: true, mailbox: { usedBytes: 1_200_000, quotaBytes: 40 * 2 ** 20, waiting: 0 } });
+    return { available: true, state: "ready", error: null };
   }
   async getSecurityStatus(): Promise<T.SecurityStatus> {
     return { captureProtection: true, recordingSoftware: [], official: true, fingerprint: this.me.fingerprint, vaultParams: "Argon2id 256 Mo, 3 passes", lastBackupAt: this.lastBackupAt, remoteControl: this.remote };
@@ -1862,7 +1980,9 @@ export class MockBackend implements Backend {
   async applyPreset(a: { preset: T.PresetId }): Promise<T.Settings> {
     await latency();
     const tor = this.settings.torEnabled;
+    const voice = this.settings.voiceChange;
     Object.assign(this.settings, PRESETS.find((p) => p.id === a.preset)!.values);
+    if (a.preset === "ghost" && voice !== "off") this.settings.voiceChange = "report";
     this.torChanged(tor);
     return clone(this.settings);
   }
@@ -1871,7 +1991,7 @@ export class MockBackend implements Backend {
     const tor = this.settings.torEnabled;
     if (a.on && !this.settings.ghostMode) {
       this.before = clone(this.settings);
-      this.settings = { ...this.settings, ...PRESETS[2].values, ghostMode: true };
+      this.settings = { ...this.settings, ...PRESETS[2].values, voiceChange: this.before.voiceChange === "off" ? "off" : "report", ghostMode: true };
     } else if (!a.on && this.settings.ghostMode) {
       this.settings = { ...(this.before ?? { ...this.settings, ...PRESETS[1].values }), relays: this.settings.relays, ghostMode: false };
       this.before = null;
@@ -1912,6 +2032,33 @@ export class MockBackend implements Backend {
   }
   async copyText(a: { text: string; guard: boolean }): Promise<void> {
     await navigator.clipboard.writeText(a.text);
+  }
+  // Téléphone : un PC n'a rien de tout cela.
+  async softLock(): Promise<void> {
+    return this.lock();
+  }
+  async phoneState(): Promise<T.PhoneState | null> {
+    return null;
+  }
+  async phoneWatch(): Promise<T.PhoneWatch | null> {
+    return null;
+  }
+  async phoneAsk(): Promise<boolean> {
+    return false;
+  }
+  async phoneOpenMode(): Promise<void> {}
+  async phonePhotos(): Promise<string[]> {
+    return [];
+  }
+  async phoneCamera(): Promise<File | null> {
+    return null;
+  }
+  async phoneRoutes(): Promise<T.AudioRoute[]> {
+    return [];
+  }
+  async phoneRoute(): Promise<void> {}
+  onPhoneRequest(): () => void {
+    return () => {};
   }
   private firewall: T.FirewallState = "unset";
   async firewallStatus(): Promise<T.FirewallState> {

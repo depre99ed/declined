@@ -12,7 +12,8 @@ import java.util.function.Consumer
 @RequiresApi(35)
 object Enregistrement {
     private val rappel = Consumer<Int> { etat ->
-        val noms = if (etat == WindowManager.SCREEN_RECORDING_STATE_VISIBLE) listOf("Enregistrement de l'écran") else emptyList()
+        // Mon propre partage d'écran n'est pas un enregistreur : les personnes de l'appel savent qu'il est en cours.
+        val noms = if (!Ecran.actif && etat == WindowManager.SCREEN_RECORDING_STATE_VISIBLE) listOf("Enregistrement de l'écran") else emptyList()
         Natif.dire("enregistre", "noms" to noms.enJson())
     }
 

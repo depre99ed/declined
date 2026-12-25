@@ -98,6 +98,21 @@ pub async fn phone_open_mode(state: Core<'_>, mode: String, password: String) ->
     Ok(())
 }
 
+/// Partage de l'écran : Android demande l'accord, puis la puce vidéo envoie ses images droit au moteur chiffré.
+#[tauri::command]
+pub async fn phone_screen(plan: Value) -> bool {
+    pont::ask_later("ecran", plan).await == Some(json!(true))
+}
+
+/// Débit, définition, image clé, spectateurs. `null` : fin du partage.
+#[tauri::command]
+pub async fn phone_screen_set(plan: Option<Value>) {
+    match plan {
+        Some(p) => pont::ask("ecran_regler", p),
+        None => pont::ask("ecran_arreter", json!({})),
+    };
+}
+
 /// Sorties possibles du son d'un appel : écouteur, haut-parleur, casque, Bluetooth.
 #[tauri::command]
 pub async fn phone_routes() -> Value {

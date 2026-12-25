@@ -28,7 +28,7 @@ class DeclinedApp : Application() {
         oublierLaPage()
         val ecran = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
-                if (i.action == Intent.ACTION_USER_PRESENT) return Avis.masquer(c, false)
+                if (i.action == Intent.ACTION_USER_PRESENT) return Avis.masquer(c, Ecran.actif)
                 if (!getSystemService(KeyguardManager::class.java).isDeviceSecure) return
                 Avis.masquer(c, true)
                 Natif.dire("ecran_verrouille", "oui" to true)

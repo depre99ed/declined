@@ -3,6 +3,7 @@
   on touche l'écran pour les revoir) ; tirées vers le haut, elles montrent tous les réglages. La flèche réduit l'appel.
 -->
 <script lang="ts">
+  import { isPhone } from "../../util/platform";
   import { untrack } from "svelte";
   import { core } from "../../state/core.svelte";
   import { nav } from "../../state/nav.svelte";
@@ -42,8 +43,8 @@
   const canInvite = $derived(server ? core.can(server.id, "CREATE_INVITE") : !!dm);
   const canVideo = $derived(!server || core.canIn(call.channelId, "VIDEO"));
   const film = $derived(core.call?.film);
-  // La WebView d'Android ne sait pas capturer l'écran : l'entrée n'y apparaît pas.
-  const canShare = $derived(canVideo && (!!call.screen || typeof navigator.mediaDevices?.getDisplayMedia === "function"));
+  // Sur Android, la capture est native : le système demande l'accord, sans sélecteur à nous.
+  const canShare = $derived(canVideo && (isPhone || !!call.screen || typeof navigator.mediaDevices?.getDisplayMedia === "function"));
 
   let panel = $state<"more" | "sounds" | "quality" | null>(null);
   let chat = $state(false);
@@ -142,7 +143,7 @@
       <div class="m-group">
         <button type="button" class="m-row" onclick={() => ((panel = null), film && !film.joined ? cinema.join(true) : ui.openModal(CinemaModal))}><Clapperboard size={24} />{film ? (film.joined ? "Choisir une autre vidéo" : "Rejoindre le film") : "Cinéma"}</button>
         {#if film?.joined}<button type="button" class="m-row bad" onclick={() => cinema.join(false)}><Clapperboard size={24} />Quitter le cinéma</button>{/if}
-        {#if canShare}<button type="button" class="m-row" onclick={() => (call.screen ? sheet("Partage d'écran", screenMenu(() => ui.openModal(ScreenShareModal))) : ((panel = null), void ui.openModal(ScreenShareModal)))}><MonitorUp size={24} />{call.screen ? "Options du partage" : "Partager l'écran"}</button>{/if}
+        {#if canShare}<button type="button" class="m-row" onclick={() => (call.screen ? sheet("Partage d'écran", screenMenu(() => ui.openModal(ScreenShareModal))) : ((panel = null), isPhone ? void call.startScreen(call.quality, false, null) : void ui.openModal(ScreenShareModal)))}><MonitorUp size={24} />{call.screen ? "Options du partage" : "Partager l'écran"}</button>{/if}
         <button type="button" class="m-row" onclick={talk}><MessageCircle size={24} />Afficher la discussion</button>
       </div>
       <h3 class="m-title">Paramètres vocaux et vidéo</h3>

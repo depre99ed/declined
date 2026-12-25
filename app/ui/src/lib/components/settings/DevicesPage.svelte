@@ -1,5 +1,6 @@
 <!-- Paramètres > Appareils. Vue de l'appareil principal (ajouter, retirer) ou d'un appareil ajouté (partir). -->
 <script lang="ts">
+  import { isPhone } from "../../util/platform";
   import { core, errorText } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
   import { messageTimestamp } from "../../util/format";
@@ -75,7 +76,7 @@
     </ul>
   {/if}
   {#if core.isMain}
-    <Row label="Ajouter un téléphone ou un autre PC" text={list.length >= MAX ? "Tu as déjà cinq appareils. Retires-en un pour en ajouter un autre." : "Tu montres un QR code ici, tu le lis avec l'autre appareil, puis tu compares trois mots."} center>
+    <Row label={isPhone ? "Ajouter un PC ou un autre téléphone" : "Ajouter un téléphone ou un autre PC"} text={list.length >= MAX ? "Tu as déjà cinq appareils. Retires-en un pour en ajouter un autre." : "Tu montres un QR code ici, tu le lis avec l'autre appareil, puis tu compares trois mots."} center>
       {#snippet control()}<Button size="lg" disabled={list.length >= MAX} onclick={() => ui.openModal(AddDeviceModal, {})}>Ajouter un appareil</Button>{/snippet}
     </Row>
   {:else}

@@ -180,9 +180,11 @@
       <div class="fail" role="alert">
         <CircleAlert size={14} />
         <span>Ce message n'a pas pu être envoyé.</span>
-        <button type="button" onclick={() => core.backend.resendMessage({ channelId: m.channelId, messageId: m.id })}>Réessayer</button>
-        <span aria-hidden="true">·</span>
-        <button type="button" onclick={() => deleteMessage(m, true)}>Supprimer</button>
+        <span class="acts">
+          <button type="button" onclick={() => core.backend.resendMessage({ channelId: m.channelId, messageId: m.id })}>Réessayer</button>
+          <span aria-hidden="true">·</span>
+          <button type="button" onclick={() => deleteMessage(m, true)}>Supprimer</button>
+        </span>
       </div>
     {/if}
 
@@ -495,6 +497,11 @@
     margin-top: 2px;
     font-size: var(--fs-12);
     color: var(--danger-text);
+  }
+  .acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
   .fail button {
     white-space: nowrap;

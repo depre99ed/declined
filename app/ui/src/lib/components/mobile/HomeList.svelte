@@ -33,7 +33,7 @@
       nav.go({ view: "friends" });
     }}
   >
-    <UserPlus size={20} /><span class="ellipsis">Ajouter des amis</span>{#if pendingIn}<NumberBadge count={pendingIn} />{/if}
+    <UserPlus size={20} /><span class="ellipsis">{pendingIn ? "Demandes" : "Ajouter des amis"}</span>{#if pendingIn}<NumberBadge count={pendingIn} />{/if}
   </button>
   <button type="button" class="t sq plus" aria-label="Nouveau message" onclick={() => ui.openModal(NewMessage, {})}><Plus size={20} /></button>
 </div>

@@ -412,6 +412,14 @@ impl Net {
         self.ep.insert_relay(r.url.clone(), Arc::new(r)).await;
     }
 
+    /// Téléphone au repos : sans la sonde UDP, qui entretient une deuxième liaison avec mes relais. Celle qui porte les
+    /// messages n'est pas touchée. La sonde déjà ouverte s'éteint à la mesure suivante (5 min au plus).
+    pub async fn probe(&self, relays: &[RelayDesc], on: bool) {
+        for r in relays.iter().filter_map(|d| d.config(self.tor)).filter(|c| c.quic.is_some() && !self.hidden) {
+            self.ep.insert_relay(r.url.clone(), Arc::new(discreet(r, !on))).await;
+        }
+    }
+
     pub async fn remove_relay(&self, d: &RelayDesc) {
         let Some(url) = d.address(self.tor) else { return };
         self.conns.lock().unwrap().own_relays.remove(&url);

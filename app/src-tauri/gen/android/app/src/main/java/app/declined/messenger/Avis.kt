@@ -74,7 +74,7 @@ object Avis {
     /** Téléphone verrouillé, ou écran éteint d'un téléphone à code : le verrou peut n'arriver que quelques secondes après. */
     private fun verrouille(c: Context): Boolean {
         val k = c.getSystemService(KeyguardManager::class.java)
-        return k.isKeyguardLocked || k.isDeviceSecure && !c.getSystemService(PowerManager::class.java).isInteractive
+        return Ecran.actif || k.isKeyguardLocked || k.isDeviceSecure && !c.getSystemService(PowerManager::class.java).isInteractive
     }
 
     fun message(c: Context, titre: String, texte: String, salon: String, vibre: Boolean) = synchronized(recus) {

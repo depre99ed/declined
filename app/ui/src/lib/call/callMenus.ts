@@ -1,4 +1,5 @@
 // Menus de l'appel : participant (volume, modération), micro, caméra, partage.
+import { isPhone } from "../util/platform";
 import type * as T from "../api/types";
 import { core, errorText } from "../state/core.svelte";
 import { ui, type MenuItem } from "../state/ui.svelte";
@@ -106,7 +107,7 @@ export function cameraMenu(openSettings: () => void): MenuItem[] {
 export function screenMenu(change: () => void): MenuItem[] {
   return [
     { label: "Qualité", hint: SCREEN_PRESETS[call.quality].label, submenu: (Object.keys(SCREEN_PRESETS) as ScreenQuality[]).map((q) => ({ label: SCREEN_PRESETS[q].label, radio: true, checked: call.quality === q, onclick: () => call.setScreenQuality(q) })) },
-    { label: "Partager autre chose", onclick: change },
+    ...(isPhone ? [] : [{ label: "Partager autre chose", onclick: change }]),
     { kind: "separator" },
     { label: "Arrêter le partage", danger: true, onclick: () => call.stopScreen() },
   ];

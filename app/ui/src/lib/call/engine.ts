@@ -1,11 +1,14 @@
 // Moteur média d'un appel : relie capture, encodage, transport du cœur, décodage et lecture.
 // Ne connaît ni Svelte ni l'interface ; tout sort par les rappels de EngineOptions.
+import { listen } from "@tauri-apps/api/event";
 import { vp } from "../state/viewport.svelte";
 import { AudioEngine, type MicOptions } from "./audio";
 import { videoChoice, cameraPreset, screenPreset, SCREEN_PRESETS, type ScreenQuality } from "./codecs";
 import { CallError, mediaError, type MediaSource } from "./errors";
 import { CONTROL, MEDIA, buildControl, buildFrame, buildRateRequest, isLocal, parseKeyRequest, parseReceived, parseReport, type LinkReport, type VideoKind } from "./frame";
 import { openScreen, type ScreenSize } from "./nativeScreen";
+import { PhoneScreenSender, selfCard } from "./phoneScreen";
+import { isPhone } from "../util/platform";
 import { VideoReceiver, VideoSender, keyframeThumb } from "./video";
 
 export interface Peer {
@@ -66,7 +69,7 @@ export class MediaEngine {
   private o: EngineOptions;
   private unsubscribe: (() => void) | null = null;
   private peers = new Map<string, Peer>();
-  private local: Partial<Record<VideoKind, { stream: MediaStream; sender: VideoSender; resize?: (s: ScreenSize) => void }>> = {};
+  private local: Partial<Record<VideoKind, { stream: MediaStream; sender: VideoSender | PhoneScreenSender; resize?: (s: ScreenSize) => void }>> = {};
   private watched = new Map<string, { rx: VideoReceiver; refs: number }>();
   private keyAsked = new Map<string, number>();
   private thumbs = new Map<string, { at: number; url: string | null }>();
@@ -82,6 +85,9 @@ export class MediaEngine {
   /** Arrête l'ancienne caméra pendant un changement ; null hors changement. */
   private leaving: (() => void) | null = null;
   private onVisibility = () => this.visibility();
+  /** Téléphone : autre appli devant ou écran éteint. La page, elle, se croit visible pendant un appel, pour garder le son. */
+  private away = false;
+  private offFront: (() => void) | null = null;
 
   constructor(o: EngineOptions) {
     this.o = o;
@@ -100,6 +106,13 @@ export class MediaEngine {
   async start(s: StartOptions) {
     this.unsubscribe = this.o.subscribe((b) => this.receive(b));
     document.addEventListener("visibilitychange", this.onVisibility);
+    if (isPhone) {
+      const un = listen<boolean>("phone-front", (e) => {
+        this.away = !e.payload;
+        this.visibility();
+      });
+      this.offFront = () => void un.then((f) => f());
+    }
     await this.audio.start(s.outputId, s.outputVolume);
     if (this.stopped) return this.audio.close();
     await this.openMic(s.mic);
@@ -160,7 +173,9 @@ export class MediaEngine {
 
   /** Fenêtre réduite ou masquée : les vidéos des autres s'arrêtent, le son continue. */
   private visibility() {
-    this.hidden = document.hidden;
+    const hidden = document.hidden || this.away;
+    if (hidden === this.hidden) return;
+    this.hidden = hidden;
     for (const k of this.watched.keys()) {
       const i = k.indexOf(":");
       const [kind, id] = [k.slice(0, i) as VideoKind, k.slice(i + 1)];
@@ -346,6 +361,7 @@ export class MediaEngine {
   // ---------- Écran ----------
   /** Partage `source` (voir nativeScreen). Hors de l'appli, le sélecteur du navigateur. false : annulé ou refusé. */
   async startScreen(quality: ScreenQuality, withAudio: boolean, source: string | null): Promise<boolean> {
+    if (isPhone) return this.startPhoneScreen(quality);
     const p = SCREEN_PRESETS[quality];
     let stream: MediaStream;
     let resize: ((s: ScreenSize) => void) | undefined;
@@ -369,6 +385,22 @@ export class MediaEngine {
     this.local.screen!.resize = resize;
     this.local.screen!.sender.previews = videoChoice.previews;
     this.audio.openScreenAudio(stream);
+    return true;
+  }
+
+  /** Android demande l'accord ; refuser n'est pas une erreur. */
+  private async startPhoneScreen(quality: ScreenQuality): Promise<boolean> {
+    this.stopVideo("screen");
+    const sender = await PhoneScreenSender.open((n) => screenPreset(quality, n), quality === "text", () => this.local.screen?.sender === sender && this.o.onEnded("screen"));
+    if (!sender) return false;
+    if (this.stopped) {
+      sender.stop();
+      return false;
+    }
+    sender.setReceivers(this.peers.size);
+    const stream = selfCard();
+    this.local.screen = { stream, sender };
+    this.o.onLocalVideo("screen", stream);
     return true;
   }
 
@@ -458,6 +490,7 @@ export class MediaEngine {
     this.stopped = true;
     this.unsubscribe?.();
     document.removeEventListener("visibilitychange", this.onVisibility);
+    this.offFront?.();
     this.stopVideo("camera");
     this.stopVideo("screen");
     for (const w of this.watched.values()) w.rx.close();

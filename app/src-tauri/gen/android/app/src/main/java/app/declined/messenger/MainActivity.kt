@@ -50,6 +50,8 @@ class MainActivity : TauriActivity() {
         if (id != 0) Natif.repondre(id, if (prise && f.length() > 0) f.path else null)
     }
     private val autorisation = registerForActivityResult(ActivityResultContracts.RequestPermission()) { continuer() }
+    private var projection: ((Int, Intent?) -> Unit)? = null
+    private val filmer = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> projection.also { projection = null }?.invoke(r.resultCode, r.data) }
     private val reglage = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { continuer() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -202,6 +204,12 @@ class MainActivity : TauriActivity() {
     fun permission(p: String, fini: () -> Unit) {
         suite = fini
         lancer({ continuer() }) { autorisation.launch(p) }
+    }
+
+    /** Demande d'Android avant de filmer l'écran. */
+    fun ecran(i: Intent, fini: (Int, Intent?) -> Unit) {
+        projection = fini
+        lancer({ projection.also { projection = null }?.invoke(RESULT_CANCELED, null) }) { filmer.launch(i) }
     }
 
     fun reglage(i: Intent, fini: () -> Unit) {

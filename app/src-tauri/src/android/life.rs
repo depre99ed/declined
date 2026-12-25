@@ -300,6 +300,13 @@ pub fn told(what: &str, arg: Value) {
         "devant" => {
             let on = arg["oui"] == true;
             FRONT.store(on, Relaxed);
+            if IN_CALL.load(Relaxed) {
+                // Plus personne ne regarde l'écran : la page cesse de recevoir les vidéos des autres.
+                use tauri::Emitter;
+                if let Some(h) = HANDLE.get() {
+                    let _ = h.emit("phone-front", on);
+                }
+            }
             let Some(core) = core() else { return };
             protection(&core);
             let away = Duration::from_millis(arg["absence"].as_u64().unwrap_or(0));
@@ -361,6 +368,12 @@ pub fn told(what: &str, arg: Value) {
             }
         }
         // Fenêtre balayée pendant un appel : la page qui portait le micro n'existe plus.
+        "ecran_fini" => {
+            use tauri::Emitter;
+            if let Some(h) = HANDLE.get() {
+                let _ = h.emit("phone-screen-end", ());
+            }
+        }
         "raccrocher" => {
             if let Some(c) = core() {
                 runtime().spawn(async move { c.hang_up_from_shell().await });

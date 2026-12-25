@@ -91,6 +91,7 @@ class Appel : Service() {
                     Son.prendre(c)
                     lancer(c)
                 } else {
+                    Ecran.arreter(c, false)
                     c.stopService(Intent(c, Appel::class.java))
                     Son.rendre(c)
                 }
@@ -130,15 +131,19 @@ class Appel : Service() {
             if (permis(Manifest.permission.RECORD_AUDIO)) genre = genre or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             if (permis(Manifest.permission.CAMERA)) genre = genre or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         }
-        try {
-            ServiceCompat.startForeground(this, Avis.N_APPEL, n, genre)
-        } catch (_: RuntimeException) {
-            stopSelf()
-        }
+        if (Ecran.actif) genre = genre or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        val admis = runCatching { ServiceCompat.startForeground(this, Avis.N_APPEL, n, genre) }.isSuccess
+        if (Ecran.actif) Ecran.pret(this, admis)
+        if (!admis) stopSelf()
         if (eveil == null) {
             eveil = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "declined:appel").apply { acquire(6 * 3_600_000L) }
         }
         return START_NOT_STICKY
+    }
+
+    override fun onConfigurationChanged(c: android.content.res.Configuration) {
+        super.onConfigurationChanged(c)
+        Ecran.tourner(this)
     }
 
     override fun onTaskRemoved(i: Intent?) = Natif.dire("raccrocher", "oui" to true)

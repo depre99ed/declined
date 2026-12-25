@@ -101,6 +101,7 @@ impl Engine {
             self.rested.notified().await;
             let start = Instant::now() + AFTER + Duration::from_millis(rand::rng().random_range(0..JITTER_MS));
             let mut lost: Option<Instant> = None;
+            let mut probing = true;
             while self.resting() {
                 tokio::time::sleep(STEP).await;
                 if Instant::now() < start || !self.resting() {
@@ -116,6 +117,12 @@ impl Engine {
                 }
                 lost = None;
                 self.rest_from_mailbox().await;
+                // En appel, l'adresse publique sert à passer en direct.
+                let call = self.st.lock().await.voice.mine.is_some();
+                if probing != call {
+                    probing = call;
+                    self.probe(probing).await;
+                }
                 refused.retain(|_, t| t.elapsed() < Duration::from_secs(1800));
                 let ready: Vec<NodeId> = {
                     let st = self.st.lock().await;
@@ -134,6 +141,9 @@ impl Engine {
                     }
                 }
                 net.drop_foreign_relays().await;
+            }
+            if !probing {
+                self.probe(true).await;
             }
         }
     }
@@ -169,6 +179,11 @@ impl Engine {
         if any {
             self.look.notify_one();
         }
+    }
+
+    async fn probe(&self, on: bool) {
+        let relays: Vec<_> = self.st.lock().await.relays.iter().filter_map(|r| RelayDesc::parse(&r.desc)).collect();
+        self.net().probe(&relays, on).await;
     }
 
     /// Entre deux relèves, la liaison avec ma boîte aux lettres battrait elle aussi toutes les 5 secondes.

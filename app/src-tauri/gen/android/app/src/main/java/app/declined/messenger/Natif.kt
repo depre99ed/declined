@@ -42,6 +42,9 @@ object Natif {
             "vibrer" -> fait { Vibrations.geste(a.getString("force")) }
             "sonnerie_fin" -> fait { Sonnerie.fin(app, a.optString("salon").ifEmpty { null }) }
             "appel" -> fait { Appel.regler(app, a.getBoolean("oui")) }
+            "ecran" -> avecFenetre(a) { Ecran.demander(it, a) }
+            "ecran_regler" -> fait { Ecran.regler(app, a) }
+            "ecran_arreter" -> fait { Ecran.arreter(app, false) }
             "sorties" -> Son.sorties(app).toString()
             "sortie" -> if (Son.choisir(app, a.getInt("numero"))) "ok" else "non"
             "telephone" -> Autorisations.etat(app).toString()

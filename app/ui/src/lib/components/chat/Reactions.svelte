@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { haptic } from "../../util/haptics";
   import type { Message, Reaction } from "../../api/types";
   import { core } from "../../state/core.svelte";
   import { tooltip } from "../../actions/tooltip";
@@ -28,7 +29,7 @@
       aria-label="{r.emoji.unicode ?? r.emoji.name}, {r.count} réaction{r.count > 1 ? 's' : ''}"
       use:tooltip={who(r)}
       disabled={!canReact && !r.me}
-      onclick={() => core.toggleReaction(message, r.emoji)}
+      onclick={() => (haptic("reaction"), core.toggleReaction(message, r.emoji))}
     >
       <EmojiGlyph emoji={r.emoji} size={18} />
       <span class="n tabular">{r.count}</span>

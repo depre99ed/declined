@@ -1,4 +1,5 @@
 // Actions sur les messages (menu contextuel, barre d'actions, raccourcis).
+import { haptic } from "../../util/haptics";
 import type * as T from "../../api/types";
 import { core, errorText } from "../../state/core.svelte";
 import { nav } from "../../state/nav.svelte";
@@ -82,7 +83,7 @@ export function messageMenu(m: T.Message, ctx: ChatCtx, openPicker: () => void):
   if (m.kind !== "default" && m.kind !== "call") return [{ label: "Copier l'identifiant du message", icon: IdCard, onclick: () => copyText(m.id) }];
   const canReact = ctx.can("ADD_REACTIONS");
   if (m.kind === "default" && canReact) {
-    items.push({ kind: "reactions", emojis: quickReactions(vp.mobile ? 5 : 4), onpick: (e) => core.toggleReaction(m, e) });
+    items.push({ kind: "reactions", emojis: quickReactions(vp.mobile ? 5 : 4), onpick: (e) => (haptic("reaction"), core.toggleReaction(m, e)) });
     items.push({ id: "react-more", label: "Ajouter une réaction", icon: SmilePlus, onclick: openPicker });
     items.push({ kind: "separator" });
   }

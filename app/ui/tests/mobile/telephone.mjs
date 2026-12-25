@@ -98,6 +98,33 @@ export const SCREENS = {
   inviter: then(list("s_copains"), tap('[aria-label="Inviter des amis"]')),
   boutique: async (p) => { await p.app(({ nav }) => nav.go({ view: "shop" })); await p.waitForTimeout(1200); },
 };
+const review = (p) => p.app(({ onboarding }) => void (onboarding.review = true));
+const press = (name) => async (p) => p.getByRole("button", { name }).first().tap();
+const next = async (p) => { for (let i = 0; i < 12; i++) { const b = p.getByRole("button", { name: "Suivant" }); if (!(await b.count())) return; await b.tap(); await p.pass(400); } };
+const create = then(
+  press("Créer mon identité"),
+  async (p) => {
+    if (await p.getByRole("button", { name: "Plus tard" }).count()) await p.getByRole("button", { name: "Plus tard" }).tap(), await p.pass(400);
+    await p.locator("input").nth(0).fill("Alice");
+    await p.locator("input").nth(1).fill("alice");
+    await p.locator("input").nth(2).fill("un mot de passe assez long");
+    await p.locator("input").nth(3).fill("un mot de passe assez long");
+  },
+);
+const fresh = (...steps) => ({ query: "?phase=no_vault", steps: then(...steps) });
+const FIRST = {
+  "pl-creer": fresh(press("Créer mon identité")),
+  "pl-secours": fresh(create, press("Créer mon identité")),
+  "pl-preset": fresh(create, press("Créer mon identité"), press("Plus tard")),
+  "pl-detail": fresh(create, press("Créer mon identité"), press("Plus tard"), press("Régler en détail")),
+  "pl-fin": fresh(create, press("Créer mon identité"), press("Plus tard"), press("Régler en détail"), next),
+  "pl-relais": fresh(create, press("Créer mon identité"), press("Plus tard"), press("Terminer")),
+  "pl-restaurer": fresh(press("Restaurer un fichier de secours")),
+  "pl-rejoindre": fresh(press("J'utilise déjà Declined sur un autre appareil")),
+  preset: review,
+  "preset-detail": then(review, press("Régler en détail")),
+  appareils: modal("openUserSettings", "devices"),
+};
 const PHASES = { verrou: "?phase=locked", "premier-lancement": "?phase=no_vault" };
 
 const run = async () => {
@@ -105,13 +132,14 @@ const run = async () => {
   const browser = await chrome();
   const [w, h] = (size ?? "411x914").split("x").map(Number);
   const flat = w > h;
-  const all = { ...SCREENS, ...PHASES };
+  const all = { ...SCREENS, ...FIRST, ...PHASES };
   const want = names && names !== "tout" ? names.split(",") : Object.keys(all);
   let bad = 0;
   const work = async () => {
     for (let name = want.shift(); name; name = want.shift()) {
-      const go = all[name];
-      const page = await open(browser, srv, { context: { ...PHONE, viewport: { width: w, height: h } }, query: typeof go === "string" ? go : "", insets: flat ? { top: 0, bottom: 21 } : { top: 52, bottom: 24 } });
+      const fr = all[name]?.steps ? all[name] : null;
+      const go = fr ? fr.steps : all[name];
+      const page = await open(browser, srv, { context: { ...PHONE, viewport: { width: w, height: h } }, query: fr ? fr.query : typeof go === "string" ? go : "", insets: flat ? { top: 0, bottom: 21 } : { top: 52, bottom: 24 } });
       try {
         if (opt("police")) await page.app(({ core }, v) => core.setSettings({ fontScale: Number(v) }), opt("police")).catch(() => {});
         if (opt("sombre")) await page.app(({ core }) => core.setSettings({ theme: "dark" })).catch(() => {});

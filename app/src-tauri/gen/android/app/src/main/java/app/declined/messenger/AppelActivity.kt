@@ -25,6 +25,10 @@ class AppelActivity : Activity() {
         }
     }
 
+    /** Même écran quelle que soit la taille du texte d'Android. */
+    override fun attachBaseContext(base: Context) =
+        super.attachBaseContext(base.createConfigurationContext(android.content.res.Configuration(base.resources.configuration).apply { fontScale = 1f }))
+
     override fun onCreate(etat: Bundle?) {
         super.onCreate(etat)
         ouverte = WeakReference(this)

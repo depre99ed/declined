@@ -6,6 +6,7 @@
   import { ui } from "../../state/ui.svelte";
   import { presetLabel } from "../../privacy/presets";
   import { askGhost, setGhost } from "../../privacy/actions";
+  import { ghost as ghosting } from "../../state/ghost.svelte";
   import Button from "../ui/Button.svelte";
   import Notice from "../ui/Notice.svelte";
   import Toggle from "../ui/Toggle.svelte";
@@ -17,14 +18,11 @@
 
   const s = $derived(core.settings!);
   const goto = getGoto();
-  let busy = $state(false);
   let round = $state(0);
 
   async function ghost(on: boolean) {
-    busy = true;
     if (on) await askGhost();
     else await setGhost(false);
-    busy = false;
     round++;
   }
   function review() {
@@ -35,8 +33,9 @@
 
 <Section id="fantome" title="Mode fantôme">
   <Row label="Activer le mode fantôme" text="Allume d'un coup toutes les protections, même celles qui se remarquent : adresse IP cachée, présence masquée, messages effacés partout après un jour. Tes amis voient que tu l'as activé. Quand tu le coupes, tes réglages d'avant reviennent.">
-    {#snippet control()}{#key round}<Toggle label="Mode fantôme" checked={s.ghostMode} disabled={busy} onchange={ghost} />{/key}{/snippet}
+    {#snippet control()}{#key `${round}${ghosting.busy}`}<Toggle label="Mode fantôme" checked={s.ghostMode} disabled={ghosting.busy} onchange={ghost} />{/key}{/snippet}
   </Row>
+  {#if ghosting.busy}<Notice>Changement en cours, le réseau se refait…</Notice>{/if}
   {#if s.wipeAfterErrors && core.security && core.security.lastBackupAt === null}
     <Notice tone="warning">Tu n'as pas de fichier de secours, et 10 mots de passe faux effacent tout. <button type="button" class="a" onclick={() => goto("account", "secours")}>Créer un fichier de secours</button></Notice>
   {/if}

@@ -31,14 +31,16 @@ object Sonnerie {
     /** Conversation qui sonne : la fin d'un autre appel ne la fait pas taire. */
     @Volatile private var salonQuiSonne: String? = null
 
-    fun debut(c: Context, salon: String, nom: String, devant: Boolean) {
-        if (devant) return
+    fun debut(c: Context, salon: String, nom: String, devant: Boolean, vibre: Boolean) {
         salonQuiSonne = salon
+        // Devant, la page sonne et affiche tout : il ne reste que la vibration.
+        if (devant) return run { if (vibre) Vibrations.sonner(c, DUREE) }
         val qui = nom.ifBlank { "Appel Declined" }
         val refuser = PendingIntent.getBroadcast(c, 2, Intent(c, Refus::class.java).putExtra("salon", salon), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val repondre = Avis.ouvrir(c, 3, "repondre" to salon)
         val plein = PendingIntent.getActivity(c, 4, AppelActivity.intention(c, salon, qui), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = Avis.base(c, Avis.APPELS)
+        val canal = if (vibre) Avis.APPELS else Avis.APPELS_CALMES
+        val n = Avis.base(c, canal)
             .setContentTitle(qui)
             .setContentText("Appel entrant")
             .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -59,6 +61,7 @@ object Sonnerie {
     fun fin(c: Context, salon: String? = null) {
         if (salon != null && salonQuiSonne != null && salon != salonQuiSonne) return
         salonQuiSonne = null
+        Vibrations.taire(c)
         c.getSystemService(NotificationManager::class.java).cancel(Avis.N_SONNERIE)
         AppelActivity.fermer()
     }

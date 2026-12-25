@@ -97,6 +97,12 @@ class MainActivity : TauriActivity() {
         ViewCompat.requestApplyInsets(w)
     }
 
+    /** Taille du texte ou de l'affichage changée pendant que l'appli tourne : le zoom du texte reste à 100. */
+    override fun onConfigurationChanged(c: android.content.res.Configuration) {
+        super.onConfigurationChanged(c)
+        page?.settings?.textZoom = 100
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         lire(intent)

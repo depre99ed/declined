@@ -110,6 +110,14 @@ impl App {
         }
     }
 
+    /// Une notification a-t-elle le droit de faire vibrer ? Jamais pour un message reçu en mode fantôme : ça
+    /// trahirait. Ni en « Ne pas déranger ».
+    pub async fn may_vibrate(&self, message: bool) -> bool {
+        let Ok(e) = self.engine() else { return false };
+        let st = e.st.lock().await;
+        st.settings.vibrations && !(message && st.settings.ghost_mode) && !matches!(st.status, crate::model::Status::Dnd)
+    }
+
     // ------------------------------------------------------------ appels, depuis une notification
 
     /// Nom à afficher quand quelqu'un appelle. Vide si les notifications sont discrètes.

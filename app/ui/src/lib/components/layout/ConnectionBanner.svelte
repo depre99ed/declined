@@ -100,4 +100,17 @@
       transform: translateY(-4px);
     }
   }
+  /* Téléphone : la phrase tient sur plusieurs lignes, le bouton passe à côté ou dessous, rien n'est rogné. */
+  :global([data-mobile]) .banner {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 32px;
+    padding: 6px 16px;
+  }
+  :global([data-mobile]) .banner span:not(.spin) {
+    flex: 1 1 200px;
+  }
+  :global([data-mobile]) button {
+    min-height: 32px;
+  }
 </style>

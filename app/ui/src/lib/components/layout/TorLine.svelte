@@ -63,4 +63,10 @@
       opacity: 0;
     }
   }
+  :global([data-mobile]) .line {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 24px;
+    padding: 4px 16px;
+  }
 </style>

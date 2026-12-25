@@ -1,5 +1,6 @@
 <!-- Confirmation simple (quitter, supprimer, retirer un ami...). -->
 <script lang="ts">
+  import { haptic } from "../../util/haptics";
   import { here } from "../../util/platform";
   import Modal from "./Modal.svelte";
   import Button from "./Button.svelte";
@@ -23,6 +24,7 @@
     busy = true;
     try {
       await onconfirm();
+      if (danger) haptic("suppression");
       onclose();
     } catch (e) {
       ui.toast("error", errorText(e));

@@ -1,5 +1,6 @@
 <!-- Barre d'actions flottante en haut à droite d'un message survolé (capture 15). Maj : actions rapides. -->
 <script lang="ts">
+  import { haptic } from "../../util/haptics";
   import type { Message } from "../../api/types";
   import { core } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
@@ -29,7 +30,7 @@
 <div class="bar" role="toolbar" aria-label="Actions du message">
   {#if canReact}
     {#each quick as q (q.unicode)}
-      <button type="button" class="b" aria-label="Réagir avec {q.unicode ?? `:${q.name}:`}" use:tooltip={`Réagir avec ${q.unicode ?? `:${q.name}:`}`} onclick={() => core.toggleReaction(m, q)}><EmojiGlyph emoji={q} size={20} /></button>
+      <button type="button" class="b" aria-label="Réagir avec {q.unicode ?? `:${q.name}:`}" use:tooltip={`Réagir avec ${q.unicode ?? `:${q.name}:`}`} onclick={() => (haptic("reaction"), core.toggleReaction(m, q))}><EmojiGlyph emoji={q} size={20} /></button>
     {/each}
     <span class="sep"></span>
     <button

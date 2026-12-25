@@ -27,6 +27,7 @@ export const EXPLAIN: Record<keyof Settings, string> = {
   myMessagesExpire: "Durée de vie de tes messages partout (secondes).",
   lockWithWindows: "Verrouiller en même temps que Windows.",
   discreetNotifications: "Notifications sans nom ni texte.",
+  vibrations: "Vibrations au toucher et pour les appels, sur téléphone.",
   clipboardGuard: "Ce que tu copies reste hors de l'historique de Windows et s'efface.",
   remoteControlAlert: "Alerte quand un logiciel contrôle ton PC à distance.",
   wipeAfterErrors: "Tout effacer sur ce PC après 10 mots de passe faux de suite.",

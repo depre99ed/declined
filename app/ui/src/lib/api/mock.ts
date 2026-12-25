@@ -90,6 +90,7 @@ export class MockBackend implements Backend {
     pushToTalk: false,
     pushToTalkKey: "",
     desktopNotifications: true,
+    vibrations: true,
     notificationSounds: true,
     overlayEnabled: true,
     overlayCorner: "top-left",

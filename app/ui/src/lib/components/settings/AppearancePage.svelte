@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isPhone } from "../../util/platform";
   import { avatarOf } from "../../util/avatar";
   import { core } from "../../state/core.svelte";
   import { Check } from "../../icons";
@@ -42,7 +43,7 @@
   </Row>
 </Section>
 
-<Section id="texte" title="Taille du texte" text="S'applique aux messages et à toute l'interface.">
+<Section id="texte" title="Taille du texte" text={isPhone ? "S'applique aux messages et à toute l'interface. La taille du texte d'Android ne change rien ici : c'est ce curseur qui compte." : "S'applique aux messages et à toute l'interface."}>
   <div class="scale">
     <input type="range" min="0" max={sizes.length - 1} step="1" value={idx} aria-label="Taille du texte" aria-valuetext="{px} pixels" style="--pct:{(idx / (sizes.length - 1)) * 100}%" oninput={(e) => core.setSettings({ fontScale: sizes[Number(e.currentTarget.value)] / 16 })} />
     <div class="ticks" aria-hidden="true">

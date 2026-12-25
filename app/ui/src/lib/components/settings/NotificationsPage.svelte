@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { haptic } from "../../util/haptics";
   import { vp } from "../../state/viewport.svelte";
   import { core } from "../../state/core.svelte";
   import Toggle from "../ui/Toggle.svelte";
@@ -20,6 +21,14 @@
   <Row label="Sons" text="Message privé ou mention, appel entrant, arrivée et départ en vocal.">
     {#snippet control()}<Toggle label="Sons" checked={s.notificationSounds} onchange={(v) => core.setSettings({ notificationSounds: v })} />{/snippet}
   </Row>
+  {#if isPhone}
+  <Row label="Vibrations" text="Gestes, appels et messages. Android garde le dernier mot : retour tactile coupé, silencieux ou Ne pas déranger.">
+    {#snippet control()}
+      <Button variant="secondary" size="lg" disabled={s.vibrations === false} onclick={() => haptic("envoi")}>Essayer</Button>
+      <Toggle label="Vibrations" checked={s.vibrations !== false} onchange={(v) => core.setSettings({ vibrations: v })} />
+    {/snippet}
+  </Row>
+  {/if}
   <Row label="Son d'ouverture" text="Joué quand tu déverrouilles l'appli, et tout bas quand elle se verrouille. Muet en Ne pas déranger et en mode fantôme.">
     {#snippet control()}<Toggle label="Son d'ouverture" checked={s.launchSound} onchange={(v) => core.setSettings({ launchSound: v })} />{/snippet}
   </Row>

@@ -1044,6 +1044,8 @@ pub struct Settings {
     pub my_messages_expire: Option<u64>,
     pub lock_with_windows: bool,
     pub discreet_notifications: bool,
+    /// Téléphone : vibrer au toucher, pour les appels et les messages.
+    pub vibrations: bool,
     pub clipboard_guard: bool,
     pub remote_control_alert: bool,
     pub wipe_after_errors: bool,
@@ -1149,6 +1151,7 @@ impl Default for Settings {
             my_messages_expire: None,
             lock_with_windows: !cfg!(target_os = "android"), // un téléphone verrouillé doit encore recevoir
             discreet_notifications: false,
+            vibrations: true,
             clipboard_guard: true,
             remote_control_alert: true,
             wipe_after_errors: false,

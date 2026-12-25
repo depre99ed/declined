@@ -16,6 +16,9 @@ object Avis {
     const val MESSAGES = "messages"
     const val APPELS = "appels"
     const val EN_COURS = "appel_en_cours"
+    // Android fige la vibration d'une catégorie à sa création : une seconde, muette, pour les deux cas.
+    const val MESSAGES_CALMES = "messages_sans_vibration"
+    const val APPELS_CALMES = "appels_sans_vibration"
 
     const val N_LIAISON = 1
     const val N_APPEL = 2
@@ -35,6 +38,11 @@ object Avis {
                     vibrationPattern = longArrayOf(0, 700, 900)
                     enableVibration(true)
                 },
+                canal(MESSAGES_CALMES, "Messages sans vibration", NotificationManager.IMPORTANCE_HIGH, "En mode fantôme, ou quand les vibrations sont coupées.").apply { enableVibration(false) },
+                canal(APPELS_CALMES, "Appels sans vibration", NotificationManager.IMPORTANCE_HIGH, "Quand les vibrations sont coupées.").apply {
+                    setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), sonnerie)
+                    enableVibration(false)
+                },
                 canal(EN_COURS, "Appel en cours", NotificationManager.IMPORTANCE_LOW, "Visible pendant tes appels."),
                 canal(LIAISON, "Rester joignable", NotificationManager.IMPORTANCE_MIN, "Garde la liaison avec tes amis quand l'appli n'est pas à l'écran."),
             ),
@@ -44,7 +52,7 @@ object Avis {
     private fun canal(id: String, nom: String, importance: Int, texte: String) = NotificationChannel(id, nom, importance).apply {
         description = texte
         lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-        setShowBadge(id == MESSAGES || id == APPELS)
+        setShowBadge(id != EN_COURS && id != LIAISON)
     }
 
     fun ouvrir(c: Context, code: Int, extra: Pair<String, String>? = null): PendingIntent {
@@ -57,9 +65,10 @@ object Avis {
     fun base(c: Context, canal: String): NotificationCompat.Builder =
         NotificationCompat.Builder(c, canal).setSmallIcon(R.drawable.ic_avis).setColor(c.getColor(R.color.accent)).setLocalOnly(true).setShowWhen(true).setAllowSystemGeneratedContextualActions(false)
 
-    fun message(c: Context, titre: String, texte: String, salon: String) {
-        val public = base(c, MESSAGES).setContentTitle("Declined").setContentText("Nouveau message").build()
-        val n = base(c, MESSAGES)
+    fun message(c: Context, titre: String, texte: String, salon: String, vibre: Boolean) {
+        val canal = if (vibre) MESSAGES else MESSAGES_CALMES
+        val public = base(c, canal).setContentTitle("Declined").setContentText("Nouveau message").build()
+        val n = base(c, canal)
             .setContentTitle(titre)
             .setContentText(texte)
             .setStyle(NotificationCompat.BigTextStyle().bigText(texte))

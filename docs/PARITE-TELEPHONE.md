@@ -2,7 +2,7 @@
 
 Une ligne par protection et par réglage. **Identique** : même code, même effet. **Adapté** : même but, autre moyen. **Absent** : sans objet ou impossible, et pourquoi ; le réglage n'est alors pas affiché. Les limites sont dans `THREAT-MODEL.md` §9.
 
-## 1. Les 78 réglages
+## 1. Les 79 réglages
 
 | Réglage | Sur téléphone | Détail |
 |---|---|---|
@@ -17,6 +17,7 @@ Une ligne par protection et par réglage. **Identique** : même code, même effe
 | `outputDeviceId` | Adapté | Pendant un appel, la sortie se choisit dans l'appel : écouteur, haut-parleur, casque, Bluetooth |
 | `autoLockMinutes` | Adapté | Verrouille l'écran de l'appli, messages et appels arrivent encore : les clés restent en mémoire. Un mauvais mot de passe ferme vraiment le coffre. Fermeture complète à la place si « Rester joignable » est coupé ou en mode fantôme |
 | `lockWithWindows` | Adapté | « Tout fermer avec l'écran » : coffre fermé et processus arrêté dès que l'écran s'éteint. Éteint par défaut (sinon rien n'arrive), allumé en mode fantôme |
+| `vibrations` | Adapté | Téléphone seulement (le PC ne l'affiche pas). Gestes, appel entrant, messages ; Android garde le dernier mot. Jamais pour un message reçu en mode fantôme |
 | `discreetNotifications`, `showMessagePreviewInNotifications`, `desktopNotifications`, `notificationSounds`, `launchSound` | Identique | Sur l'écran verrouillé du téléphone : jamais de texte ni de nom pour un message. Un appel entrant y montre le nom de qui appelle, sauf avec « Notifications discrètes » |
 | `clipboardGuard` | Adapté | Marqué sensible (Android ne l'affiche pas), effacé après une minute |
 | `remoteControlAlert` | Adapté | Services d'accessibilité inconnus au lieu de TeamViewer ou AnyDesk ; même voile |

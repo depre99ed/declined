@@ -6,6 +6,7 @@
   import { ui } from "../../state/ui.svelte";
   import { openProfileEditor, openUserSettings } from "../../open";
   import { askGhost, setGhost } from "../../privacy/actions";
+  import { ghost } from "../../state/ghost.svelte";
   import { copyText } from "../../util/clipboard";
   import { statusLabel } from "../../util/status";
   import { statusItems } from "../profile/statusItems";
@@ -79,8 +80,8 @@
       {/if}
       <section class="m-group">
         <button type="button" class="m-row" onclick={status}><span class="lead"><StatusDot status={me.status} size={16} /></span>{statusLabel(me.status)}<span class="chev"><ChevronRight size={24} /></span></button>
-        <div class="m-row"><Ghost size={24} /><span class="grow">Mode fantôme<span class="hint">Tout passe par Tor et par ton relais.</span></span>
-          {#key shown}<Toggle label="Mode fantôme" checked={!!core.settings?.ghostMode} onchange={async (v) => void ((await (v ? askGhost() : setGhost(false))) || shown++)} />{/key}
+        <div class="m-row"><Ghost size={24} /><span class="grow">Mode fantôme<span class="hint" aria-live="polite">{ghost.busy ? "Changement en cours, le réseau se refait…" : "Tout passe par Tor et par ton relais."}</span></span>
+          {#key `${shown}${ghost.busy}`}<Toggle label="Mode fantôme" disabled={ghost.busy} checked={!!core.settings?.ghostMode} onchange={async (v) => void ((await (v ? askGhost() : setGhost(false))) || shown++)} />{/key}
         </div>
       </section>
       <section class="m-group">

@@ -30,7 +30,7 @@ object Natif {
             "inactif" -> Etat.inactif().toString()
             "marges" -> Etat.marges
             "protegee" -> Etat.protegee.toString()
-            "notifier" -> fait { Avis.message(app, a.getString("titre"), a.getString("texte"), a.getString("salon")) }
+            "notifier" -> fait { Avis.message(app, a.getString("titre"), a.getString("texte"), a.getString("salon"), a.getBoolean("vibre")) }
             "effacer_notifications" -> fait { Avis.effacer(app) }
             "copier" -> if (Copie.copier(app, a.getString("texte"), a.getBoolean("garde"))) "ok" else null
             "vider_copie" -> fait { Copie.vider(app) }
@@ -38,7 +38,8 @@ object Natif {
             "demarrage" -> fait { Demarrage.regler(app, a.getBoolean("oui")) }
             "service" -> fait { Liaison.regler(app, a.getBoolean("oui"), a.getBoolean("ouverte")) }
             "a_ouvrir" -> fait { Avis.aOuvrir(app) }
-            "sonnerie" -> fait { Sonnerie.debut(app, a.getString("salon"), a.getString("nom"), a.getBoolean("devant")) }
+            "sonnerie" -> fait { Sonnerie.debut(app, a.getString("salon"), a.getString("nom"), a.getBoolean("devant"), a.getBoolean("vibre")) }
+            "vibrer" -> fait { Vibrations.geste(a.getString("force")) }
             "sonnerie_fin" -> fait { Sonnerie.fin(app, a.optString("salon").ifEmpty { null }) }
             "appel" -> fait { Appel.regler(app, a.getBoolean("oui")) }
             "sorties" -> Son.sorties(app).toString()

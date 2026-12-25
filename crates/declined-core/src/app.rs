@@ -49,6 +49,10 @@ pub struct App {
     vault: Arc<Mutex<Option<Arc<Vault>>>>,
     /// Une seule ouverture, création ou restauration à la fois.
     gate: Arc<tokio::sync::Mutex<()>>,
+    /// Un changement de réglage à la fois : chacun part des réglages et du moteur laissés par le précédent.
+    settings_gate: tokio::sync::Mutex<()>,
+    /// Tenu tant que le réseau se refait : il n'y a alors plus de moteur, les ordres attendent au lieu d'échouer.
+    relaunching: tokio::sync::Mutex<()>,
     recorders: Mutex<Vec<String>>,
     remotes: Mutex<Vec<String>>,
     /// Clés USB branchées, suivies par la coque.
@@ -130,6 +134,8 @@ impl App {
             engine: Arc::default(),
             vault: Arc::default(),
             gate: Arc::default(),
+            settings_gate: tokio::sync::Mutex::new(()),
+            relaunching: tokio::sync::Mutex::new(()),
             recorders: Mutex::default(),
             remotes: Mutex::default(),
             drives: Mutex::default(),
@@ -747,7 +753,7 @@ impl App {
     }
 
     fn remember_prefs(&self, s: &Settings) {
-        let v = json!({ "theme": s.theme, "fontScale": s.font_scale, "panicHotkey": s.panic_hotkey, "torEnabled": s.tor_enabled, "hideTor": s.hide_tor, "relayCalls": s.relay_calls, "autoUpdate": s.auto_update, "lockWithWindows": s.lock_with_windows, "wipeAfterErrors": s.wipe_after_errors, "background": s.close_to_tray && !s.ghost_mode, "autostart": s.autostart, "ghost": s.ghost_mode, "autoLockMinutes": s.auto_lock_minutes });
+        let v = json!({ "theme": s.theme, "fontScale": s.font_scale, "panicHotkey": s.panic_hotkey, "torEnabled": s.tor_enabled, "hideTor": s.hide_tor, "relayCalls": s.relay_calls, "autoUpdate": s.auto_update, "lockWithWindows": s.lock_with_windows, "wipeAfterErrors": s.wipe_after_errors, "background": s.close_to_tray && !s.ghost_mode, "autostart": s.autostart, "ghost": s.ghost_mode, "autoLockMinutes": s.auto_lock_minutes, "vibrations": s.vibrations });
         *self.prefs.lock().unwrap() = v.clone();
         let _ = std::fs::write(self.dir.join("prefs.json"), v.to_string());
     }
@@ -781,6 +787,15 @@ impl App {
     // ------------------------------------------------------------ commandes
 
     pub async fn dispatch(&self, method: &str, a: Value) -> Res<Value> {
+        // Les réglages se changent un par un : un deuxième appui attend que le premier soit allé au bout.
+        let _one = match method {
+            "updateSettings" | "applyPreset" | "setGhostMode" => Some(self.settings_gate.lock().await),
+            _ => None,
+        };
+        // Réseau en train de se refaire : on attend. Verrouiller et effacer, eux, n'attendent jamais.
+        if !matches!(method, "lock" | "panic" | "softLock") {
+            drop(self.relaunching.lock().await);
+        }
         // Avant déverrouillage.
         match method {
             "getAppState" => {
@@ -1542,8 +1557,10 @@ impl App {
 
     /// Le réseau redémarre entièrement : aucune connexion d'avant ne doit survivre.
     pub async fn relaunch(&self) -> Res<()> {
+        let _r = self.relaunching.lock().await;
         let _g = self.gate.lock().await;
-        let vault = self.vault()?;
+        // Verrouillée entre-temps : rien à relancer, les réglages sont déjà rangés.
+        let Ok(vault) = self.vault() else { return Ok(()) };
         let old = self.engine.write().unwrap().take();
         *self.closing.lock().unwrap() = old.clone();
         let personas = std::mem::take(&mut *self.personas.write().unwrap());

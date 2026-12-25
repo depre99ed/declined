@@ -8,6 +8,7 @@
   `onread` peut rendre un message d'erreur : la lecture continue, et il s'affiche (« Ce code a expiré »…).
 -->
 <script lang="ts">
+  import { haptic } from "../../util/haptics";
   import { onMount } from "svelte";
   import { CircleAlert, X } from "../../icons";
   import Button from "../ui/Button.svelte";
@@ -91,7 +92,7 @@
       if (!alive) return;
       if (text && text !== last && (!accept || accept(text))) {
         last = text;
-        navigator.vibrate?.(20);
+        haptic("qr");
         const wrong = await onread(text);
         if (!alive) return;
         notice = wrong || "";

@@ -36,6 +36,7 @@ object Page {
             blockNetworkLoads = true // 1. rien ne se charge hors de ce que Rust sert
             allowFileAccess = false
             allowContentAccess = false
+            textZoom = 100 // la taille du texte d'Android ne déforme pas la page : elle se règle dans Apparence
             setGeolocationEnabled(false)
             safeBrowsingEnabled = false
             cacheMode = WebSettings.LOAD_NO_CACHE

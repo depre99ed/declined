@@ -1,4 +1,5 @@
 // État de l'interface : fenêtres modales, menus contextuels, popouts de profil, notifications.
+import { haptic } from "../util/haptics";
 import { here } from "../util/platform";
 import type { Component } from "svelte";
 import type * as T from "../api/types";
@@ -122,6 +123,7 @@ class UiStore {
   }
 
   toast(level: Toast["level"], text: string, ms = 4000) {
+    if (level === "error") haptic("erreur");
     const id = nextId++;
     this.toasts.push({ id, level, text: here(text) });
     if (this.toasts.length > 4) this.toasts.shift();

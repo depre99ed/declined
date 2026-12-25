@@ -131,4 +131,16 @@
     font-weight: 500;
     color: var(--link);
   }
+  /* Écran étroit : le libellé entier plutôt que son icône. */
+  @media (max-width: 379px) {
+    .tools {
+      gap: 8px;
+    }
+    .wide {
+      padding: 0 4px;
+    }
+    .wide :global(svg) {
+      display: none;
+    }
+  }
 </style>

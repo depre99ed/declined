@@ -18,7 +18,7 @@ const expose = {
   enforce: "pre",
   transform(code, id) {
     if (!/src[\\/]main\.ts$/.test(id)) return;
-    return `import { nav } from "./lib/state/nav.svelte"; import { ui } from "./lib/state/ui.svelte"; import { core } from "./lib/state/core.svelte"; import * as open from "./lib/open"; import { call } from "./lib/call/call.svelte";\n${code}\nwindow.__banc = { nav, ui, core, open, call };`;
+    return `import { nav } from "./lib/state/nav.svelte"; import { ui } from "./lib/state/ui.svelte"; import { core } from "./lib/state/core.svelte"; import * as open from "./lib/open"; import { onboarding } from "./lib/state/onboarding.svelte"; import { call } from "./lib/call/call.svelte";\n${code}\nwindow.__banc = { nav, ui, core, open, call, onboarding };`;
   },
 };
 

@@ -2,6 +2,7 @@
 import { words } from "../util/words";
 import type * as T from "../api/types";
 import { core, errorText } from "../state/core.svelte";
+import { ghost } from "../state/ghost.svelte";
 import { ui, type MenuItem } from "../state/ui.svelte";
 import { EyeOff, Eye } from "../icons";
 import ConfirmModal from "../components/ui/ConfirmModal.svelte";
@@ -10,12 +11,16 @@ import HideModal from "../components/privacy/HideModal.svelte";
 export const errorCode = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export async function setGhost(on: boolean): Promise<boolean> {
+  if (ghost.busy) return false;
+  ghost.busy = true;
   try {
     core.adopt(await core.backend.setGhostMode({ on }));
     return true;
   } catch (e) {
     ui.toast("error", errorText(e));
     return false;
+  } finally {
+    ghost.busy = false;
   }
 }
 
@@ -38,6 +43,8 @@ export function askGhost(): Promise<boolean> {
 
 /** Applique un préréglage. « Fantôme » passe par le mode fantôme : le cœur garde les réglages d'avant et prévient les amis. */
 export async function choosePreset(preset: T.PresetId): Promise<boolean> {
+  if (ghost.busy) return false;
+  ghost.busy = true;
   try {
     const on = !!core.settings?.ghostMode;
     if ((preset === "ghost") !== on) core.adopt(await core.backend.setGhostMode({ on: !on }));
@@ -46,6 +53,8 @@ export async function choosePreset(preset: T.PresetId): Promise<boolean> {
   } catch (e) {
     ui.toast("error", errorText(e));
     return false;
+  } finally {
+    ghost.busy = false;
   }
 }
 

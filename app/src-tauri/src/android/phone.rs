@@ -34,6 +34,12 @@ pub async fn phone_watch() -> Value {
     pont::ask("veille", json!({})).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)
 }
 
+/// Un geste dans la page : le téléphone le fait sentir.
+#[tauri::command]
+pub fn phone_haptic(kind: String) {
+    pont::ask("vibrer", json!({ "force": kind }));
+}
+
 /// Place des barres du système autour de la page.
 #[tauri::command]
 pub fn phone_insets() -> Value {

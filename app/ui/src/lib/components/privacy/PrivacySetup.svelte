@@ -68,7 +68,7 @@
     <p class="note">
       {#if custom}Tes réglages actuels sont personnalisés. Choisir un préréglage les remplace.{:else}Le mode fantôme prévient aussi tes amis, pour qu'ils puissent faire pareil.{/if}
     </p>
-    <div class="actions">
+    <div class="actions sticky">
       <Button variant="ghost" size="lg" disabled={busy} onclick={ondone}>Passer</Button>
       <span class="grow"></span>
       <Button variant="secondary" size="lg" disabled={busy} onclick={detail}>Régler en détail</Button>
@@ -235,5 +235,21 @@
   .ok {
     font-size: var(--fs-16);
     color: var(--text-normal);
+  }
+  /* Téléphone : les préréglages l'un sous l'autre, à la hauteur de leur texte ; les boutons restent au bas de l'écran. */
+  :global([data-mobile]) .cards {
+    grid-template-columns: 1fr;
+    gap: 8px;
+    margin-top: 16px;
+  }
+  :global([data-mobile]) .cost {
+    margin-top: 0;
+  }
+  :global([data-mobile]) .actions {
+    flex-wrap: wrap;
+  }
+  :global([data-mobile]) .sticky {
+    bottom: calc(-24px - var(--safe-b));
+    padding-bottom: calc(12px + var(--safe-b));
   }
 </style>

@@ -54,7 +54,7 @@
     display: flex;
     gap: 12px;
     width: 263px;
-    height: 87px;
+    height: max(87px, calc(87px * var(--font-scale)));
     padding: 7px 8px;
     border: 1px solid #27272a;
     border-radius: 16px;

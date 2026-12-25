@@ -171,9 +171,10 @@ pub fn page_wants_raw() -> bool {
     wants
 }
 
-fn notify(core: &App, title: String, body: String, channel: String) {
+async fn notify(core: &App, title: String, body: String, channel: String) {
     if !FRONT.load(Relaxed) || core.is_veiled() {
-        pont::ask("notifier", json!({ "titre": title, "texte": body, "salon": channel }));
+        let vibre = core.may_vibrate(true).await;
+        pont::ask("notifier", json!({ "titre": title, "texte": body, "salon": channel, "vibre": vibre }));
     }
 }
 
@@ -183,7 +184,7 @@ async fn watch(core: Arc<App>) {
     tell_service(&core);
     loop {
         match events.recv().await {
-            Ok(CoreEvent::Notify { title, body, channel_id }) => notify(&core, title, body, channel_id),
+            Ok(CoreEvent::Notify { title, body, channel_id }) => notify(&core, title, body, channel_id).await,
             Ok(CoreEvent::AppPhase { phase }) => {
                 tell_service(&core);
                 // Tout effacé, d'ici ou depuis un autre de mes appareils, fenêtre ouverte ou non.
@@ -197,7 +198,8 @@ async fn watch(core: Arc<App>) {
                     pont::ask("sonnerie_fin", json!({ "salon": dm_id }));
                 } else {
                     let name = core.caller_name(&from_user_id).await;
-                    pont::ask("sonnerie", json!({ "salon": dm_id, "nom": name, "devant": FRONT.load(Relaxed) && !core.is_veiled() }));
+                    let vibre = core.may_vibrate(false).await;
+                    pont::ask("sonnerie", json!({ "salon": dm_id, "nom": name, "devant": FRONT.load(Relaxed) && !core.is_veiled(), "vibre": vibre }));
                 }
             }
             Ok(CoreEvent::CallUpdated { call }) => call_changed(call.is_some()),

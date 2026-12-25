@@ -1,3 +1,4 @@
+import { haptic } from "../util/haptics";
 /**
  * Fermer en tirant vers le bas (feuilles et panneaux du mobile). Le défilement garde la main tant que la liste sous le
  * doigt n'est pas en haut. Le déplacement est posé dans `--drag`, repris par l'animation de fermeture.
@@ -51,6 +52,7 @@ export function dragDown(node: HTMLElement, options: { onclose: () => void; enab
     if (state !== "drag") return void (state = "idle");
     state = "idle";
     const moved = last.y - y0;
+    haptic("feuille");
     if (moved > Math.min(160, node.offsetHeight * 0.35) || (speed > 0.5 && moved > 24)) return opts.onclose();
     node.style.transition = "transform 200ms cubic-bezier(0.2, 0, 0, 1)";
     set(0);

@@ -87,4 +87,8 @@
     gap: 8px;
     margin-top: 8px;
   }
+  /* Téléphone étroit : le bouton au libellé long passe à la ligne au lieu de toucher les bords. */
+  :global([data-mobile]) .actions {
+    flex-wrap: wrap;
+  }
 </style>

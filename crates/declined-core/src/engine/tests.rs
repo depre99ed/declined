@@ -1229,3 +1229,33 @@ async fn a_capsule_follows_the_backup_and_opens_on_the_new_pc() {
     .await;
     assert_eq!(b.call("listMedia", json!({ "channelId": dm, "limit": 10 })).await["items"][0]["messageId"], b.messages(&dm).await[1]["id"]);
 }
+
+/// Éteindre le mode fantôme aboutit toujours : deux appuis de suite, ou un autre ordre pendant que le réseau se
+/// refait, donnaient « locked » (plus de moteur pendant la relance) ou écrivaient dans une base vide.
+#[tokio::test(flavor = "multi_thread")]
+async fn ghost_mode_always_turns_off() {
+    let r = relay().await;
+    let a = Pc::new("alice").await;
+    a.call("addRelay", json!({ "ticket": r.ticket(), "label": "HomeLab" })).await;
+    drop(r); // relais éteint ; Tor, lui, n'est jamais joignable dans les essais
+    a.call("setGhostMode", json!({ "on": true })).await;
+    let off = || a.try_call("setGhostMode", json!({ "on": false }));
+    let t = std::time::Instant::now();
+    let (x, y, z, w) = tokio::join!(
+        off(),
+        off(),
+        a.try_call("getMe", json!({})),
+        a.try_call("updateSettings", json!({ "patch": { "sendTyping": false } })),
+    );
+    assert!(t.elapsed().as_secs() < 20, "{:?}", t.elapsed());
+    for (what, r) in [("premier appui", x), ("second appui", y), ("getMe", z), ("autre réglage", w)] {
+        if let Err(e) = r {
+            panic!("{what} : {e}");
+        }
+    }
+    let s = a.call("getSettings", json!({})).await;
+    assert_eq!((&s["ghostMode"], &s["torEnabled"], &s["sendTyping"]), (&json!(false), &json!(false), &json!(false)), "{s}");
+    a.app.lock().await.unwrap();
+    a.app.dispatch("unlock", json!({ "password": PW })).await.unwrap();
+    assert_eq!(a.call("getSettings", json!({})).await["ghostMode"], false);
+}

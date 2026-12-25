@@ -1,5 +1,6 @@
 <!-- Coffre verrouillé : mot de passe, clé USB absente, attente après des erreurs. -->
 <script lang="ts">
+  import { haptic } from "../../util/haptics";
   import { core, errorText } from "../../state/core.svelte";
   import { clock } from "../../util/format";
   import AuthShell from "./AuthShell.svelte";
@@ -86,6 +87,7 @@
       await core.load();
     } catch (err) {
       const code = err instanceof Error ? err.message : String(err);
+      haptic(code === "wrong_password" ? "motDePasse" : "erreur");
       error = { wrong_password: "Mot de passe incorrect", retry_later: null, usb_missing: "Branche ta clé USB, puis réessaie." }[code] ?? (code === "retry_later" ? null : errorText(err));
       if (code === "wiped" && core.appState) {
         core.wiped = true;

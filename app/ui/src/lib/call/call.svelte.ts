@@ -1,4 +1,5 @@
 // État de l'appel pour l'interface : relie le cœur (qui est là, muet, vidéo…), le moteur média et l'écran.
+import { haptic } from "../util/haptics";
 import { SvelteSet } from "svelte/reactivity";
 import type * as T from "../api/types";
 import { isTauri } from "../api";
@@ -186,6 +187,7 @@ class CallStore {
   }
 
   async hangUp() {
+    haptic("raccrocher");
     try {
       await core.backend.leaveVoice();
     } catch (e) {
@@ -362,6 +364,7 @@ class CallStore {
   toggleMute() {
     if (this.hushed) return this.endTest();
     if (this.mine?.serverMute && ui.micMuted) ui.toast("info", "Un modérateur a coupé ton micro dans ce salon.");
+    haptic("micro");
     const wasDeaf = ui.deafened;
     ui.micMuted = wasDeaf ? false : !ui.micMuted;
     ui.deafened = false;
@@ -370,6 +373,7 @@ class CallStore {
 
   toggleDeafen() {
     if (this.hushed) return this.endTest();
+    haptic("micro");
     ui.deafened = !ui.deafened;
     if (ui.deafened) {
       this.wasMuted = ui.micMuted;

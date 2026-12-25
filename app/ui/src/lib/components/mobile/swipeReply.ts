@@ -1,4 +1,5 @@
 // Glisser un message vers la gauche : y répondre (comme Discord sur téléphone).
+import { haptic } from "../../util/haptics";
 import { vp } from "../../state/viewport.svelte";
 
 const FAR = 56;
@@ -35,7 +36,7 @@ export function swipeReply(node: HTMLElement, reply: (messageId: string) => void
     e.preventDefault();
     const was = dx;
     dx = Math.max(-FAR - 24, Math.min(0, x));
-    if (was > -FAR && dx <= -FAR) navigator.vibrate?.(8);
+    if (was > -FAR && dx <= -FAR) haptic("repondre");
     row.style.transform = `translateX(${dx}px)`;
   };
   const end = () => {

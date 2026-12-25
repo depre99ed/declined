@@ -4,6 +4,7 @@
   Rien n'est écrit sur le disque : la réécoute passe par la mémoire, jamais par un fichier temporaire.
 -->
 <script lang="ts">
+  import { haptic } from "../../util/haptics";
   import { vp } from "../../state/viewport.svelte";
   import { onMount } from "svelte";
   import { core, errorText } from "../../state/core.svelte";
@@ -109,6 +110,7 @@
   async function stop(): Promise<Clip | null> {
     const r = rec;
     if (!r || phase !== "recording") return clip;
+    haptic("vocal"); // fin
     phase = "sending"; // boutons figés le temps de finir le fichier
     try {
       clip = await r.finish();

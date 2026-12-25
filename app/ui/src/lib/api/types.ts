@@ -666,6 +666,7 @@ export interface Settings {
   myMessagesExpire: number | null; // secondes
   lockWithWindows: boolean;
   discreetNotifications: boolean;
+  vibrations: boolean; // téléphone seulement
   clipboardGuard: boolean;
   remoteControlAlert: boolean;
   wipeAfterErrors: boolean;

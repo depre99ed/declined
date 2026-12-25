@@ -4,6 +4,7 @@
   mode lent, badge éphémère. Flèche haut (zone vide) = modifier mon dernier message.
 -->
 <script lang="ts">
+  import { haptic } from "../../util/haptics";
   import { untrack } from "svelte";
   import { isTauri } from "../../api";
   import { core, errorText } from "../../state/core.svelte";
@@ -267,6 +268,7 @@
       ui.toast("warning", `Ton message dépasse ${MAX.toLocaleString("fr-FR")} caractères : raccourcis-le${canAttach ? " ou mets-le dans un fichier texte" : ""}.`);
       return;
     }
+    haptic("envoi");
     const going = { ...draft(), text: raw };
     const replyMention = ctx.replyMention;
     const content = encode(raw, map);

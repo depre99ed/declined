@@ -1,5 +1,6 @@
 // Appui long = clic droit, partout. La WebView d'Android n'envoie pas toujours « contextmenu », et commence sinon une
 // sélection de texte : le geste est donc reconnu ici, et celui du système est retenu.
+import { haptic } from "../util/haptics";
 import { vp } from "../state/viewport.svelte";
 
 const HOLD_MS = 420;
@@ -30,7 +31,7 @@ export function setupLongPress() {
         target.dispatchEvent(ev);
         if (!ev.defaultPrevented) return; // rien n'attendait un clic droit ici
         fired = true;
-        navigator.vibrate?.(12);
+        haptic("appuiLong");
       }, HOLD_MS);
     },
     { passive: true, capture: true },

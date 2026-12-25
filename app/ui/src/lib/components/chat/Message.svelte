@@ -489,6 +489,7 @@
   }
   .fail {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
     margin-top: 2px;
@@ -496,6 +497,7 @@
     color: var(--danger-text);
   }
   .fail button {
+    white-space: nowrap;
     color: var(--link);
     font-weight: 500;
   }

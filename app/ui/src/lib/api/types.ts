@@ -825,6 +825,9 @@ export interface PhoneWatch {
   accessibility: { name: string; tool: boolean; trusted: boolean }[];
   /** Applis ajoutées qui lisent les notifications. */
   listeners: string[];
+  /** Celles livrées avec le téléphone. Absent : la partie Android est plus ancienne. */
+  builtinListeners?: string[];
+  samsung?: boolean;
   keyboard: string | null;
   rooted: boolean;
   unlocked: boolean | null;

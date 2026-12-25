@@ -51,12 +51,13 @@ fn e(x: impl std::fmt::Display) -> Fail {
 /// Points d'accès jetables vers les relais où je dépose.
 pub(crate) struct Depositors {
     pub(crate) open: tokio::sync::Mutex<HashMap<String, (Endpoint, Instant)>>,
+    used: std::sync::Mutex<Option<Instant>>,
     tor: Option<String>,
 }
 
 impl Depositors {
     pub(crate) fn new(tor: Option<String>) -> Depositors {
-        Depositors { open: Default::default(), tor }
+        Depositors { open: Default::default(), used: Default::default(), tor }
     }
 
     /// Point d'accès jetable : le relais voit un inconnu avec un jeton, pas mon appareil.
@@ -64,6 +65,7 @@ impl Depositors {
         let relay = d.config(self.tor.is_some()).ok_or(Fail::from(TOR_ONLY))?;
         let key = d.to_string();
         let mut m = self.open.lock().await;
+        *self.used.lock().unwrap() = Some(Instant::now());
         if let Some((ep, t)) = m.get(&key) {
             if t.elapsed() < DEPOSITOR_LIFE && !ep.is_closed() {
                 return Ok(ep.clone());
@@ -90,6 +92,16 @@ impl Depositors {
         Ok(ep)
     }
 
+    /// Téléphone au repos : ferme ces points d'accès dès que le dernier dépôt est sûrement fini.
+    pub(super) async fn rest(&self) {
+        if self.used.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(90)) {
+            return;
+        }
+        for (_, (ep, _)) in self.open.lock().await.drain() {
+            tokio::spawn(async move { ep.close().await });
+        }
+    }
+
     async fn client(&self, mb: &MailboxAddress) -> Res<MailboxClient> {
         let d = RelayDesc::parse(&mb.relay).ok_or(Fail::from("relais"))?;
         let ep = self.throwaway(&d).await?;
@@ -107,7 +119,7 @@ impl Depositors {
 }
 
 impl Engine {
-    fn tor(&self) -> bool {
+    pub(super) fn tor(&self) -> bool {
         self.tor_proxy.is_some()
     }
 

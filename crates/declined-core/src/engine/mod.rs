@@ -16,6 +16,7 @@ pub mod images;
 pub mod link;
 pub mod mailbox;
 pub mod moderation;
+pub mod nap;
 pub mod notices;
 pub mod own;
 pub mod passage;
@@ -116,6 +117,8 @@ pub struct Engine {
     resting: std::sync::atomic::AtomicBool,
     /// Tire les boucles de leur pause.
     roused: Notify,
+    /// Le repos commence.
+    rested: Notify,
     /// Ajout d'un appareil en cours.
     pub(crate) linking: Mutex<Option<link::Linking>>,
     pub(crate) community: Mutex<community::Ask>,
@@ -360,6 +363,8 @@ impl State {
             mute_until: store.list_records::<i64>("mute")?.into_iter().collect(),
             declined: store.list_records::<bool>("declined")?.into_iter().filter_map(|(k, _)| k.split_once('/').and_then(|(i, u)| Some((hex::decode(i).ok()?.try_into().ok()?, u.to_string())))).collect(),
             online_nodes: HashSet::new(),
+            naps: HashMap::new(),
+            light_sleepers: HashMap::new(),
             account,
             hang_up: Vec::new(),
             erase: store.get("erase")?,
@@ -438,6 +443,8 @@ impl State {
 /// aussi me cherchent), et l'horloge ne sert plus qu'à effacer ce qui expire.
 const SWEEP_REST: Duration = Duration::from_secs(600);
 const TICK_REST: Duration = Duration::from_secs(60);
+/// Une présence arrive avec la liaison, même par Tor. Au-delà, elle s'est perdue.
+const SILENT: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 30 });
 
 impl Engine {
     pub async fn start(dir: PathBuf, st: State, device_secret: [u8; 32], tor_proxy: Option<String>, paths: Arc<Paths>) -> Res<Arc<Engine>> {
@@ -478,6 +485,7 @@ impl Engine {
             pace: Default::default(),
             resting: Default::default(),
             roused: Notify::new(),
+            rested: Notify::new(),
             linking: Mutex::default(),
             community: Default::default(),
             passage: Default::default(),
@@ -491,6 +499,7 @@ impl Engine {
         eng.spawn(eng.clone().mailbox_loop());
         eng.spawn(eng.clone().tick_loop());
         eng.spawn(eng.clone().decoy_loop());
+        eng.spawn(eng.clone().nap_loop());
         Ok(eng)
     }
 
@@ -505,9 +514,14 @@ impl Engine {
     }
 
     /// Repos (téléphone seulement) : pas de faux trafic, recherches et relèves espacées. En sortir relance tout.
-    pub fn set_resting(&self, on: bool) {
-        if self.resting.swap(on, std::sync::atomic::Ordering::Relaxed) && !on {
+    pub fn set_resting(self: &Arc<Self>, on: bool) {
+        let was = self.resting.swap(on, std::sync::atomic::Ordering::Relaxed);
+        if on && !was {
+            self.rested.notify_one();
+        } else if was && !on {
             self.rouse();
+            let me = self.clone();
+            self.spawn(async move { me.end_my_naps().await });
         }
     }
 
@@ -628,7 +642,8 @@ impl Engine {
                 Inbound::Connected { node } => {
                     self.trust(node).await;
                     let mut st = self.st.lock().await;
-                    let again = !st.online_nodes.insert(node);
+                    let napped = st.naps.remove(&node).is_some();
+                    let again = !st.online_nodes.insert(node) && !napped;
                     if st.is_own(&node) {
                         self.backoff.lock().unwrap().remove(&devices::device_addr(&st.me, &node));
                         st.on_own_connected(node);
@@ -649,6 +664,9 @@ impl Engine {
                 }
                 Inbound::Disconnected { node } => {
                     let mut st = self.st.lock().await;
+                    if st.napping(&node) {
+                        continue; // fermée exprès : cette personne reste joignable
+                    }
                     st.online_nodes.remove(&node);
                     if let Some(uid) = st.by_node.get(&node).cloned() {
                         st.on_disconnected(&uid, &node);
@@ -695,6 +713,7 @@ impl Engine {
                     }
                 }
             }
+            Ok(PeerRequest::Noise(b)) if b == nap::ASK => st.accept_nap(from, self.tor()),
             Ok(PeerRequest::Noise(_)) => PeerReply::Ack,
             Err(_) => PeerReply::Refused,
         }
@@ -755,7 +774,7 @@ impl Engine {
 
     async fn flush(self: &Arc<Self>, uid: &str) -> Res<()> {
         self.wait_turn(uid).await;
-        let (node, durable) = {
+        let (node, durable, asleep, last) = {
             let mut st = self.st.lock().await;
             let Some(node) = st.dest(uid).map(|d| d.node) else {
                 st.purge_outbox(uid);
@@ -763,7 +782,8 @@ impl Engine {
             };
             match st.outbox.get(uid) {
                 None => return Ok(()),
-                Some(q) => (node, q.iter().any(|i| i.durable && i.deposited.is_none())),
+                // Une personne au repos n'est réveillée que pour ce qui en vaut la peine : un message, un appel.
+                Some(q) => (node, q.iter().any(|i| i.durable && i.deposited.is_none()) || st.napping(&node) && st.calling(uid), st.napping(&node), q.iter().map(|i| i.seq).max().unwrap_or(0)),
             }
         };
         // Clé à revérifier : tout reste ici, rien ne part vers ce nouvel appareil.
@@ -776,7 +796,7 @@ impl Engine {
             // Une personne en ligne est presque toujours déjà reliée. Si elle a une boîte aux lettres, on ne la
             // cherche pas longtemps : le message part chez le relais avant que j'éteigne mon PC.
             let mailbox = self.st.lock().await.dest(uid).is_some_and(|d| d.mailbox.is_some());
-            let wait = Duration::from_secs(if !mailbox { 60 } else if self.tor_proxy.is_some() { 8 } else { 2 });
+            let wait = Duration::from_secs(if asleep { net::connect_timeout(self.tor()).as_secs() } else if !mailbox { 60 } else if self.tor_proxy.is_some() { 8 } else { 2 });
             up = match tokio::time::timeout(wait, self.reach(uid)).await {
                 Ok(up) => up,
                 Err(_) => {
@@ -784,20 +804,35 @@ impl Engine {
                     false
                 }
             };
+            if asleep && !up {
+                self.st.lock().await.nap_failed(uid, &node);
+            }
         }
         if up {
             match self.flush_direct(uid, node).await {
                 Ok(()) => return Ok(()),
                 Err(e) => tracing::debug!("direct : {e}"),
             }
+            // Son téléphone vient de raccrocher pour se reposer, pile à ce moment : on le rappelle.
+            if self.st.lock().await.napping(&node) && self.reach(uid).await && self.flush_direct(uid, node).await.is_ok() {
+                return Ok(());
+            }
         }
         {
-            // Ce qui n'a de sens que sur le moment (saisie, présence) ne s'accumule pas.
+            // Ce qui n'a de sens que sur le moment (saisie, présence) ne s'accumule pas. Ce qui s'est ajouté pendant
+            // l'essai manqué est pour la liaison suivante : l'effacer laissait un ami « hors ligne » alors qu'il est relié.
             let mut st = self.st.lock().await;
             if let Some(q) = st.outbox.get_mut(uid) {
-                q.retain(|i| i.durable);
+                q.retain(|i| i.durable || i.seq > last);
                 if q.is_empty() {
                     st.outbox.remove(uid);
+                    return Ok(());
+                }
+                if q.iter().all(|i| !i.durable) {
+                    if self.net().is_connected(&node) {
+                        st.dirty.insert(uid.into());
+                        self.wake.notify_one();
+                    }
                     return Ok(());
                 }
             }
@@ -944,15 +979,32 @@ impl Engine {
     /// Ce que je crois de la présence des gens doit suivre les liaisons vraiment ouvertes. Deux nouvelles
     /// arrivées dans le désordre (l'ancienne liaison meurt pendant que la neuve s'ouvre) laissaient
     /// quelqu'un « hors ligne » tant que sa liaison tenait : ni présence, ni appel.
-    async fn check_presence(&self, doubt: &mut HashSet<NodeId>) {
+    async fn check_presence(&self, doubt: &mut HashSet<NodeId>, silent: &mut HashMap<NodeId, (Instant, u8)>) {
         let net = self.net();
         let mut st = self.st.lock().await;
+        // Des amis reliés qui ne m'ont pas dit leur présence (perdue en route) : on se présente de nouveau, trois fois au plus.
+        let quiet: Vec<(NodeId, Uid)> = st.contacts.iter().filter(|(_, c)| c.rec.rel == Relationship::Friend).flat_map(|(u, c)| c.up.iter().filter(|n| !c.shown.contains_key(*n)).map(|n| (*n, u.clone()))).collect();
+        silent.retain(|n, _| quiet.iter().any(|q| q.0 == *n));
+        for (node, uid) in quiet {
+            let (since, tries) = silent.entry(node).or_insert((Instant::now(), 0));
+            // Jamais pendant un appel : raccrocher l'en ferait sortir.
+            if *tries >= 3 || since.elapsed() < SILENT || st.voice.mine.is_some() {
+                continue;
+            }
+            (*since, *tries) = (Instant::now(), *tries + 1);
+            if st.napping(&node) {
+                st.call_back(&node);
+            } else {
+                net.hang_up(&node);
+            }
+            self.look_for(std::slice::from_ref(&uid));
+        }
         let wrong: Vec<(NodeId, Uid, bool)> = st
             .by_node
             .iter()
             .filter_map(|(n, u)| {
                 let (live, shown) = (net.is_connected(n), if *u == st.me { st.online_nodes.contains(n) } else { st.contacts.get(u)?.up.contains(n) });
-                (live != shown).then(|| (*n, u.clone(), live))
+                (live != shown && !st.napping(n)).then(|| (*n, u.clone(), live))
             })
             .collect();
         // Deux fois de suite, sinon la nouvelle est simplement en route.
@@ -986,7 +1038,7 @@ impl Engine {
                 let called = st.voice.mine.as_ref().filter(|m| now_ms() - m.me.joined_at < 60_000).map(|m| st.recipients(&m.chan)).unwrap_or_default();
                 let own = st.own_keys();
                 (
-                    st.everyone().into_iter().filter(|u| st.is_known_by(u)).flat_map(|u| st.queues(&u)).chain(own).filter(|k| !st.is_up(k)).collect::<Vec<_>>(),
+                    st.everyone().into_iter().filter(|u| st.is_known_by(u)).flat_map(|u| st.queues(&u)).chain(own).filter(|k| !st.is_up(k) || st.nap_due(k)).collect::<Vec<_>>(),
                     st.outbox.keys().cloned().collect::<Vec<_>>(),
                     called,
                 )
@@ -1027,7 +1079,7 @@ impl Engine {
 
     async fn tick_loop(self: Arc<Self>) {
         let mut n = 0u64;
-        let (mut was_up, mut looked, mut doubt) = (false, None::<Instant>, HashSet::new());
+        let (mut was_up, mut looked, mut doubt, mut silent) = (false, None::<Instant>, HashSet::new(), HashMap::new());
         loop {
             self.pause(Duration::from_secs(1), TICK_REST).await;
             n += 1;
@@ -1044,7 +1096,7 @@ impl Engine {
                 was_up = up;
             }
             if n % 2 == 0 {
-                self.check_presence(&mut doubt).await;
+                self.check_presence(&mut doubt, &mut silent).await;
             }
             if n % 5 == 0 {
                 self.note_backups().await;

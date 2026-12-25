@@ -238,6 +238,8 @@ struct Shared {
     trusted: HashSet<NodeId>,
     own_relays: HashSet<RelayUrl>,
     foreign_relays: HashMap<RelayUrl, Instant>,
+    /// Dernier échange par la liaison de messages de chacun.
+    active: HashMap<EndpointId, Instant>,
 }
 
 type Conns = Arc<Mutex<Shared>>;
@@ -456,6 +458,13 @@ impl Net {
         EndpointId::from_bytes(node).ok().and_then(|id| self.live(&id)).is_some()
     }
 
+    /// Appareils reliés avec qui rien ne s'est dit depuis `quiet`.
+    pub fn quiet_nodes(&self, quiet: Duration) -> Vec<NodeId> {
+        let c = self.conns.lock().unwrap();
+        let live = c.conns.iter().filter(|(_, v)| v.iter().any(|c| c.close_reason().is_none())).map(|(id, _)| id);
+        live.filter(|id| c.active.get(*id).is_none_or(|t| t.elapsed() >= quiet)).map(|id| *id.as_bytes()).collect()
+    }
+
     /// Ferme les liaisons de messages avec cet appareil (un appel en cours a la sienne, à part).
     pub fn hang_up(&self, node: &NodeId) {
         let Ok(id) = EndpointId::from_bytes(node) else { return };
@@ -504,6 +513,7 @@ impl Net {
         self.connect(node).await?;
         let id = EndpointId::from_bytes(&node).map_err(err)?;
         let conn = self.live(&id).ok_or(NetError::Other("connexion perdue".into()))?;
+        self.conns.lock().unwrap().active.insert(id, Instant::now());
         let fut = async {
             let (mut send, mut recv) = conn.open_bi().await.map_err(err)?;
             write_frame(&mut send, bytes).await?;
@@ -652,6 +662,7 @@ fn register(conns: &Conns, tx: &mpsc::Sender<Inbound>, conn: Connection) {
             return;
         }
         v.push(conn.clone());
+        c.active.insert(id, Instant::now());
     }
     let (conns, tx) = (conns.clone(), tx.clone());
     tokio::spawn(async move {
@@ -660,7 +671,11 @@ fn register(conns: &Conns, tx: &mpsc::Sender<Inbound>, conn: Connection) {
         let _ = tx.send(Inbound::Connected { node }).await;
         let room = Arc::new(Semaphore::new(MAX_STREAMS));
         while let (Ok(permit), Ok((send, recv))) = (room.clone().acquire_owned().await, conn.accept_bi().await) {
-            let max = if conns.lock().unwrap().trusted.contains(&node) { MAX_FRAME } else { MAX_STRANGER_FRAME };
+            let max = {
+                let mut c = conns.lock().unwrap();
+                c.active.insert(id, Instant::now());
+                if c.trusted.contains(&node) { MAX_FRAME } else { MAX_STRANGER_FRAME }
+            };
             let tx = tx.clone();
             tokio::spawn(async move {
                 serve(send, recv, node, tx, max).await;
@@ -674,6 +689,7 @@ fn register(conns: &Conns, tx: &mpsc::Sender<Inbound>, conn: Connection) {
             let last = v.is_empty();
             if last {
                 c.conns.remove(&id);
+                c.active.remove(&id);
             }
             last
         };

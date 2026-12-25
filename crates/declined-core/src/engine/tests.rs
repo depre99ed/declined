@@ -315,6 +315,8 @@ async fn group_dm_files_and_ephemeral() {
     until("fichier reçu", || async { b.messages(&gid).await.last().is_some_and(|m| m["attachments"][0]["state"] == "available") }).await;
     let out = b.dir.path().join("recu.mp4");
     b.call("saveAttachment", json!({ "attachmentId": att, "path": out.to_str().unwrap() })).await;
+    #[cfg(windows)]
+    assert!(std::fs::read_to_string(format!("{}:Zone.Identifier", out.display())).unwrap().contains("ZoneId=3"), "Windows doit savoir que ce fichier vient d'ailleurs");
     assert_eq!(std::fs::read(&out).unwrap(), data);
     let app = b.app.clone();
     let id = att.clone();

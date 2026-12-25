@@ -1649,7 +1649,7 @@ impl State {
         let Some(a) = &self.account else { return };
         let asleep: Vec<NodeId> = a.others.iter().filter(|d| a.root.is_some() && d.joined && d.last_seen < now_ms() - ASLEEP_MS && !d.told.is_empty()).map(|d| d.node).collect();
         let over: Vec<NodeId> = a.gone.iter().filter(|d| d.last_seen < now_ms() - GONE_MS).map(|d| d.node).collect();
-        let due: Vec<NodeId> = a.others.iter().map(|d| d.node).filter(|n| self.online_nodes.contains(n) && a.compared.get(n).is_none_or(|t| t.elapsed() > Duration::from_secs(600))).collect();
+        let due: Vec<NodeId> = a.others.iter().map(|d| d.node).filter(|n| self.online_nodes.contains(n) && !self.napping(n) && a.compared.get(n).is_none_or(|t| t.elapsed() > Duration::from_secs(600))).collect();
         for n in asleep {
             self.purge_outbox(&device_addr(&self.me, &n));
             // Les personnes lui seront toutes redites à son retour.

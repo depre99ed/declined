@@ -161,12 +161,15 @@ fn allow(app: &App, p: PathBuf) -> Option<String> {
 
 #[tauri::command]
 async fn update_check(handle: AppHandle, state: Core<'_>, manual: bool) -> Result<update::UpdateInfo, String> {
-    update::check(&handle, &state.app, manual).await
+    // Dans sa propre tâche : si elle plante, l'interface reçoit une erreur au lieu d'attendre pour toujours.
+    let app = state.app.clone();
+    tokio::spawn(async move { update::check(&handle, &app, manual).await }).await.map_err(|_| "La recherche de mise à jour a planté.".to_string())?
 }
 
 #[tauri::command]
 async fn update_install(handle: AppHandle, state: Core<'_>, progress: Channel<f64>) -> Result<(), String> {
-    update::install(&handle, &state.app, progress).await
+    let app = state.app.clone();
+    tokio::spawn(async move { update::install(&handle, &app, progress).await }).await.map_err(|_| "La mise à jour a planté.".to_string())?
 }
 
 /// Copie un texte. `guard` : il n'entre ni dans l'historique (Win+V) ni dans le presse-papiers

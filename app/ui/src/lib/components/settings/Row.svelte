@@ -28,6 +28,22 @@
     flex-direction: column;
     align-items: stretch;
   }
+  /* Un état écrit (« Actif », une liste d'applis) aussi : sa longueur n'est jamais connue d'avance. */
+  :global([data-mobile]) .row:has(.ctl > :global(.state)) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  :global([data-mobile]) .row:has(.ctl > :global(.state)) .txt {
+    flex: none;
+  }
+  .ctl > :global(.state) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .ctl > :global(.state > svg) {
+    flex: none;
+  }
   :global([data-mobile]) .row:has(.ctl > :global(.sel)) .txt {
     flex: none;
   }

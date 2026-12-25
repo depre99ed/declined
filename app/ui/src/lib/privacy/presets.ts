@@ -120,8 +120,8 @@ export const PRESETS: Preset[] = [
   },
 ];
 
-/** Sur téléphone : fermer le coffre avec l'écran couperait la réception. Le préréglage ne l'impose pas. */
-const PHONE_FREE = new Set<keyof PresetValues>(["lockWithWindows"]);
+/** Sur téléphone : fermer le coffre avec l'écran couperait la réception ; les deux autres y sont allumés même en Confort. */
+const PHONE_FREE = new Set<keyof PresetValues>(["lockWithWindows", "clipboardGuard", "remoteControlAlert"]);
 
 export const CUSTOM_LABEL = "Personnalisé";
 

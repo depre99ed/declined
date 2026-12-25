@@ -46,6 +46,11 @@ pub fn preset(name: &str) -> Res<Value> {
     if cfg!(target_os = "android") && name != "ghost" {
         v["lockWithWindows"] = Value::Bool(false);
     }
+    // Un téléphone a plus de curieux (historique du clavier, services d'accessibilité), et ces deux-là ne gênent pas.
+    if cfg!(target_os = "android") {
+        v["clipboardGuard"] = Value::Bool(true);
+        v["remoteControlAlert"] = Value::Bool(true);
+    }
     Ok(v)
 }
 

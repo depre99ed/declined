@@ -34,7 +34,7 @@ const PHONE: Partial<Record<Key, Partial<PrivacyOption> | null>> = {
   decoyEnabled: { cost: "Seulement quand Declined est à l'écran : en arrière-plan, ils videraient la batterie. Tes vrais messages y sont donc moins bien cachés dans le temps." },
   autoLockMinutes: { text: "Sans toucher à Declined pendant ce délai, il faut redonner ton mot de passe ou ton empreinte. Tes messages et tes appels arrivent toujours. Un appel en cours suspend le compte à rebours." },
   lockWithWindows: { desktop: false, label: "Tout fermer avec l'écran", text: "Quand l'écran s'éteint, Declined se ferme vraiment : plus aucune clé en mémoire.", cost: "Tu ne reçois plus rien tant que tu ne l'as pas rouvert : tes messages attendent sur ton relais." },
-  clipboardGuard: { text: "Ce que tu copies dans Declined est marqué comme sensible pour Android, qui ne l'affiche pas, et s'efface après une minute.", cost: "Il faut coller dans la minute." },
+  clipboardGuard: { text: "Ce que tu copies dans Declined est marqué comme sensible pour Android, qui ne l'affiche pas, et s'efface après une minute.", cost: "Il faut coller dans la minute. Certains claviers, dont celui de Samsung, peuvent garder leur propre historique." },
   remoteControlAlert: { desktop: false, label: "Alerte d'appli espionne", text: "Si une appli inconnue peut lire l'écran par les réglages d'accessibilité, Declined te prévient et masque tes messages.", cost: "Un appui de plus si c'est toi qui l'utilises. TalkBack et les lecteurs d'écran du téléphone ne sont pas concernés." },
 };
 
@@ -126,7 +126,7 @@ const ALL: PrivacyGroup[] = [
       },
       { key: "lockWithWindows", desktop: true, label: "Verrouiller en même temps que Windows", text: "Declined se verrouille quand tu verrouilles Windows ou que le PC se met en veille.", cost: "Ton mot de passe est demandé à chaque retour." },
       { key: "wipeAfterErrors", label: "Tout effacer après 10 mots de passe faux", get text() { return vp.mobile ? "Quelqu'un qui essaie de deviner ton mot de passe sur ce téléphone efface ton coffre au dixième échec." : "Quelqu'un qui essaie de deviner ton mot de passe sur ce PC efface ton coffre au dixième échec."; }, cost: "Sans fichier de secours tu perds tout, même si c'était une blague." },
-      { key: "clipboardGuard", label: "Protéger ce que tu copies", get text() { return vp.mobile ? "Ce que tu copies dans Declined est marqué comme sensible pour Android." : "Ce que tu copies dans Declined n'entre pas dans l'historique de Windows et s'efface après une minute."; }, get cost() { return vp.mobile ? undefined : "Il faut coller dans la minute."; } },
+      { key: "clipboardGuard", label: "Protéger ce que tu copies", get text() { return vp.mobile ? "Ce que tu copies dans Declined est marqué comme sensible pour Android et s'efface après une minute." : "Ce que tu copies dans Declined n'entre pas dans l'historique de Windows et s'efface après une minute."; }, get cost() { return vp.mobile ? "Certains claviers, dont celui de Samsung, peuvent garder leur propre historique : n'y copie pas de secret." : "Il faut coller dans la minute."; } },
       { key: "remoteControlAlert", desktop: true, label: "Alerte de prise de contrôle", text: "Si un logiciel comme TeamViewer ou AnyDesk est actif, Declined te prévient et masque tes messages.", cost: "Un clic de plus quand tu l'utilises exprès." },
     ],
   },

@@ -56,7 +56,13 @@
     if (core.appState?.phase !== "locked" && !core.ready) return;
     untrack(() => void update.auto());
     const t = setInterval(() => void update.auto(), 5 * 60_000);
-    return () => clearInterval(t);
+    // Un téléphone arrête les minuteries d'une page cachée : on regarde aussi en revenant dessus.
+    const back = () => !document.hidden && void update.auto();
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", back);
+    };
   });
 
   // Mes couleurs, posées sur le noir : rien d'elles ne sort de ce PC.

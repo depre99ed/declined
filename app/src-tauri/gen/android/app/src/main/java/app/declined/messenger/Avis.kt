@@ -1,5 +1,6 @@
 package app.declined.messenger
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 
 /** Notifications. Sur l'écran verrouillé : « Nouveau message », jamais un nom ni un texte. */
@@ -65,22 +67,50 @@ object Avis {
     fun base(c: Context, canal: String): NotificationCompat.Builder =
         NotificationCompat.Builder(c, canal).setSmallIcon(R.drawable.ic_avis).setColor(c.getColor(R.color.accent)).setLocalOnly(true).setShowWhen(true).setAllowSystemGeneratedContextualActions(false)
 
-    fun message(c: Context, titre: String, texte: String, salon: String, vibre: Boolean) {
-        val canal = if (vibre) MESSAGES else MESSAGES_CALMES
-        val public = base(c, canal).setContentTitle("Declined").setContentText("Nouveau message").build()
+    private class Recu(val titre: String, val texte: String, val vibre: Boolean, val quand: Long)
+    /** Ce qui est affiché en ce moment, par conversation : seulement en mémoire, oublié avec la notification. */
+    private val recus = HashMap<String, Recu>()
+
+    /** Téléphone verrouillé, ou écran éteint d'un téléphone à code : le verrou peut n'arriver que quelques secondes après. */
+    private fun verrouille(c: Context): Boolean {
+        val k = c.getSystemService(KeyguardManager::class.java)
+        return k.isKeyguardLocked || k.isDeviceSecure && !c.getSystemService(PowerManager::class.java).isInteractive
+    }
+
+    fun message(c: Context, titre: String, texte: String, salon: String, vibre: Boolean) = synchronized(recus) {
+        val r = Recu(titre, texte, vibre, System.currentTimeMillis())
+        recus[salon] = r
+        poser(c, salon, r, verrouille(c), false)
+    }
+
+    /**
+     * `cache` : ni nom ni texte, dans la notification elle-même. La « version publique » ne suffit pas : si Android est réglé
+     * pour tout montrer sur l'écran verrouillé, il affiche la version complète, et une appli ne peut pas l'en empêcher.
+     */
+    private fun poser(c: Context, salon: String, r: Recu, cache: Boolean, muet: Boolean) {
+        val canal = if (r.vibre) MESSAGES else MESSAGES_CALMES
+        val public = base(c, canal).setContentTitle("Declined").setContentText("Nouveau message").setWhen(r.quand).build()
         val n = base(c, canal)
-            .setContentTitle(titre)
-            .setContentText(texte)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(texte))
+            .setContentTitle(if (cache) "Declined" else r.titre)
+            .setContentText(if (cache) "Nouveau message" else r.texte)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(public)
+            .setWhen(r.quand)
             .setAutoCancel(true)
             .setGroup("message-$salon")
+            .setOnlyAlertOnce(muet)
             .setContentIntent(ouvrir(c, salon.hashCode(), "salon" to salon))
-            .build()
+        if (!cache) n.setStyle(NotificationCompat.BigTextStyle().bigText(r.texte))
         // Une par conversation : la suivante remplace la précédente.
-        service(c).notify("message:$salon", N_MESSAGE, n)
+        service(c).notify("message:$salon", N_MESSAGE, n.build())
+    }
+
+    /** Écran éteint : les noms et les textes déjà affichés disparaissent. Déverrouillé : ils reviennent, sans bruit. */
+    fun masquer(c: Context, cache: Boolean) = synchronized(recus) {
+        val la = service(c).activeNotifications.filter { it.id == N_MESSAGE }.mapNotNull { it.tag?.removePrefix("message:") }.toSet()
+        recus.keys.retainAll(la)
+        recus.forEach { (salon, r) -> poser(c, salon, r, cache, true) }
     }
 
     /** Coffre fermé après un redémarrage : sans la personne, rien ne peut arriver. */
@@ -96,7 +126,8 @@ object Avis {
         service(c).notify(N_OUVRIR, n)
     }
 
-    fun effacer(c: Context) {
+    fun effacer(c: Context) = synchronized(recus) {
+        recus.clear()
         val s = service(c)
         s.activeNotifications.filter { it.id == N_MESSAGE || it.id == N_OUVRIR }.forEach { s.cancel(it.tag, it.id) }
     }

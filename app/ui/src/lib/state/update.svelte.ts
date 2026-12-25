@@ -1,7 +1,10 @@
 // Mises à jour : recherche au lancement (avant le mot de passe) puis toutes les 4 heures.
 // La fenêtre ne s'ouvre qu'au lancement ; ensuite, seule la flèche verte de la barre de titre prévient.
+// Sur téléphone, l'appli reste ouverte des jours : la fenêtre s'ouvre une fois par version trouvée, et l'accueil garde
+// une ligne « Mise à jour » tant qu'elle n'est pas installée.
 import type * as T from "../api/types";
 import { core, errorText } from "./core.svelte";
+import { isPhone } from "../util/platform";
 
 const EVERY = 4 * 3600_000;
 
@@ -15,6 +18,8 @@ class UpdateStore {
   private last = 0;
   /** La fenêtre a déjà eu sa chance de s'ouvrir seule depuis le lancement. */
   private asked = false;
+  /** Téléphone : dernière version annoncée par la fenêtre. */
+  private told: string | null = null;
 
   get available(): string | null {
     return this.info?.version ?? null;
@@ -29,7 +34,10 @@ class UpdateStore {
       const info = await core.backend.updateCheck({ manual: false });
       if (info.version) {
         this.info = info;
-        if (!this.asked && !core.call) this.open = true;
+        if (!core.call && (isPhone ? this.told !== info.version : !this.asked)) {
+          this.open = true;
+          this.told = info.version;
+        }
       }
       // Avant l'ouverture du coffre, Tor n'est pas prêt : rien trouvé ne veut rien dire, on réessaiera.
       if (info.version || unlocked) {
@@ -60,6 +68,8 @@ class UpdateStore {
     this.error = null;
     this.progress = 0;
     try {
+      // Avant de télécharger : Android refuserait sinon à la toute fin.
+      if (isPhone && !(await core.backend.phoneAsk({ what: "install" }))) throw "Android doit d'abord autoriser Declined à installer sa mise à jour. Réessaie et active l'autorisation. Si elle est grisée sur un Samsung, éteins « Auto Blocker » le temps d'installer.";
       await core.backend.updateInstall({ onProgress: (v) => (this.progress = v) });
     } catch (e) {
       this.error = errorText(e);

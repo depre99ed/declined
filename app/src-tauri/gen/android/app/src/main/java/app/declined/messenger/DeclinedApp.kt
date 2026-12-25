@@ -28,10 +28,13 @@ class DeclinedApp : Application() {
         oublierLaPage()
         val ecran = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
-                if (getSystemService(KeyguardManager::class.java).isDeviceSecure) Natif.dire("ecran_verrouille", "oui" to true)
+                if (i.action == Intent.ACTION_USER_PRESENT) return Avis.masquer(c, false)
+                if (!getSystemService(KeyguardManager::class.java).isDeviceSecure) return
+                Avis.masquer(c, true)
+                Natif.dire("ecran_verrouille", "oui" to true)
             }
         }
-        registerReceiver(ecran, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        registerReceiver(ecran, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_USER_PRESENT) })
     }
 
     /** Aucun compte (jamais créé, ou tout vient d'être effacé) : les fichiers du moteur d'affichage partent aussi. */

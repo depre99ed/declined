@@ -5,9 +5,13 @@
   import { Check, TriangleAlert } from "../../icons";
   import Row from "./Row.svelte";
 
+  let { onread }: { onread?: (w: PhoneWatch | null) => void } = $props();
   let w = $state<PhoneWatch | null>(null);
   $effect(() => {
-    const read = async () => void (w = await core.backend.phoneWatch().catch(() => null));
+    const read = async () => {
+      w = await core.backend.phoneWatch().catch(() => null);
+      onread?.(w);
+    };
     void read();
     const back = () => !document.hidden && void read(); // retour des réglages d'Android
     document.addEventListener("visibilitychange", back);
@@ -15,6 +19,7 @@
   });
   const readers = $derived(w?.accessibility.filter((s) => !s.trusted).map((s) => s.name) ?? []);
   const tools = $derived(w?.accessibility.filter((s) => s.trusted).map((s) => s.name) ?? []);
+  const builtin = $derived(w?.builtinListeners ?? []);
   const recording = $derived(core.security?.recordingSoftware ?? []);
   const old = $derived(w?.patchDays != null && w.patchDays > 180);
 </script>
@@ -36,6 +41,11 @@
   <Row label="Applis qui lisent tes notifications" text="Elles reçoivent une copie de chaque notification. Pour ne rien leur laisser, active « Notifications discrètes » dans Données et confidentialité.">
     {#snippet control()}{@render verdict(!w!.listeners.length, w!.listeners.length ? w!.listeners.join(", ") : "Aucune détectée")}{/snippet}
   </Row>
+  {#if builtin.length}
+    <Row label="Livrées avec le téléphone" text="Celles-ci lisent aussi tes notifications, pour une montre ou un ordinateur relié par exemple. C'est courant, mais bon à savoir.">
+      {#snippet control()}<span class="state">{builtin.join(", ")}</span>{/snippet}
+    </Row>
+  {/if}
   {#if recording.length}
     <Row label="Enregistrement de l'écran" text="Declined y apparaît en noir, mais ta voix peut être enregistrée. Tes interlocuteurs en sont prévenus.">
       {#snippet control()}{@render verdict(false, "En cours")}{/snippet}

@@ -67,11 +67,11 @@ object Veille {
         par != null && livreAvecLeTelephone(c, par) && !par.contains("packageinstaller")
     }.getOrDefault(false)
 
-    /** Applis, hors celles du téléphone, qui reçoivent une copie de toutes les notifications. */
-    private fun lecteurs(c: Context): List<String> =
+    /** Applis qui reçoivent une copie de toutes les notifications. `livrees` : celles du téléphone (montre, PC relié…), à part. */
+    private fun lecteurs(c: Context, livrees: Boolean): List<String> =
         Settings.Secure.getString(c.contentResolver, "enabled_notification_listeners").orEmpty().split(':')
             .mapNotNull { ComponentName.unflattenFromString(it)?.packageName }.distinct()
-            .filter { it != c.packageName && !livreAvecLeTelephone(c, it) }.map { nom(c, it) }
+            .filter { it != c.packageName && livreAvecLeTelephone(c, it) == livrees }.map { nom(c, it) }
 
     private fun reglage(n: String): String = runCatching {
         ProcessBuilder("getprop", n).start().inputStream.bufferedReader().use { it.readText().trim() }
@@ -91,8 +91,10 @@ object Veille {
         val age = runCatching { ChronoUnit.DAYS.between(LocalDate.parse(Build.VERSION.SECURITY_PATCH), LocalDate.now()) }.getOrNull()
         return JSONObject()
             .put("accessibility", JSONArray(services(c)))
-            .put("listeners", lecteurs(c).enJson())
+            .put("listeners", lecteurs(c, false).enJson())
+            .put("builtinListeners", lecteurs(c, true).enJson())
             .put("keyboard", if (clavier.isEmpty()) JSONObject.NULL else nom(c, clavier))
+            .put("samsung", Build.MANUFACTURER.equals("samsung", true))
             .put("rooted", racine)
             .put("unlocked", ouvert ?: JSONObject.NULL)
             .put("screenLock", c.getSystemService(KeyguardManager::class.java).isDeviceSecure)

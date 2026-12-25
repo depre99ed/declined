@@ -346,6 +346,10 @@ pub struct State {
     pub by_node: HashMap<NodeId, Uid>,
     /// Appareils connectés en ce moment.
     pub online_nodes: HashSet<NodeId>,
+    /// Liaisons fermées exprès pendant le repos d'un téléphone (voir `nap`).
+    pub naps: HashMap<NodeId, super::nap::Nap>,
+    /// N'ont pas répondu quand je les ai rappelés, et quand : leur liaison reste ouverte.
+    pub light_sleepers: HashMap<NodeId, i64>,
     pub sessions: HashMap<NodeId, SessionBox>,
     pub dms: BTreeMap<String, DmRec>,
     pub spaces: BTreeMap<String, Space>,

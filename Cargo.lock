@@ -1537,7 +1537,7 @@ dependencies = [
 
 [[package]]
 name = "declined-app"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "arti-client",
  "base64 0.22.1",
@@ -1574,7 +1574,7 @@ dependencies = [
 
 [[package]]
 name = "declined-core"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -1606,7 +1606,7 @@ dependencies = [
 
 [[package]]
 name = "declined-crypto"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "argon2",
  "blake3",
@@ -1630,7 +1630,7 @@ dependencies = [
 
 [[package]]
 name = "declined-proto"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "postcard",
  "serde",
@@ -1639,7 +1639,7 @@ dependencies = [
 
 [[package]]
 name = "declined-relay"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "blake3",
  "chacha20poly1305",

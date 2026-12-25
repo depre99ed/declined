@@ -3,8 +3,9 @@
   import { core } from "../../state/core.svelte";
   import { nav } from "../../state/nav.svelte";
   import { ui } from "../../state/ui.svelte";
+  import { update } from "../../state/update.svelte";
   import { closeHidden } from "../../privacy/actions";
-  import { EyeOff, Mail, Plus, Search, UserPlus } from "../../icons";
+  import { Download, EyeOff, Mail, Plus, Search, UserPlus } from "../../icons";
   import QuickSwitcher from "../home/QuickSwitcher.svelte";
   import EmptyState from "../ui/EmptyState.svelte";
   import NumberBadge from "../ui/NumberBadge.svelte";
@@ -38,6 +39,9 @@
 </div>
 <div class="list scroll">
   <VoiceNow />
+  {#if update.available}
+    <div class="hid"><Download size={16} /><span class="ellipsis">Version {update.available} disponible</span><button type="button" onclick={() => (update.open = true)}>Mettre à jour</button></div>
+  {/if}
   {#if core.protection?.hiddenOpen}
     <div class="hid"><EyeOff size={16} /><span class="ellipsis">Conversations cachées</span><button type="button" onclick={closeHidden}>Refermer</button></div>
   {/if}

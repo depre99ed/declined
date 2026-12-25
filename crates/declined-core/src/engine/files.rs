@@ -305,6 +305,22 @@ impl State {
     }
 }
 
+/// Dit à Windows que ce fichier vient d'ailleurs, comme le font les navigateurs : il préviendra avant de lancer un
+/// programme, et Office ouvrira un document en lecture protégée. Rien n'y dit d'où, ni de qui. Sans effet sur une clé
+/// USB en FAT, qui ne sait pas garder cette marque : le fichier est enregistré quand même.
+fn from_the_web(p: &Path) {
+    #[cfg(windows)]
+    {
+        let mut mark = p.as_os_str().to_owned();
+        mark.push(":Zone.Identifier");
+        if let Err(e) = std::fs::write(mark, "[ZoneTransfer]\r\nZoneId=3\r\n") {
+            tracing::info!("marque « vient d'ailleurs » : {e}");
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = p;
+}
+
 impl Engine {
     /// Prépare une pièce jointe à partir d'un chemin (ou d'un contenu collé, `staged:…`).
     pub async fn prepare_file(&self, path: &str) -> Res<(String, FileRec, AttachmentMeta)> {
@@ -668,6 +684,8 @@ impl Engine {
             for i in 0..chunk_count(rec.size) {
                 f.write_all(&plain_chunk(&dir, &id, &rec, i)?)?;
             }
+            drop(f);
+            from_the_web(&to);
             Ok(())
         })
         .await

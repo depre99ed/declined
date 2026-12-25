@@ -1,7 +1,7 @@
 //! Se retrouver tout seul après un démarrage du PC, une coupure ou une longue absence : jamais besoin de
 //! relancer l'appli. Chaque PC simulé passe par son propre « câble », qu'on peut couper.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -17,7 +17,7 @@ const CUT: u8 = 1;
 const DEAF: u8 = 2;
 
 /// (état, adresse du proxy, tout ce qui est passé)
-struct Cable(Arc<AtomicU8>, String, Arc<Mutex<Vec<u8>>>);
+struct Cable(Arc<AtomicU8>, String, Arc<Mutex<Vec<u8>>>, Arc<AtomicU64>);
 
 impl Cable {
     async fn new() -> Cable {
@@ -27,9 +27,11 @@ impl Cable {
         let s = state.clone();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
+        let count = Arc::new(AtomicU64::new(0));
+        let sum = count.clone();
         tokio::spawn(async move {
             while let Ok((c, _)) = l.accept().await {
-                let (s, log) = (s.clone(), log.clone());
+                let (s, log, sum) = (s.clone(), log.clone(), sum.clone());
                 tokio::spawn(crate::net::proxy::serve(c, move |t| async move {
                     if s.load(Ordering::Relaxed) != UP {
                         return Err(std::io::Error::other("coupé"));
@@ -40,13 +42,13 @@ impl Cable {
                     let (mut fr, mut fw) = far.into_split();
                     let (s1, s2) = (s.clone(), s);
                     tokio::spawn(async move {
-                        tokio::select! { _ = pump(&mut ir, &mut fw, &s1, &log) => {}, _ = pump(&mut fr, &mut iw, &s2, &log) => {} }
+                        tokio::select! { _ = pump(&mut ir, &mut fw, &s1, &log, &sum) => {}, _ = pump(&mut fr, &mut iw, &s2, &log, &sum) => {} }
                     });
                     Ok(near)
                 }));
             }
         });
-        Cable(state, url, seen)
+        Cable(state, url, seen, count)
     }
 
     fn set(&self, v: u8) {
@@ -54,12 +56,13 @@ impl Cable {
     }
 }
 
-async fn pump(r: &mut (impl tokio::io::AsyncRead + Unpin), w: &mut (impl tokio::io::AsyncWrite + Unpin), s: &AtomicU8, log: &Mutex<Vec<u8>>) {
+async fn pump(r: &mut (impl tokio::io::AsyncRead + Unpin), w: &mut (impl tokio::io::AsyncWrite + Unpin), s: &AtomicU8, log: &Mutex<Vec<u8>>, sum: &AtomicU64) {
     let mut b = vec![0; 16 * 1024];
     loop {
         match tokio::time::timeout(Duration::from_millis(100), r.read(&mut b)).await {
             _ if s.load(Ordering::Relaxed) == CUT => return,
             Ok(Ok(n)) if n > 0 => {
+                sum.fetch_add(1, Ordering::Relaxed);
                 log.lock().unwrap().extend_from_slice(&b[..n]);
                 if s.load(Ordering::Relaxed) == UP && w.write_all(&b[..n]).await.is_err() {
                     return;
@@ -168,6 +171,135 @@ async fn calling_each_other_at_once_after_a_long_absence() {
         until("tous les deux dans l'appel", || async { p.call("getVoiceStates", json!({})).await[&dm].as_array().is_some_and(|v| v.len() == 2) }).await;
     }
     eprintln!("appel croisé : {:.1} s", t.elapsed().as_secs_f32());
+}
+
+/// (envois et réceptions, octets) sur ce câble pendant `secs`.
+async fn traffic(c: &Cable, secs: u64) -> (u64, usize) {
+    let (n, b) = (c.3.load(Ordering::Relaxed), c.2.lock().unwrap().len());
+    tokio::time::sleep(Duration::from_secs(secs)).await;
+    (c.3.load(Ordering::Relaxed) - n, c.2.lock().unwrap().len() - b)
+}
+
+async fn linked(a: &Pc, b: &Pc) -> bool {
+    let e = a.app.engine().unwrap();
+    let node = e.st.lock().await.contacts[&b.id].node;
+    e.net().is_connected(&node)
+}
+
+/// Écran éteint, le téléphone raccroche. Bob le voit toujours en ligne, et le joint aussitôt : message, puis appel.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resting_phone_hangs_up_but_stays_reachable() {
+    let (_r, phone, cp, b, _cb, dm) = two_friends().await;
+    for p in [&phone, &b] {
+        p.call("updateSettings", json!({ "patch": { "decoyEnabled": false } })).await;
+    }
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let before = traffic(&cp, 20).await;
+    phone.app.set_resting(true);
+    until("raccroché", || async { !linked(&phone, &b).await && !linked(&b, &phone).await }).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let after = traffic(&cp, 20).await;
+    eprintln!("repos : {} échanges et {} octets en 20 s, contre {} et {} avant", after.0, after.1, before.0, before.1);
+    assert!(after.0 * 5 < before.0, "le repos doit diviser les réveils par 5 au moins");
+    assert!(see_each_other(&phone, &b).await, "le téléphone doit rester « en ligne »");
+
+    let t = Instant::now();
+    b.say(&dm, "tu dors ?").await;
+    until("message reçu", || async { phone.texts(&dm).await.iter().any(|t| t == "tu dors ?") }).await;
+    eprintln!("message au repos : {:.1} s", t.elapsed().as_secs_f32());
+    assert!(t.elapsed() < Duration::from_secs(3));
+    until("raccroché de nouveau", || async { !linked(&phone, &b).await }).await;
+
+    let t = Instant::now();
+    b.call("startDmCall", json!({ "dmId": dm, "video": false })).await;
+    until("ça sonne", || async { phone.saw(|e| e["type"] == "call.incoming") }).await;
+    eprintln!("appel au repos : {:.1} s", t.elapsed().as_secs_f32());
+    assert!(t.elapsed() < Duration::from_secs(3));
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert!(linked(&phone, &b).await, "pas de repos pendant que ça sonne");
+    b.call("leaveVoice", json!({})).await;
+    until("raccroché après l'appel", || async { !linked(&phone, &b).await }).await;
+
+    phone.app.set_resting(false);
+    until("rappelé au retour", || linked(&phone, &b)).await;
+    assert!(see_each_other(&phone, &b).await);
+}
+
+/// La présence d'un ami s'est perdue en route : il est relié, mais affiché absent. Ça se répare seul, qu'il se repose ou non.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_presence_is_asked_again() {
+    let (_r, phone, _cp, b, _cb, _) = two_friends().await;
+    for rest in [false, true] {
+        phone.app.set_resting(rest);
+        if rest {
+            until("raccroché", || async { !linked(&phone, &b).await }).await;
+        }
+        {
+            let e = b.app.engine().unwrap();
+            let mut st = e.st.lock().await;
+            let c = st.contacts.get_mut(&phone.id).unwrap();
+            c.shown.clear();
+            c.merge_presence();
+        }
+        assert_eq!(b.user(&phone.id).await["status"], "offline");
+        let t = Instant::now();
+        until("présence retrouvée", || async { b.user(&phone.id).await["status"] == "online" }).await;
+        eprintln!("présence perdue (repos : {rest}) : {:.1} s", t.elapsed().as_secs_f32());
+    }
+}
+
+/// Le téléphone se repose ; l'ami ferme son appli et la rouvre : il le retrouve en ligne, et peut lui écrire.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_friend_who_restarts_finds_the_resting_phone() {
+    let (_r, phone, _cp, b, cb, dm) = two_friends().await;
+    phone.app.set_resting(true);
+    until("raccroché", || async { !linked(&phone, &b).await }).await;
+    for (n, sudden) in [(1, false), (2, true)] {
+        // Coupure nette : le téléphone n'apprend rien de son départ.
+        cb.set(if sudden { CUT } else { UP });
+        b.call("lock", json!({})).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        cb.set(UP);
+        b.call("unlock", json!({ "password": PW })).await;
+        let t = Instant::now();
+        until("vu en ligne après la réouverture", || async { b.user(&phone.id).await["status"] == "online" }).await;
+        eprintln!("réouverture {n} : {:.1} s", t.elapsed().as_secs_f32());
+        let text = format!("rouvert {n}");
+        b.say(&dm, &text).await;
+        until("message reçu", || async { phone.texts(&dm).await.contains(&text) }).await;
+        until("raccroché de nouveau", || async { !linked(&b, &phone).await }).await;
+        assert_eq!(b.user(&phone.id).await["status"], "online");
+    }
+}
+
+/// Un ami qui ne connaît pas le repos (ancienne version) ou qui n'arrive pas à rappeler garde sa liaison. Et un
+/// téléphone éteint pendant son repos finit par disparaître.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_nap_needs_consent_and_ends() {
+    let (_r, phone, cp, b, _cb, dm) = two_friends().await;
+    let node = b.app.engine().unwrap().st.lock().await.contacts[&phone.id].node;
+    b.app.engine().unwrap().st.lock().await.light_sleepers.insert(node, now_ms());
+    phone.app.set_resting(true);
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    assert!(linked(&phone, &b).await && see_each_other(&phone, &b).await, "il a refusé : rien ne change");
+    phone.app.set_resting(false);
+    b.app.engine().unwrap().st.lock().await.light_sleepers.clear();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    phone.app.set_resting(true);
+    // Déjà refusé il y a peu : on ne redemande pas avant une demi-heure. Nouveau moteur, nouvelle demande.
+    phone.call("lock", json!({})).await;
+    phone.call("unlock", json!({ "password": PW })).await;
+    until("revenu", || see_each_other(&phone, &b)).await;
+    phone.app.set_resting(false);
+    phone.app.set_resting(true);
+    until("raccroché", || async { !linked(&b, &phone).await }).await;
+    // Plus de batterie : personne ne le sait encore, jusqu'au premier message, qui attend alors chez le relais ou ici.
+    cp.set(CUT);
+    assert_eq!(b.user(&phone.id).await["status"], "online");
+    b.say(&dm, "encore là ?").await;
+    until("vu absent", || async { b.user(&phone.id).await["status"] == "offline" }).await;
+    cp.set(UP);
+    until("message arrivé au retour", || async { phone.texts(&dm).await.iter().any(|t| t == "encore là ?") }).await;
 }
 
 fn holds(hay: &[u8], needle: &[u8]) -> bool {

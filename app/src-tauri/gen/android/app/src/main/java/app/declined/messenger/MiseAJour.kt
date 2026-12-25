@@ -15,6 +15,9 @@ import kotlin.concurrent.thread
  * Installe un APK dont le code Rust a déjà vérifié la signature hybride, la taille et l'empreinte. Revérifié ici :
  * même appli, même certificat, version plus récente. Android demande ensuite l'accord de la personne.
  */
+/** Une protection des Samsung refuse toute appli venue d'ailleurs que d'un magasin, mises à jour comprises. */
+private const val BLOCAGE = " Sur un Samsung, éteins « Auto Blocker » le temps d'installer (Réglages, Sécurité et confidentialité), puis rallume-le."
+
 object MiseAJour {
     @Volatile var enAttente = 0
 
@@ -75,7 +78,7 @@ class Suite : BroadcastReceiver() {
             PackageInstaller.STATUS_FAILURE_ABORTED -> MiseAJour.finir(null)
             PackageInstaller.STATUS_FAILURE_STORAGE -> MiseAJour.finir("Plus assez de place pour installer la mise à jour.")
             PackageInstaller.STATUS_FAILURE_CONFLICT -> MiseAJour.finir("Cette mise à jour ne porte pas le certificat de Declined : refusée.")
-            else -> MiseAJour.finir("Android a refusé l'installation.")
+            else -> MiseAJour.finir("Android a refusé l'installation." + if (Build.MANUFACTURER.equals("samsung", true)) BLOCAGE else "")
         }
     }
 }

@@ -88,7 +88,7 @@ impl Engine {
     async fn send_decoy(&self, level: u8) {
         let (node, mine, community) = {
             let st = self.st.lock().await;
-            let online: Vec<_> = st.contacts.values().filter(|c| c.online && !c.transient && c.rec.rel != Relationship::Blocked).flat_map(|c| c.up.iter().copied()).collect();
+            let online: Vec<_> = st.contacts.values().filter(|c| c.online && !c.transient && c.rec.rel != Relationship::Blocked).flat_map(|c| c.up.iter().copied()).filter(|n| !st.napping(n)).collect();
             let pick = (!online.is_empty()).then(|| online[rand::rng().random_range(0..online.len())]);
             (pick, st.my_mailbox(), !st.has_own_mailbox())
         };

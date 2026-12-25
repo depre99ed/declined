@@ -134,6 +134,11 @@ def main():
     gradle = GEN / ("gradlew.bat" if os.name == "nt" else "gradlew")
     kind = "Release" if a.final else "Debug"
     run([gradle, "--no-daemon", "--console=plain", f"assemble{kind}"], GEN, dict(os.environ))
+    # Ces protections viennent de `rust_env` : fabriquée autrement, l'appli marcherait sans elles, et rien ne le dirait.
+    page = "".join(f.read_text("utf-8") for f in (GEN / "app/src/main/java" / PACKAGE.replace(".", "/") / "generated").glob("RustWebView*.kt"))
+    for wanted in ("IME_FLAG_NO_PERSONALIZED_LEARNING", "onProvideVirtualStructure", "onProvideAutofillVirtualStructure", "onRenderProcessGone"):
+        if wanted not in page:
+            sys.exit(f"Protection absente du code fabriqué : {wanted}")
     out = GEN / f"app/build/outputs/apk/{kind.lower()}/app-{kind.lower()}.apk"
     print(f"APK : {out} ({out.stat().st_size / 1e6:.1f} Mo)")
 

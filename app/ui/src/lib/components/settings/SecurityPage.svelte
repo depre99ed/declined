@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type * as T from "../../api/types";
   import { isPhone } from "../../util/platform";
   import { words } from "../../util/words";
   import { vp } from "../../state/viewport.svelte";
@@ -25,6 +26,7 @@
   const s = $derived(core.settings!);
   const sec = $derived(core.security);
   const p = $derived(core.protection);
+  let watch = $state<T.PhoneWatch | null>(null);
 
   $effect(() => {
     core.backend
@@ -82,7 +84,7 @@
     {#snippet control()}{@render verdict(!sec?.remoteControl.length, sec?.remoteControl.length ? sec.remoteControl.join(", ") : "Aucun détecté")}{/snippet}
   </Row>
   {/if}
-  {#if isPhone}<PhoneWatch />{/if}
+  {#if isPhone}<PhoneWatch onread={(w) => (watch = w)} />{/if}
   <Row label="Version de l'appli" text="Une version officielle est signée par ses auteurs. Les autres sont refusées par défaut dans les serveurs.">
     {#snippet control()}{@render verdict(!!sec?.official, sec?.official ? "Officielle" : "Non officielle")}{/snippet}
   </Row>
@@ -90,6 +92,16 @@
     {#snippet control()}<span class="state">{sec?.vaultParams}</span>{/snippet}
   </Row>
 </Section>
+
+{#if watch?.samsung}
+<Section id="samsung" title="À régler sur ton Samsung" text="Declined ne peut pas changer ces réglages à ta place. Leur nom varie un peu d'une version à l'autre.">
+  <Row label="Écran verrouillé" text="Notifications, puis masquer le contenu quand le téléphone est verrouillé." />
+  <Row label="Historique des notifications" text="Notifications, Paramètres avancés : éteins-le. Il garde sinon une copie de ce qui s'est affiché." />
+  <Row label="Clavier Samsung" text="Gestion globale, Paramètres du clavier : éteins le texte prédictif. Vide de temps en temps son presse-papiers, qu'aucune appli ne peut effacer." />
+  <Row label="Galaxy AI" text="Active « Traiter les données uniquement sur l'appareil » : sans ça, l'aide à l'écriture peut envoyer du texte à Samsung ou à Google." />
+  <Row label="Auto Blocker" text="Garde-le allumé, mais il refuse aussi les mises à jour de Declined : éteins-le le temps d'en installer une." />
+</Section>
+{/if}
 
 <Section id="ouverture" title="Mot de passe à l'ouverture">
 {#if isPhone}<OpenMode />{:else}

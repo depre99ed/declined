@@ -117,13 +117,24 @@ async fn client(handle: &AppHandle, app: &Arc<App>, manual: bool) -> Result<Opti
 #[allow(deprecated)]
 fn builder() -> reqwest::ClientBuilder {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    reqwest::Client::builder()
+    let b = reqwest::Client::builder();
+    // Sur Android, le client irait lire les autorités du téléphone par du code Java qui n'est pas là, et planterait sans
+    // un mot : jusqu'à la 1.1.1, aucune recherche n'aboutissait. Les autorités de Mozilla sont dans l'appli.
+    #[cfg(any(target_os = "android", test))]
+    let b = b.tls_backend_preconfigured(own_roots());
+    b
         .https_only(!cfg!(debug_assertions))
         .user_agent("Declined")
         .referer(false)
         .redirect(reqwest::redirect::Policy::limited(5))
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(60))
+}
+
+#[cfg(any(target_os = "android", test))]
+fn own_roots() -> rustls::ClientConfig {
+    let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth()
 }
 
 /// `Ok(None)` : cette annonce ne concerne pas ce système.
@@ -349,6 +360,14 @@ mod tests {
         let mut old = good;
         old.as_object_mut().unwrap().remove("android");
         assert!(read(old).mine(true).is_none());
+    }
+
+    /// Le vrai site, avec le client d'Android. À lancer à la main : `cargo test -- --ignored vrai`.
+    #[tokio::test]
+    #[ignore]
+    async fn vrai_site_avec_nos_autorites() {
+        let r = builder().build().unwrap().get("https://github.com/depre99ed/declined/releases/latest/download/latest.json").send().await.unwrap();
+        assert!(r.status().is_success() && r.text().await.unwrap().contains("\"android\""));
     }
 
     #[test]

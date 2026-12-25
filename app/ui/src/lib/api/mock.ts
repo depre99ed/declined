@@ -2041,8 +2041,20 @@ export class MockBackend implements Backend {
   async phoneState(): Promise<T.PhoneState | null> {
     return null;
   }
+  /** Démonstration dans l'adresse : « ?veille=1 » : un téléphone chargé, avec les noms longs qu'on y trouve. */
   async phoneWatch(): Promise<T.PhoneWatch | null> {
-    return null;
+    if (!this.query.has("veille")) return null;
+    return {
+      accessibility: [{ name: "Gestionnaire de mots de passe", tool: false, trusted: false }, { name: "TalkBack", tool: true, trusted: true }],
+      listeners: ["Galaxy Wearable", "Gestionnaire de batterie", "Android Auto"],
+      builtinListeners: ["Lien avec Windows", "Modes et routines", "One UI Home"],
+      keyboard: "Clavier Samsung",
+      samsung: true,
+      rooted: false,
+      unlocked: false,
+      screenLock: true,
+      patchDays: 45,
+    };
   }
   async phoneAsk(): Promise<boolean> {
     return false;

@@ -2,6 +2,7 @@
 import { haptic } from "../util/haptics";
 import { SvelteSet } from "svelte/reactivity";
 import type * as T from "../api/types";
+import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "../api";
 import { core, errorText } from "../state/core.svelte";
 import { nav } from "../state/nav.svelte";
@@ -356,6 +357,11 @@ class CallStore {
     ui.deafened = h.deaf;
     this.commitMute(null, true);
   }
+  /** Le téléphone prend le son (appel ordinaire) : personne ne m'entend et je n'entends personne, puis tout revient. */
+  hold(on: boolean) {
+    if (on) this.hush(() => this.unhush());
+    else this.unhush();
+  }
   /** Un vrai clic sur le micro ou le casque met fin au test, qui remet d'abord les choses en place. */
   private endTest() {
     this.hushed?.stop();
@@ -691,6 +697,8 @@ document.addEventListener("fullscreenchange", () => {
   call.full = document.fullscreenElement === document.documentElement;
   document.documentElement.toggleAttribute("data-call-full", call.full);
 });
+
+if (isPhone && isTauri) void listen<boolean>("phone-hold", (e) => call.hold(e.payload));
 
 // Accès pour les essais automatiques : dans un navigateur, ou dans une appli construite avec « --mode essai »
 // (absent de la version livrée).

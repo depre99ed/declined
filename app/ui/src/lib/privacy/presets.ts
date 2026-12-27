@@ -58,7 +58,7 @@ const comfort: PresetValues = {
   autoDownloadMaxMb: 100,
   showMessagePreviewInNotifications: true,
   discreetNotifications: false,
-  clipboardGuard: false,
+  clipboardGuard: true,
   remoteControlAlert: false,
   wipeAfterErrors: false,
 };
@@ -121,7 +121,7 @@ export const PRESETS: Preset[] = [
 ];
 
 /** Sur téléphone : fermer le coffre avec l'écran couperait la réception ; les deux autres y sont allumés même en Confort. */
-const PHONE_FREE = new Set<keyof PresetValues>(["lockWithWindows", "clipboardGuard", "remoteControlAlert"]);
+const PHONE_FREE = new Set<keyof PresetValues>(["lockWithWindows", "remoteControlAlert"]);
 
 export const CUSTOM_LABEL = "Personnalisé";
 
@@ -129,7 +129,7 @@ export const CUSTOM_LABEL = "Personnalisé";
 export function currentPreset(s: Settings): PresetId | null {
   // En mode fantôme, une voix modifiée devient « Reportage » : cela reste le préréglage Fantôme.
   const same = (v: PresetValues) =>
-    (Object.keys(v) as (keyof PresetValues)[]).every((k) => v[k] === s[k] || (k === "voiceChange" && v === ghost && s[k] === "report") || (isPhone && PHONE_FREE.has(k)));
+    (Object.keys(v) as (keyof PresetValues)[]).every((k) => v[k] === s[k] || (k === "voiceChange" && v === ghost && s[k] === "report") || (isPhone && PHONE_FREE.has(k)) || k === "clipboardGuard");
   return PRESETS.find((p) => same(p.values))?.id ?? null;
 }
 

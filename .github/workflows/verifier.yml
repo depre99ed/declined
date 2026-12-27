@@ -1,0 +1,28 @@
+# À chaque envoi : les essais du chiffrement, du protocole, du relais et du cœur, puis les failles connues des dépendances.
+name: Vérifier
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"
+permissions:
+  contents: read
+jobs:
+  essais:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo test --locked -p declined-crypto -p declined-proto -p declined-relay -p declined-core -- --test-threads=2
+  dependances:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit

@@ -58,7 +58,7 @@
     </div>
 
     <div class="group">
-      <button class="row" type="button" onclick={() => { copyText(me.userId); ui.toast("success", "Identifiant copié."); onclose(); }}>
+      <button class="row" type="button" onclick={() => { void copyText(me.userId).then((ok) => ok && ui.toast("success", "Identifiant copié.")); onclose(); }}>
         <IdCard size={18} />
         <span class="label">Copier l'identifiant de l'utilisateur</span>
       </button>

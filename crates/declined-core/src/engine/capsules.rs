@@ -239,7 +239,10 @@ impl State {
             .map(|(id, rec)| {
                 let mut files = Vec::new();
                 for a in &rec.attachments {
-                    let Some(f) = self.file(&a.id) else { continue };
+                    let Some(f) = self.file(&a.id) else {
+                        left_out = true;
+                        continue;
+                    };
                     let blob = (a.size <= *budget && f.path.is_none()).then(|| std::fs::read(self.store.blob_path(&a.id)).ok()).flatten();
                     match blob {
                         Some(b) => {

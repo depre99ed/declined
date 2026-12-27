@@ -144,8 +144,11 @@ class MainActivity : TauriActivity() {
         if (Etat.fenetre === this) {
             Etat.fenetre = null
             Page.fermer()
+            raccrocher()
         }
         for (id in listOf(choix, place, cliche)) if (id != 0) Natif.repondre(id, null)
+        projection.also { projection = null }?.invoke(RESULT_CANCELED, null) // sinon la demande resterait en suspens
+        continuer()
         super.onDestroy()
     }
 
@@ -233,9 +236,16 @@ class MainActivity : TauriActivity() {
         page?.clearFormData()
     }
 
+    /** La page portait le micro et le son : sans elle, « Appel en cours » resterait affiché pour rien. */
+    private fun raccrocher() {
+        if (Etat.enAppel) Natif.dire("raccrocher", "oui" to true)
+    }
+
     /** Android a arrêté la page (mémoire). Le cœur, lui, tourne toujours : la fenêtre se refait. */
     fun pagePerdue() {
         page = null
+        Ecran.arreter(applicationContext, false) // plus aucun bouton pour l'arrêter
+        raccrocher()
         if (Etat.devant) recreate() else finish()
     }
 }

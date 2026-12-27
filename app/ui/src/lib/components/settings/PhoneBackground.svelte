@@ -47,6 +47,7 @@
   <Row label="Reprendre après un redémarrage" text="Quand le téléphone se rallume, Declined te rappelle de l'ouvrir. Elle se rouvre seule si tu as choisi de ne rien demander à l'ouverture.">
     {#snippet control()}<Toggle label="Reprendre après un redémarrage" checked={s.autostart} disabled={!on} onchange={(v) => core.setSettings({ autostart: v })} />{/snippet}
   </Row>
+  {#if on}<Row label="Si Android ferme Declined" text="Ça peut arriver quand la mémoire manque. Avec un mot de passe ou une empreinte, rien n'arrive plus avant que tu la rouvres : une notification te le dit. Elle ne se rouvre seule que si tu as choisi de ne rien demander à l'ouverture. Pour les urgences, garde un autre moyen d'être joint." />{/if}
   {@render permission("notifications", "Notifications", "Sans elles, tu ne sauras pas qu'on t'écrit ou qu'on t'appelle.")}
   {@render permission("battery", "Économie de batterie", "Android coupe le réseau des applis quand le téléphone dort. Declined a besoin d'une exception pour recevoir tout de suite. Elle consomme un peu plus.")}
   {@render permission("fullscreen", "Appels sur l'écran verrouillé", "Un appel s'affiche en grand, même quand le téléphone est verrouillé.")}

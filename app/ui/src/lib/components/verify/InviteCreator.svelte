@@ -69,7 +69,7 @@
   }
 
   async function copy(code: string) {
-    await copyText(code);
+    if (!(await copyText(code))) return;
     copied = true;
     setTimeout(() => (copied = false), 1500);
   }

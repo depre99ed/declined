@@ -158,6 +158,8 @@ const FLOOR: f64 = 64_000.0;
 const CEIL: f64 = 40_000_000.0;
 /// Par un relais, l'envoi est celui d'une seule maison, partagé entre tous : jamais plus par liaison.
 const RELAY_CEIL: f64 = 4_000_000.0;
+/// Débit le plus haut accordé sur un espoir, sans qu'il ait été atteint : de quoi tenir le 1080p.
+const HOPE: f64 = 3_500_000.0;
 const STEP: Duration = Duration::from_millis(200);
 
 #[derive(Debug)]
@@ -189,6 +191,8 @@ struct Flow {
     sent: u64,
     /// Débit réellement livré, lissé.
     delivered: f64,
+    /// Plus fort débit livré récemment sans qu'une file se forme : preuve que le lien le supporte. S'oublie en une minute.
+    proof: f64,
     /// Perte lissée ; `noise` : part qui ne dépend pas de notre débit (mauvais Wi-Fi), prouvée par un essai.
     loss: f64,
     noise: f64,
@@ -223,6 +227,7 @@ impl Flow {
             lost: 0,
             sent: 0,
             delivered: 0.0,
+            proof: 0.0,
             loss: 0.0,
             noise: 0.0,
             trial: None,
@@ -353,7 +358,21 @@ impl Flow {
         if self.trial.as_ref().is_some_and(|t| now.saturating_duration_since(t.at) > Duration::from_secs(4)) {
             self.trial = None;
         }
-        if self.queue < limit.mul_f64(0.55) && excess < 0.02 && sent > self.rate * 0.5 {
+        let clear = self.queue < limit.mul_f64(0.55) && excess < 0.02;
+        self.proof *= 1.0 - (secs / 60.0).min(1.0);
+        if clear {
+            self.proof = self.proof.max(bps);
+        }
+        if clear && sent <= self.rate * 0.5 && sent > 80_000.0 {
+            // L'image demande moins que le débit accordé (écran calme) : rien ne prouve qu'il pourrait monter, et la
+            // définition restait bloquée. Après quelques secondes sans accroc, on mise sur le double du déjà vu.
+            let calm = self.congested.is_none_or(|t| now.saturating_duration_since(t) > Duration::from_secs(5));
+            let hope = (self.proof * 2.0).min(HOPE);
+            if calm && self.rate < hope {
+                self.rate = (self.rate * (1.0 + 0.15 * secs)).min(hope);
+            }
+        }
+        if clear && sent > self.rate * 0.5 {
             // On ne monte que si le débit accordé sert : vite loin de la dernière limite connue, doucement à
             // son approche, puis de plus en plus vite si elle est dépassée sans dommage.
             let calm = self.congested.is_none_or(|t| now.saturating_duration_since(t) > Duration::from_secs(1));
@@ -1377,6 +1396,63 @@ mod tests {
         cb.close(0u32.into(), b"");
         pause().await;
         assert!(!look(), "liaison coupée");
+    }
+}
+
+#[cfg(test)]
+mod flow_tests {
+    use super::*;
+
+    /// Lien simulé : débit `cap`, 30 ms à vide, une file qui se remplit. L'encodeur suit le débit accordé, sans dépasser ce
+    /// que l'image demande (`want`), avec une image clé de 150 ko au départ. Rend (débit à la fin, pire file après 5 s).
+    fn run(cap: f64, want: impl Fn(f64) -> f64, secs: u64) -> (f64, Duration) {
+        let t0 = Instant::now();
+        let mut f = Flow::new(t0);
+        let (mut queue, mut late, mut debt) = (0.0f64, Duration::ZERO, 150_000.0f64);
+        let mut flight: std::collections::VecDeque<(Instant, Instant, u64)> = Default::default();
+        for i in 0..secs * 100 {
+            let now = t0 + Duration::from_millis(i * 10);
+            let s = i as f64 / 100.0;
+            debt += (f.rate * 0.9).min(want(s)) / 800.0;
+            let out = debt.min(f.pacing() / 800.0);
+            debt -= out;
+            queue = (queue - cap / 800.0).max(0.0);
+            if out >= 1.0 {
+                queue += out;
+                f.sent(now, out as u64);
+                flight.push_back((now, now + Duration::from_secs_f64(0.03 + queue * 8.0 / cap), out as u64));
+            }
+            while flight.front().is_some_and(|x| x.1 <= now) {
+                let (at, _, n) = flight.pop_front().unwrap();
+                f.acked(now, at, n, now - at);
+            }
+            if s > 5.0 {
+                late = late.max(Duration::from_secs_f64(queue * 8.0 / cap));
+            }
+        }
+        (f.rate, late)
+    }
+
+    /// Un écran calme ne demande que 0,75 Mbit/s : le débit accordé ne dépassait jamais le double, et le partage restait
+    /// en 900p. Il doit monter assez pour le 1080p (1,5 Mbit/s accordés à l'image, voir `STEPS` dans codecs.ts).
+    #[test]
+    fn a_calm_screen_does_not_freeze_the_rate() {
+        for (cap, want) in [(20e6, 0.75e6), (6e6, 0.75e6), (4e6, 0.9e6)] {
+            // L'image clé du départ, puis le calme.
+            let (rate, late) = run(cap, |_| want, 40);
+            eprintln!("lien de {:.0} Mbit/s, écran calme : {:.2} Mbit/s, pire file {} ms", cap / 1e6, rate / 1e6, late.as_millis());
+            assert!(rate > 2.4e6, "{cap} : {rate}");
+        }
+    }
+
+    /// Sur un lien faible, l'espoir ne doit pas faire traîner la voix.
+    #[test]
+    fn hope_never_floods_a_weak_link() {
+        for cap in [0.6e6, 1.2e6, 1.8e6] {
+            let (rate, late) = run(cap, |s| if s % 20.0 < 10.0 { 0.3e6 } else { 4e6 }, 80);
+            eprintln!("lien de {:.1} Mbit/s : accordé {:.2}, pire file {} ms", cap / 1e6, rate / 1e6, late.as_millis());
+            assert!(rate < cap * 1.4 && late < Duration::from_millis(900), "{cap} : {rate}, {late:?}");
+        }
     }
 }
 

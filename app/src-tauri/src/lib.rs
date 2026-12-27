@@ -90,7 +90,9 @@ async fn core(handle: AppHandle, state: Core<'_>, method: String, args: Value) -
     if matches!(method.as_str(), "updateSettings" | "applyPreset" | "setGhostMode" | "unlock" | "autoUnlock" | "importBackup" | "createIdentity" | "panic") {
         #[cfg(windows)]
         register_hotkey(&handle);
-        background::sync_autostart(app.wants_autostart());
+        if !background::sync_autostart(app.wants_autostart()) && method == "updateSettings" {
+            app.toast("error", "Windows a refusé de changer le lancement au démarrage. Regarde dans le Gestionnaire des tâches, onglet Démarrage.");
+        }
         if method == "panic" || r.as_ref().is_err_and(|e| e == "wiped") {
             tor::retire(handle.clone(), app.clone());
         } else if !app.wants_tor() {
@@ -301,6 +303,10 @@ fn serve_blob(app: &Arc<App>, request: &tauri::http::Request<Vec<u8>>) -> Respon
     let r = app.read_blob(request.uri().path(), range.as_deref());
     match r {
         Ok(BlobStream { mime, total, start, data }) => {
+            // Demande au-delà de la fin : le dire, plutôt qu'annoncer une plage à l'envers.
+            if range.is_some() && data.is_empty() {
+                return Response::builder().status(StatusCode::RANGE_NOT_SATISFIABLE).header(header::CONTENT_RANGE, format!("bytes */{total}")).body(Vec::new()).unwrap_or_default();
+            }
             let end = start + data.len() as u64;
             let mut b = Response::builder()
                 .header(header::CONTENT_TYPE, mime)
@@ -573,6 +579,9 @@ pub fn run() {
             update::clean();
             let core = tauri::async_runtime::block_on(App::open(data_dir(&handle), env!("CARGO_PKG_VERSION"), build_proof())).map_err(|e| e.0)?;
             let core = Arc::new(core);
+            // Avant tout le reste : le raccourci de panique, Tor et les mises à jour lisent ces préférences.
+            *core.sealer.lock().unwrap() = Some(Arc::new(sealer::seal));
+            core.unseal_prefs();
             core.paths.strict.store(true, std::sync::atomic::Ordering::Relaxed);
             #[cfg(debug_assertions)]
             if let Some(p) = std::env::var_os("DECLINED_ALLOW") {
@@ -602,7 +611,6 @@ pub fn run() {
                 overlay::start(core.clone());
             }
 
-            *core.sealer.lock().unwrap() = Some(Arc::new(sealer::seal));
             core.can_hide_tor.store(tor::bridges(&handle)["program"] == true, std::sync::atomic::Ordering::Relaxed);
             watch::start(handle.clone(), core.clone());
             clear_notifications(&handle);

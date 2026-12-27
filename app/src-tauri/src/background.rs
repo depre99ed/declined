@@ -72,8 +72,9 @@ const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const VALUE: &str = "Declined";
 
 /// Met la clé « Run » de Windows d'accord avec le réglage. N'écrit que si elle doit changer.
-pub fn sync_autostart(want: bool) {
-    let Ok(exe) = std::env::current_exe() else { return };
+/// `false` : Windows a refusé, le réglage affiché ne dit plus la vérité.
+pub fn sync_autostart(want: bool) -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
     let (key, name, cmd) = (wide(RUN), wide(VALUE), wide(&format!("\"{}\"", exe.display())));
     let mut now = [0u16; 1024];
     let mut len = std::mem::size_of_val(&now) as u32;
@@ -81,11 +82,20 @@ pub fn sync_autostart(want: bool) {
     unsafe {
         let there = RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), now.as_mut_ptr().cast(), &mut len) == ERROR_SUCCESS;
         if want && !(there && now[..len as usize / 2] == cmd[..]) {
-            RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_SZ, cmd.as_ptr().cast(), (cmd.len() * 2) as u32);
+            let e = RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_SZ, cmd.as_ptr().cast(), (cmd.len() * 2) as u32);
+            if e != ERROR_SUCCESS {
+                tracing::warn!("démarrage avec Windows refusé (code {e})");
+                return false;
+            }
         } else if !want && there {
-            RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr());
+            let e = RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr());
+            if e != ERROR_SUCCESS {
+                tracing::warn!("démarrage avec Windows toujours actif (code {e})");
+                return false;
+            }
         }
     }
+    true
 }
 
 /// Heure (`GetTickCount`) du dernier geste humain vu par `look_for_someone`.

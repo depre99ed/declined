@@ -48,12 +48,22 @@ static OURS: AtomicU32 = AtomicU32::new(0);
 
 /// Vide le presse-papiers s'il contient encore ce que l'appli y a mis.
 pub fn clear_ours() {
-    let seq = OURS.swap(0, Ordering::Relaxed);
-    // SAFETY: ouvert puis refermé ici.
+    let seq = OURS.load(Ordering::Relaxed);
+    // SAFETY: ouvert puis refermé ici. Une autre appli peut le tenir un instant : on insiste, et on ne l'oublie qu'une fois vidé.
     unsafe {
-        if seq != 0 && GetClipboardSequenceNumber() == seq && OpenClipboard(std::ptr::null_mut()) != 0 {
-            EmptyClipboard();
-            CloseClipboard();
+        for _ in 0..20 {
+            if seq == 0 || GetClipboardSequenceNumber() != seq {
+                break;
+            }
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                EmptyClipboard();
+                CloseClipboard();
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        if seq == 0 || GetClipboardSequenceNumber() != seq {
+            let _ = OURS.compare_exchange(seq, 0, Ordering::Relaxed, Ordering::Relaxed);
         }
     }
 }
@@ -67,13 +77,15 @@ pub fn copy(text: &str, guard: bool) -> Result<(), String> {
         }
         EmptyClipboard();
         // Les interdictions d'abord : le texte n'est jamais présent sans elles.
+        let mut kept_out = true;
         if guard {
             for f in PRIVATE {
                 let name: Vec<u16> = f.encode_utf16().chain([0]).collect();
-                put(RegisterClipboardFormatW(name.as_ptr()), &0u32.to_le_bytes());
+                kept_out &= put(RegisterClipboardFormatW(name.as_ptr()), &0u32.to_le_bytes());
             }
         }
-        let ok = put(CF_UNICODETEXT, &wide);
+        // Windows refuse une des interdictions : pas de copie plutôt qu'un texte gardé dans l'historique.
+        let ok = kept_out && put(CF_UNICODETEXT, &wide);
         CloseClipboard();
         ok
     };

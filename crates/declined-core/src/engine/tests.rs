@@ -290,6 +290,32 @@ async fn a_kick_that_outruns_its_reason_still_lands() {
     until("carol sort", || async { c.call("listServers", json!({})).await.as_array().unwrap().is_empty() }).await;
 }
 
+/// Les préférences lues avant le mot de passe : scellées sous Windows, prudentes si elles sont perdues ou illisibles.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn preferences_before_the_password_say_nothing_and_fail_safe() {
+    let mut a = Pc::new("alice").await;
+    let seal = |on: bool, b: &[u8]| Some(b.iter().map(|x| x ^ 0x5a).chain(on.then_some(7)).take(b.len() + on as usize - !on as usize).collect::<Vec<u8>>());
+    *a.app.sealer.lock().unwrap() = Some(Arc::new(seal));
+    a.call("updateSettings", json!({ "patch": { "torEnabled": true, "panicHotkey": "Ctrl+Alt+Shift+P" } })).await;
+    let file = a.dir.path().join("prefs.json");
+    let raw = std::fs::read(&file).unwrap();
+    assert!(!raw.windows(3).any(|w| w == b"tor" || w == b"Alt"), "rien de lisible");
+    a.call("lock", json!({})).await;
+    let reopen = async |dir: &std::path::Path| App::open_with(dir.into(), "test", BuildProof::default(), KdfParams::MINIMUM).await.unwrap();
+    let b = reopen(a.dir.path()).await;
+    assert!(!b.auto_update(), "pas encore descellées : rien ne sort");
+    *b.sealer.lock().unwrap() = Some(Arc::new(seal));
+    b.unseal_prefs();
+    assert!(b.wants_tor() && b.auto_update(), "les vrais choix reviennent");
+    drop(b);
+    for bad in [Some(&b"{abime"[..]), None] {
+        match bad { Some(x) => std::fs::write(&file, x).unwrap(), None => std::fs::remove_file(&file).unwrap() }
+        assert!(!reopen(a.dir.path()).await.auto_update(), "perdues : aucune recherche avant l'ouverture");
+    }
+    a.id.clear();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn group_dm_files_and_ephemeral() {
     let (a, b, c) = (Pc::new("alice").await, Pc::new("bob").await, Pc::new("carol").await);

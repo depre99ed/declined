@@ -272,6 +272,25 @@ async fn a_friend_who_restarts_finds_the_resting_phone() {
     }
 }
 
+/// Android annonce le retour à l'écran depuis son propre fil, hors de tokio. Dix allers-retours, et tout marche encore :
+/// envoyer, recevoir, se retrouver. (1.1.2 et 1.1.3 : plus rien ne partait après le premier retour.)
+#[tokio::test(flavor = "multi_thread")]
+async fn coming_back_from_a_foreign_thread_breaks_nothing() {
+    let (_r, phone, _cp, b, _cb, dm) = two_friends().await;
+    for i in 0..10 {
+        let app = phone.app.clone();
+        std::thread::spawn(move || app.set_resting(i % 2 == 0)).join().expect("aucune panne dans le fil d'Android");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    phone.say(&dm, "je suis revenu").await;
+    until("message parti", || async { b.texts(&dm).await.iter().any(|t| t == "je suis revenu") }).await;
+    b.say(&dm, "moi aussi").await;
+    until("message reçu", || async { phone.texts(&dm).await.iter().any(|t| t == "moi aussi") }).await;
+    b.call("lock", json!({})).await;
+    b.call("unlock", json!({ "password": PW })).await;
+    until("retrouvés", || see_each_other(&phone, &b)).await;
+}
+
 /// Un ami qui ne connaît pas le repos (ancienne version) ou qui n'arrive pas à rappeler garde sa liaison. Et un
 /// téléphone éteint pendant son repos finit par disparaître.
 #[tokio::test(flavor = "multi_thread")]

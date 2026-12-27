@@ -21,7 +21,7 @@ pub fn preset(name: &str) -> Res<Value> {
             "delayMessages": false, "disguiseFiles": false, "constantCallRate": false, "relayCalls": false, "voiceChange": "off",
             "torEnabled": false, "hideTor": false, "myMessagesExpire": null, "leaseDays": 30, "autoLockMinutes": 30,
             "lockWithWindows": false, "allowMessageRequests": "everyone", "autoDownloadMaxMb": 100,
-            "showMessagePreviewInNotifications": true, "discreetNotifications": false, "clipboardGuard": false,
+            "showMessagePreviewInNotifications": true, "discreetNotifications": false, "clipboardGuard": true,
             "remoteControlAlert": false, "wipeAfterErrors": false
         }),
         "balanced" => json!({
@@ -46,9 +46,8 @@ pub fn preset(name: &str) -> Res<Value> {
     if cfg!(target_os = "android") && name != "ghost" {
         v["lockWithWindows"] = Value::Bool(false);
     }
-    // Un téléphone a plus de curieux (historique du clavier, services d'accessibilité), et ces deux-là ne gênent pas.
+    // Un téléphone a plus de curieux (historique du clavier, services d'accessibilité), et cette alerte ne gêne pas.
     if cfg!(target_os = "android") {
-        v["clipboardGuard"] = Value::Bool(true);
         v["remoteControlAlert"] = Value::Bool(true);
     }
     Ok(v)

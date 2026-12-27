@@ -46,7 +46,8 @@ function adapt(kind: VideoKind, p: VideoPreset, receivers: number): VideoPreset 
 /** Marches de définition (hauteur) et débit à partir duquel chacune reste nette, à 30 images/s. */
 const STEPS: Record<VideoKind, [height: number, bitrate: number][]> = {
   camera: [[720, 800_000], [540, 420_000], [360, 180_000], [240, 0]],
-  screen: [[1440, 3_000_000], [1080, 1_700_000], [900, 1_200_000], [720, 700_000], [540, 350_000], [360, 0]],
+  // Un écran se compresse bien mieux qu'une caméra, et la personne a choisi cette définition : on la rend dès que possible.
+  screen: [[1440, 2_400_000], [1080, 1_200_000], [900, 950_000], [720, 600_000], [540, 300_000], [360, 0]],
 };
 
 /**

@@ -66,7 +66,7 @@ pub struct Store {
 
 const SCHEMA: &str = r#"
 PRAGMA journal_mode = WAL;
-PRAGMA synchronous = NORMAL;
+PRAGMA synchronous = FULL;
 PRAGMA secure_delete = ON;
 PRAGMA cache_size = -2000;
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v BLOB NOT NULL) WITHOUT ROWID;
@@ -81,11 +81,38 @@ CREATE TABLE IF NOT EXISTS records (
   kind TEXT NOT NULL, id BLOB NOT NULL, v BLOB NOT NULL, PRIMARY KEY (kind, id));
 "#;
 
+/// Un journal dont les pages n'ont pas la taille de celles de la base ne vient pas de nous. SQLite d'avant la 3.54 lirait alors
+/// de la mémoire non initialisée (CVE-2026-119375) ; Tor nous garde sur une version plus ancienne.
+fn check_journal(db: &Path) -> std::io::Result<()> {
+    use std::io::Read;
+    let head = |p: &Path| -> Vec<u8> {
+        let mut b = Vec::new();
+        let _ = std::fs::File::open(p).and_then(|f| f.take(32).read_to_end(&mut b));
+        b
+    };
+    let mut wal = db.as_os_str().to_owned();
+    wal.push("-wal");
+    let (d, w) = (head(db), head(Path::new(&wal)));
+    if d.len() < 32 || w.len() < 32 {
+        return Ok(());
+    }
+    let page = match u16::from_be_bytes([d[16], d[17]]) {
+        1 => 65536,
+        n => n as u32,
+    };
+    if page != u32::from_be_bytes([w[8], w[9], w[10], w[11]]) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "le journal de la base ne lui correspond pas"));
+    }
+    Ok(())
+}
+
 impl Store {
     /// Ouvre (ou crée) la base dans `dir`.
     pub fn open(dir: &Path, sealer: std::sync::Arc<dyn Sealer>) -> Result<Self> {
         std::fs::create_dir_all(dir.join("blobs"))?;
-        let conn = Connection::open(dir.join("declined.db"))?;
+        let file = dir.join("declined.db");
+        check_journal(&file)?;
+        let conn = Connection::open(file)?;
         conn.execute_batch(SCHEMA)?;
         Ok(Store { conn, sealer, dir: dir.to_path_buf(), depth: Default::default(), failed: Default::default(), #[cfg(test)] broken: Default::default() })
     }
@@ -463,6 +490,27 @@ pub fn overwrite_then_remove(p: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+
+    #[test]
+    fn a_foreign_journal_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let (db, wal) = (d.path().join("declined.db"), d.path().join("declined.db-wal"));
+        assert!(check_journal(&db).is_ok(), "rien encore");
+        let mut head = vec![0u8; 100];
+        head[16..18].copy_from_slice(&4096u16.to_be_bytes());
+        std::fs::write(&db, &head).unwrap();
+        for (n, ok) in [(4096u32, true), (512, false), (65536, false)] {
+            let mut w = vec![0u8; 32];
+            w[8..12].copy_from_slice(&n.to_be_bytes());
+            std::fs::write(&wal, w).unwrap();
+            assert_eq!(check_journal(&db).is_ok(), ok, "pages de {n}");
+        }
+        // Une vraie base et son vrai journal encore plein : elle se rouvre.
+        let real = d.path().join("vraie.db");
+        let c = Connection::open(&real).unwrap();
+        c.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE t (x); INSERT INTO t VALUES (1);").unwrap();
+        assert!(std::fs::metadata(d.path().join("vraie.db-wal")).unwrap().len() > 32 && check_journal(&real).is_ok());
+    }
 
     use declined_crypto::vault::{KdfParams, Vault};
 

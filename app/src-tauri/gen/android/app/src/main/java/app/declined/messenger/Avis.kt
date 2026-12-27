@@ -117,8 +117,7 @@ object Avis {
     fun aOuvrir(c: Context) {
         val n = base(c, MESSAGES)
             .setContentTitle("Declined est verrouillée")
-            .setContentText("Ouvre-la pour recevoir tes messages et tes appels.")
-            .setSilent(true)
+            .setContentText("Rien n'arrive plus : ouvre-la pour recevoir tes messages et tes appels.")
             .setAutoCancel(true)
             .setGroup("ouvrir")
             .setContentIntent(ouvrir(c, 0))

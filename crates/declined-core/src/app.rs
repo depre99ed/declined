@@ -38,6 +38,8 @@ pub struct BlobStream {
     pub data: Vec<u8>,
 }
 
+const PREFS_SEALED: &[u8] = b"declined-prefs-1\n";
+
 pub struct App {
     dir: PathBuf,
     version: String,
@@ -124,7 +126,12 @@ impl App {
                 let _ = crate::store::overwrite_then_remove(&p);
             }
         }
-        let prefs = std::fs::read(dir.join("prefs.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(json!({}));
+        // Scellées par Windows : `unseal_prefs` les ouvrira. D'ici là, les réglages prudents d'en dessous.
+        let prefs = std::fs::read(dir.join("prefs.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| {
+            // Perdu ou abîmé alors qu'un compte existe : on ne sait plus si la personne voulait Tor. Rien ne sort avant
+            // l'ouverture du coffre, qui a les vrais réglages.
+            if dir.join("data").join(HEADER).exists() { json!({ "autoUpdate": false }) } else { json!({}) }
+        });
         Ok(App {
             dir,
             version: version.into(),
@@ -752,10 +759,30 @@ impl App {
         }
     }
 
+    /// Message court à l'écran, venu de la coque.
+    pub fn toast(&self, level: &str, text: &str) {
+        let _ = self.events.send(CoreEvent::Toast { level: level.into(), text: text.into() });
+    }
+
+    /// À appeler dès que la coque a donné de quoi desceller. Scellées ailleurs (autre PC, autre session) : on reste prudent.
+    pub fn unseal_prefs(&self) {
+        let Ok(b) = std::fs::read(self.dir.join("prefs.json")) else { return };
+        let Some(s) = b.strip_prefix(PREFS_SEALED) else { return };
+        if let Some(v) = self.seal(false, s).ok().and_then(|p| serde_json::from_slice(&p).ok()) {
+            *self.prefs.lock().unwrap() = v;
+        }
+    }
+
     fn remember_prefs(&self, s: &Settings) {
         let v = json!({ "theme": s.theme, "fontScale": s.font_scale, "panicHotkey": s.panic_hotkey, "torEnabled": s.tor_enabled, "hideTor": s.hide_tor, "relayCalls": s.relay_calls, "autoUpdate": s.auto_update, "lockWithWindows": s.lock_with_windows, "wipeAfterErrors": s.wipe_after_errors, "background": s.close_to_tray && !s.ghost_mode, "autostart": s.autostart, "ghost": s.ghost_mode, "autoLockMinutes": s.auto_lock_minutes, "vibrations": s.vibrations });
         *self.prefs.lock().unwrap() = v.clone();
-        let _ = std::fs::write(self.dir.join("prefs.json"), v.to_string());
+        let plain = v.to_string().into_bytes();
+        // Ces choix (Tor, mode fantôme, effacement après erreurs) en disent long sur la personne. Windows les scelle pour sa
+        // session : le dossier copié ailleurs ne dit rien. Sur Android, le stockage privé de l'appli est déjà chiffré.
+        let bytes = if cfg!(windows) { self.seal(true, &plain).map_or(plain, |s| [PREFS_SEALED, &s].concat()) } else { plain };
+        if let Err(e) = write_atomic(&self.dir.join("prefs.json"), &bytes) {
+            tracing::error!("préférences de l'écran verrouillé : {e}");
+        }
     }
 
     pub fn read_blob(&self, path: &str, range: Option<&str>) -> Res<BlobStream> {

@@ -212,8 +212,12 @@ async fn watch(core: Arc<App>) {
 }
 
 /// Service permanent : seulement si l'appli est ouverte (sinon elle ne peut rien recevoir) et que le réglage le veut.
+static WAKING: AtomicBool = AtomicBool::new(false);
+
 pub fn tell_service(core: &App) {
-    if CLOSING.load(Relaxed) {
+    // Relancée par Android sans fenêtre : le coffre n'est pas encore ouvert, et dire « non » arrêterait le service que
+    // rien ne pourrait relancer depuis l'arrière-plan.
+    if CLOSING.load(Relaxed) || WAKING.load(Relaxed) {
         return;
     }
     pont::ask("service", json!({ "oui": core.stays_in_background(), "ouverte": core.engine().is_ok() }));
@@ -368,6 +372,13 @@ pub fn told(what: &str, arg: Value) {
             }
         }
         // Fenêtre balayée pendant un appel : la page qui portait le micro n'existe plus.
+        // Un appel téléphonique, ou une autre appli d'appel, prend le son : micro et voix en pause, puis rendus.
+        "son_pris" => {
+            use tauri::Emitter;
+            if let Some(h) = HANDLE.get() {
+                let _ = h.emit("phone-hold", arg["oui"] == true);
+            }
+        }
         "ecran_fini" => {
             use tauri::Emitter;
             if let Some(h) = HANDLE.get() {
@@ -387,7 +398,14 @@ pub fn told(what: &str, arg: Value) {
         // Service relancé par Android, ou téléphone redémarré.
         "sans_fenetre" => {
             runtime().spawn(async move {
-                let Ok(c) = tokio::task::spawn_blocking(open_core).await.unwrap_or(Err(String::new())) else { return };
+                WAKING.store(true, Relaxed);
+                let Ok(c) = tokio::task::spawn_blocking(open_core).await.unwrap_or(Err(String::new())) else {
+                    // Rien ne s'ouvre (disque plein, base abîmée) : ne pas laisser croire que l'appli est joignable.
+                    WAKING.store(false, Relaxed);
+                    pont::ask("service", json!({ "oui": false, "ouverte": false }));
+                    pont::ask("a_ouvrir", json!({}));
+                    return;
+                };
                 if c.wants_tor() {
                     let _ = crate::tor::start_quiet(&c, c.hides_tor());
                 }
@@ -395,6 +413,8 @@ pub fn told(what: &str, arg: Value) {
                 let free = open_key() == Some(0);
                 let opened = free && c.dispatch("autoUnlock", json!({})).await.is_ok();
                 c.set_resting(true);
+                WAKING.store(false, Relaxed);
+                tell_service(&c);
                 if !opened && c.phase_now() == AppPhase::Locked {
                     pont::ask("a_ouvrir", json!({}));
                 }

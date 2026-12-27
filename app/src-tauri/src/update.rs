@@ -253,7 +253,11 @@ pub async fn install(handle: &AppHandle, app: &Arc<App>, progress: Channel<f64>)
     let exe = download(&http, &m, &dir(), |v| drop(progress.send(v))).await?;
     // Android arrête lui-même l'appli s'il installe ; la personne peut encore refuser, et l'appli reste ouverte.
     if cfg!(windows) && app.engine().is_ok() {
-        let _ = tokio::time::timeout(Duration::from_secs(6), app.lock()).await;
+        // L'installeur arrête l'appli : seulement une fois le coffre vraiment fermé.
+        match tokio::time::timeout(Duration::from_secs(20), app.lock()).await {
+            Ok(Ok(())) => {}
+            _ => return Err("Declined n'a pas pu se fermer proprement. Ferme l'appli, rouvre-la, puis relance la mise à jour.".into()),
+        }
     }
     #[cfg(target_os = "android")]
     {

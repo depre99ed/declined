@@ -90,7 +90,7 @@
       </section>
       <section class="m-group">
         <button type="button" class="m-row" onclick={() => openUserSettings("security")}><ShieldCheck size={24} />Sécurité de cet appareil<span class="chev"><ChevronRight size={24} /></span></button>
-        <button type="button" class="m-row" onclick={() => (copyText(me.userId), ui.toast("success", "Identifiant copié."))}><IdCard size={24} />Copier mon identifiant</button>
+        <button type="button" class="m-row" onclick={() => void copyText(me.userId).then((ok) => ok && ui.toast("success", "Identifiant copié."))}><IdCard size={24} />Copier mon identifiant</button>
       </section>
     </div>
     <nav aria-label="Raccourcis">

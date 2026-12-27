@@ -110,6 +110,7 @@ pub struct Engine {
     conn_state: Mutex<&'static str>,
     started: Instant,
     tasks: Mutex<Vec<JoinHandle<()>>>,
+    rt: tokio::runtime::Handle,
     pub tor_proxy: Option<String>,
     pub paths: Arc<Paths>,
     pub(crate) pace: decoy::Pace,
@@ -480,6 +481,7 @@ impl Engine {
             conn_state: Mutex::new(if st.relays.is_empty() { "online" } else { "connecting" }),
             started: Instant::now(),
             tasks: Mutex::default(),
+            rt: tokio::runtime::Handle::current(),
             tor_proxy,
             paths,
             pace: Default::default(),
@@ -504,9 +506,12 @@ impl Engine {
     }
 
     pub fn spawn(&self, f: impl std::future::Future<Output = ()> + Send + 'static) {
-        let mut t = self.tasks.lock().unwrap();
+        // Android appelle depuis ses propres fils, hors de tokio : `tokio::spawn` y plantait, verrou tenu, et plus rien ne
+        // partait ensuite. Lancée avant de prendre le verrou, qui survit de toute façon à une panne.
+        let task = self.rt.spawn(f);
+        let mut t = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
         t.retain(|h| !h.is_finished());
-        t.push(tokio::spawn(f));
+        t.push(task);
     }
 
     pub(crate) fn resting(&self) -> bool {
@@ -586,7 +591,7 @@ impl Engine {
         // Laisse partir « je quitte l'appel » et les derniers messages.
         self.wake.notify_one();
         tokio::time::sleep(Duration::from_millis(150)).await;
-        for t in self.tasks.lock().unwrap().drain(..) {
+        for t in self.tasks.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
             t.abort();
         }
         self.close_passage();
@@ -1433,7 +1438,7 @@ impl Engine {
             st.store = Store::memory()?;
             st.capsules.clear();
         }
-        for t in self.tasks.lock().unwrap().drain(..) {
+        for t in self.tasks.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
             t.abort();
         }
         let dir = self.dir.clone();
@@ -1464,7 +1469,7 @@ impl Engine {
             st.capsules.clear();
             o
         };
-        for t in self.tasks.lock().unwrap().drain(..) {
+        for t in self.tasks.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
             t.abort();
         }
         let dir = self.dir.clone();

@@ -30,9 +30,10 @@ object Copie {
     /** Seulement si c'est encore le nôtre. En arrière-plan, Android cache le contenu : on efface alors sans regarder. */
     fun vider(c: Context) {
         if (!gardee) return
-        gardee = false
         val p = c.getSystemService(ClipboardManager::class.java)
         val d: ClipDescription? = runCatching { p.primaryClipDescription }.getOrNull()
-        if (d == null || d.label == NOTRE) runCatching { p.clearPrimaryClip() }
+        // Devant, Android dit tout : rien à voir veut dire rien à effacer. Derrière, il cache aussi le nôtre.
+        if (d == null && Etat.devant || d != null && d.label != NOTRE) return run { gardee = false }
+        if (runCatching { p.clearPrimaryClip() }.isSuccess) gardee = false
     }
 }

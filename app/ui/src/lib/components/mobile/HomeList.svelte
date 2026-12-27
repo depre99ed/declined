@@ -3,9 +3,10 @@
   import { core } from "../../state/core.svelte";
   import { nav } from "../../state/nav.svelte";
   import { ui } from "../../state/ui.svelte";
+  import { isPhone } from "../../util/platform";
   import { update } from "../../state/update.svelte";
   import { closeHidden } from "../../privacy/actions";
-  import { Download, EyeOff, Mail, Plus, Search, UserPlus } from "../../icons";
+  import { BellOff, Download, EyeOff, Mail, Plus, Search, UserPlus } from "../../icons";
   import QuickSwitcher from "../home/QuickSwitcher.svelte";
   import EmptyState from "../ui/EmptyState.svelte";
   import NumberBadge from "../ui/NumberBadge.svelte";
@@ -14,6 +15,15 @@
   import VoiceNow from "./VoiceNow.svelte";
 
   const route = $derived(nav.route);
+  // Notifications refusées : des messages et des appels se perdraient en silence.
+  let deaf = $state(false);
+  $effect(() => {
+    if (!isPhone) return;
+    const read = () => !document.hidden && void core.backend.phoneState().then((s) => (deaf = s?.notifications === false)).catch(() => {});
+    read();
+    document.addEventListener("visibilitychange", read);
+    return () => document.removeEventListener("visibilitychange", read);
+  });
   const dms = $derived(core.dms.filter((d) => !d.isRequest).sort((a, b) => (b.lastMessageAt ?? 0) - (a.lastMessageAt ?? 0)));
   const requests = $derived(core.dms.filter((d) => d.isRequest).length);
   const pendingIn = $derived(Object.values(core.users).filter((u) => u.relationship === "pending_in").length);
@@ -39,6 +49,9 @@
 </div>
 <div class="list scroll">
   <VoiceNow />
+  {#if deaf && core.settings?.closeToTray}
+    <div class="hid"><BellOff size={16} /><span class="ellipsis">Notifications coupées</span><button type="button" onclick={() => void core.backend.phoneAsk({ what: "notifications" }).then((ok) => (deaf = !ok))}>Autoriser</button></div>
+  {/if}
   {#if update.available}
     <div class="hid"><Download size={16} /><span class="ellipsis">Version {update.available} disponible</span><button type="button" onclick={() => (update.open = true)}>Mettre à jour</button></div>
   {/if}

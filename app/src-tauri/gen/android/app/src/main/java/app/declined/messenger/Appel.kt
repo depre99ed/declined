@@ -133,8 +133,13 @@ class Appel : Service() {
         }
         if (Ecran.actif) genre = genre or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         val admis = runCatching { ServiceCompat.startForeground(this, Avis.N_APPEL, n, genre) }.isSuccess
-        if (Ecran.actif) Ecran.pret(this, admis)
-        if (!admis) stopSelf()
+        if (Ecran.actif) {
+            val seul = genre and ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION.inv()
+            // Partage refusé : il s'annule, l'appel continue.
+            val reste = admis || runCatching { ServiceCompat.startForeground(this, Avis.N_APPEL, n, seul) }.isSuccess
+            Ecran.pret(this, admis)
+            if (!reste) stopSelf()
+        } else if (!admis) stopSelf()
         if (eveil == null) {
             eveil = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "declined:appel").apply { acquire(6 * 3_600_000L) }
         }
@@ -168,7 +173,16 @@ object Son {
     fun prendre(c: Context) {
         val a = audio(c)
         val usage = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
-        val d = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(usage).setOnAudioFocusChangeListener {}.build()
+        val d = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(usage).setOnAudioFocusChangeListener { f ->
+            // Perte passagère : le téléphone sonne ou une autre appli appelle. Une musique, elle, le prend pour de bon : l'appel continue.
+            when (f) {
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> Natif.dire("son_pris", "oui" to true)
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    a.mode = AudioManager.MODE_IN_COMMUNICATION
+                    Natif.dire("son_pris", "oui" to false)
+                }
+            }
+        }.build()
         a.requestAudioFocus(d)
         demande = d
         a.mode = AudioManager.MODE_IN_COMMUNICATION

@@ -17,13 +17,14 @@ pub mod background {
     }
 
     /// Relancer l'appli au démarrage du téléphone.
-    pub fn sync_autostart(want: bool) {
+    pub fn sync_autostart(want: bool) -> bool {
         super::pont::ask("demarrage", serde_json::json!({ "oui": want }));
+        true
     }
 }
 
 pub mod capture {
-    //! Le moteur d'affichage d'Android ne sait pas filmer l'écran : regarder un partage marche, partager non.
+    //! La capture de Windows n'existe pas ici : un téléphone partage son écran par `phone_screen` (Ecran.kt).
     use tauri::ipc::{Channel, InvokeResponseBody};
 
     #[tauri::command]
@@ -34,7 +35,7 @@ pub mod capture {
     #[tauri::command]
     #[allow(clippy::too_many_arguments, unused_variables)]
     pub fn capture_start(take: u32, id: String, width: u32, height: u32, fps: u32, audio: bool, frames: Channel<()>, samples: Channel<InvokeResponseBody>) -> Result<bool, String> {
-        Err("Partager l'écran d'un téléphone n'est pas encore possible.".into())
+        Err("Sur un téléphone, le partage passe par Android.".into())
     }
 
     #[tauri::command]

@@ -48,7 +48,7 @@
   <div class="opt">
     <div>
       <div class="t">Inclure les messages</div>
-      <p>Sans eux, le fichier contient ton identité, tes amis et tes serveurs.</p>
+      <p>Sans eux, le fichier contient ton identité, tes amis, tes serveurs, et tes capsules pas encore ouvertes avec leurs fichiers.</p>
     </div>
     <Toggle bind:checked={includeMessages} label="Inclure les messages" disabled={busy} />
   </div>

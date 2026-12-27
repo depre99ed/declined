@@ -121,7 +121,14 @@ fn seal_file(dir: &Path, me: &str, name: &str, src: Result<PathBuf, Vec<u8>>, pr
         Ok(p) => {
             let len = disk::len(&p)?;
             disk::open(&p)?.take(64).read_to_end(&mut head)?;
-            if images::mime_of(&head).is_some() && len <= 64 << 20 { Err(disk::read(&p)?) } else { Ok((p, len)) }
+            if images::mime_of(&head).is_none() {
+                Ok((p, len))
+            } else if len <= MAX_IMAGE {
+                Err(disk::read(&p)?)
+            } else {
+                // Envoyée telle quelle, elle dirait peut-être où et quand elle a été prise.
+                return Err("Cette image est trop lourde pour en retirer le lieu et la date (256 Mo au plus). Réduis-la, ou mets-la dans un fichier ZIP si ces informations peuvent partir.".into());
+            }
         }
         Err(b) => Err(b),
     };
@@ -194,9 +201,15 @@ impl State {
     }
 
     fn save_file(&self, id: &str, r: &FileRec) {
-        if let Err(e) = self.store.put_record("file", id, r) {
+        let _ = self.try_save_file(id, r);
+    }
+
+    /// À utiliser quand la suite dépend de cette écriture (« reçu », accusé au relais).
+    fn try_save_file(&self, id: &str, r: &FileRec) -> Res<()> {
+        self.store.put_record("file", id, r).map_err(|e| {
             tracing::error!("fichier : {e}");
-        }
+            Fail::from(DISK)
+        })
     }
 
     /// Pièce jointe vue dans un message : on la note, et on la télécharge si elle est petite.
@@ -319,6 +332,39 @@ fn from_the_web(p: &Path) {
     }
     #[cfg(not(windows))]
     let _ = p;
+}
+
+/// Écrit la copie à côté, puis la met en place d'un coup : une lecture ou un disque qui lâche en route ne laisse ni un
+/// fragment, ni un trou à la place de l'ancien fichier. Un document d'Android n'a pas de « à côté » : on vérifie d'abord
+/// que tout se lit.
+fn write_copy(to: &Path, chunks: u64, mut chunk: impl FnMut(u64) -> Res<Vec<u8>>) -> Res<()> {
+    if disk::is_lent(to) {
+        for i in 0..chunks {
+            chunk(i)?;
+        }
+        let mut f = disk::create(to)?;
+        for i in 0..chunks {
+            f.write_all(&chunk(i)?)?;
+        }
+        return Ok(f.sync_all()?);
+    }
+    let mut part = to.as_os_str().to_owned();
+    part.push(format!(".{:08x}.declined-partiel", rand::random::<u32>()));
+    let part = PathBuf::from(part);
+    let r = (|| -> Res<()> {
+        let mut f = std::fs::File::create(&part)?;
+        for i in 0..chunks {
+            f.write_all(&chunk(i)?)?;
+        }
+        f.sync_all()?;
+        drop(f);
+        from_the_web(&part);
+        Ok(std::fs::rename(&part, to)?)
+    })();
+    if r.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    r
 }
 
 impl Engine {
@@ -445,7 +491,11 @@ impl Engine {
         let mut file = disk::open(&path)?;
         let size = file.metadata()?.len();
         let (start, end) = parse_range(range, size);
-        let end = end.min(start + (4 << 20));
+        if range.is_none() && end > WHOLE {
+            return Err("trop gros pour être lu d'un coup".into());
+        }
+        // Plus court que demandé seulement pour une plage : sans elle, la réponse annonce le fichier entier.
+        let end = if range.is_some() { end.min(start + (4 << 20)) } else { end };
         file.seek(SeekFrom::Start(start))?;
         let mut data = Vec::new();
         file.take(end - start).read_to_end(&mut data)?;
@@ -522,7 +572,12 @@ impl Engine {
             Err(e) => {
                 tracing::debug!("téléchargement {id} : {e}");
                 let p = st.progress.get(id).map(|p| p.1).unwrap_or(0.0);
-                st.set_progress(id, TransferState::WaitingPeer, p);
+                // Mon disque refuse d'écrire : la personne en face n'y peut rien, ne pas dire qu'on l'attend.
+                let mine = e.0 == DISK || e.0 == WRONG;
+                st.set_progress(id, if mine { TransferState::Failed } else { TransferState::WaitingPeer }, p);
+                if mine {
+                    st.toast("error", if e.0 == WRONG { "Un fichier reçu est abîmé ou modifié : il a été refusé." } else { "Un fichier n'a pas pu être enregistré. Vérifie la place libre sur ce disque." });
+                }
             }
         }
         r
@@ -583,7 +638,7 @@ impl Engine {
         let n = chunk_count(rec.size);
         if let Some(h) = &hashes {
             if h.len() as u64 != n || !ct_eq(&file_root(rec.size, h), &rec.root) {
-                return Err("Ce fichier ne correspond pas à celui du message.".into());
+                return Err(WRONG.into());
             }
             rec.hashes = h.clone();
         }
@@ -627,13 +682,13 @@ impl Engine {
         }
         if hashes.is_none() {
             if !ct_eq(&file_root(rec.size, &seen), &rec.root) {
-                return Err("Ce fichier ne correspond pas à celui du message.".into());
+                return Err(WRONG.into());
             }
             rec.hashes = seen;
         }
         f.sync_all().await?;
-        self.st.lock().await.save_file(id, &rec);
-        Ok(())
+        // Pas noté : pas reçu. Le relais garde sa copie, et le téléchargement reprendra.
+        self.st.lock().await.try_save_file(id, &rec)
     }
 
     async fn fetch_from_mailbox(&self, id: &str, rec: &FileRec, blob: [u8; 16]) -> Res<()> {
@@ -643,7 +698,7 @@ impl Engine {
         let mut fresh = rec.clone();
         fresh.have = 0;
         fresh.hashes.clear();
-        self.st.lock().await.save_file(id, &fresh);
+        self.st.lock().await.try_save_file(id, &fresh)?;
         self.receive_chunks(id, fresh, None, &mut stream).await?;
         let _ = tokio::io::copy(&mut stream, &mut tokio::io::sink()).await;
         let _ = client.ack(mailbox, &[blob]).await;
@@ -679,15 +734,7 @@ impl Engine {
         let rec = self.st.lock().await.file(id).filter(|r| r.complete()).ok_or(Fail::from("Fichier pas encore reçu."))?;
         let (dir, id, to) = (self.dir.clone(), id.to_string(), PathBuf::from(to));
         self.paths.check(&to)?;
-        tokio::task::spawn_blocking(move || {
-            let mut f = disk::create(&to)?;
-            for i in 0..chunk_count(rec.size) {
-                f.write_all(&plain_chunk(&dir, &id, &rec, i)?)?;
-            }
-            drop(f);
-            from_the_web(&to);
-            Ok(())
-        })
+        tokio::task::spawn_blocking(move || write_copy(&to, chunk_count(rec.size), |i| plain_chunk(&dir, &id, &rec, i)))
         .await
         .map_err(|e| Fail(e.to_string()))?
     }
@@ -720,7 +767,13 @@ impl Engine {
                 let rec = self.st.blocking_lock().file(id).filter(|r| r.complete()).ok_or(Fail::from("absent"))?;
                 // Seuls des types sans script sont affichés tels quels.
                 let mime = if SHOWN.contains(&rec.mime.as_str()) { rec.mime.clone() } else { "application/octet-stream".into() };
-                let (start, end) = parse_range(range, rec.size);
+                let (start, mut end) = parse_range(range, rec.size);
+                // Jamais un gros fichier entier en mémoire : une plage plus courte que demandé, la page redemande la suite.
+                if range.is_some() {
+                    end = end.min(start + MAX_SERVED);
+                } else if end > WHOLE {
+                    return Err("trop gros pour être lu d'un coup".into());
+                }
                 let mut data = Vec::new();
                 let mut i = start / CHUNK_SIZE as u64;
                 while i * (CHUNK_SIZE as u64) < end {
@@ -750,6 +803,14 @@ async fn write_filler(w: &mut (impl tokio::io::AsyncWrite + Unpin), mut left: u6
     Ok(())
 }
 
+/// Le contenu reçu n'est pas celui que l'auteur a envoyé.
+const WRONG: &str = "Ce fichier ne correspond pas à celui du message.";
+/// Au-delà, on ne sait plus retirer les données cachées d'une image sans vider la mémoire.
+const MAX_IMAGE: u64 = 256 << 20;
+/// Plus gros morceau rendu à la page, et plus gros fichier rendu d'un coup (images, sans demande de plage).
+const MAX_SERVED: u64 = 16 << 20;
+const WHOLE: u64 = 100 << 20;
+
 /// `bytes=a-b` → [a, b+1). Une plage ouverte est servie par morceaux de 4 Mio.
 fn parse_range(h: Option<&str>, size: u64) -> (u64, u64) {
     let Some((a, b)) = h.and_then(|h| h.strip_prefix("bytes=")).and_then(|r| r.split(',').next()).and_then(|r| r.split_once('-')) else {
@@ -766,6 +827,18 @@ fn parse_range(h: Option<&str>, size: u64) -> (u64, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_copy_leaves_the_old_file_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let to = d.path().join("rapport.txt");
+        std::fs::write(&to, b"ancien contenu").unwrap();
+        let bad = write_copy(&to, 2, |i| if i == 0 { Ok(b"fragment".to_vec()) } else { Err("illisible".into()) });
+        assert!(bad.is_err() && std::fs::read(&to).unwrap() == b"ancien contenu");
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1, "aucun fragment en clair ne reste");
+        write_copy(&to, 2, |i| Ok(vec![b'a' + i as u8; 3])).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"aaabbb");
+    }
 
     #[test]
     fn ranges() {

@@ -1,0 +1,7 @@
+# Failles connues acceptées, avec la raison. Tout le reste fait échouer la vérification.
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0387", # crypto-bigint 0.5 : dans Cargo.lock, jamais compilé dans l'appli ni le relais
+    "RUSTSEC-2023-0071", # rsa : amené par Tor (arti), qui ne fait que vérifier des signatures ; aucune clé privée RSA ici
+    "RUSTSEC-2026-0459", # SQLite < 3.54 : arti impose cette version. Le cas dangereux est refusé avant l'ouverture (store.rs, check_journal)
+]

@@ -10,7 +10,9 @@
   let { path, onsave, onclose }: { path: string; onsave: (name: string) => Promise<unknown>; onclose: () => void } = $props();
   // svelte-ignore state_referenced_locally
   const file = describePath(path);
-  let name = $state(file.name.replace(/\.[^.]+$/, "").slice(0, 32));
+  const base = file.name.replace(/\.[^.]+$/, "");
+  // « 1000000019 », « IMG_20261227_1830 » : un numéro d'appareil photo n'est pas un nom.
+  let name = $state(/^(\d+|(IMG|PXL|DSC|VID|Screenshot|Capture|WhatsApp Image)[\s_-]?.*\d{3,}.*)$/i.test(base) ? "" : base.slice(0, 32));
   let busy = $state(false);
 
   async function save(e: SubmitEvent) {

@@ -12,6 +12,8 @@ from PIL import Image, ImageDraw
 R = Path(__file__).resolve().parent.parent
 W, H = 753, 743
 BLEU, NOIR = "#5B8DEF", "#0B0C0E"
+# Icônes au choix : (dessin, fond). Mêmes couleurs dans app/ui/src/lib/util/appIcons.ts et values/colors.xml.
+CHOIX = {"bleu": (BLEU, NOIR), "blanc": ("#F2F3F5", NOIR), "clair": (NOIR, "#F2F3F5"), "rouge": ("#D8434A", NOIR), "vert": ("#4DB380", NOIR)}
 CORPS = "M0 22C0 9.8 9.8 0 22 0H438C588 0 753 141 753 358C753 524 654 685 547 685C489 685 473 647 414 647C336 647 322 743 246 743C182 743 164 684 98 684C64 684 34 703 17 719C9 727 0 722 0 711Z"
 YEUX = [(364, 181, 110, 235), (545, 181, 110, 235)]
 OEIL = "".join(f"M{x} {y+w//2}a{w//2} {w//2} 0 0 1 {w} 0v{h-w}a{w//2} {w//2} 0 0 1 -{w} 0z" for x, y, w, h in YEUX)
@@ -30,15 +32,15 @@ def points():
         out.append(cur)
     return np.array(out)
 
-def rendu(px, part, fond=True, rayon=0.225):
+def rendu(px, part, fond=True, rayon=0.225, encre=BLEU, papier=NOIR):
     """`part` : place du symbole dans le carré."""
     s = 8 if px >= 256 else 16
     n = px * s
     im = Image.new("RGBA", (n, n), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
-    if fond: d.rounded_rectangle((0, 0, n - 1, n - 1), n * rayon, fill=NOIR)
+    if fond: d.rounded_rectangle((0, 0, n - 1, n - 1), n * rayon, fill=papier)
     k = n * part / W; o = np.array([(n - W * k) / 2, (n - H * k) / 2 ])
-    d.polygon([tuple(p) for p in points() * k + o], fill=BLEU)
-    vide = NOIR if fond else (0, 0, 0, 0)
+    d.polygon([tuple(p) for p in points() * k + o], fill=encre)
+    vide = papier if fond else (0, 0, 0, 0)
     for x, y, w, h in YEUX:
         a = np.array([x, y]) * k + o; b = np.array([x + w, y + h]) * k + o
         d.rounded_rectangle((*a, *b), w * k / 2, fill=vide)
@@ -62,4 +64,19 @@ if __name__ == "__main__":
     rendu(1024, 0.64).save(L / "declined-icone.png"); rendu(1024, 0.9, fond=False).save(L / "declined.png")
     I = R / "app/src-tauri/icons"; rendu(512, 0.64).save(I / "icon.png"); ico(I / "icon.ico", [16, 20, 24, 32, 40, 48, 64, 128, 256])
     rendu(32, 0.94, fond=False).save(I / "tray.png")
+    C = I / "choix"; C.mkdir(exist_ok=True)
+    A = R / "app/src-tauri/gen/android/app/src/main/res"; base = (A / "drawable/ic_launcher_foreground.xml").read_text("utf-8")
+    for nom, (encre, papier) in CHOIX.items():
+        rendu(64, 0.76, encre=encre, papier=papier).save(C / f"{nom}.png")
+        # Près de l'horloge, sans fond : un dessin noir y serait invisible.
+        rendu(32, 0.94, fond=False, encre="#F2F3F5" if nom == "clair" else encre).save(C / f"{nom}-horloge.png")
+        if nom == "bleu": continue
+        (A / f"drawable/ic_dessin_{nom}.xml").write_text(base.replace("@color/logo", encre), "utf-8", newline="\n")
+        (A / f"mipmap-anydpi/ic_launcher_{nom}.xml").write_text(f"""<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/{'papier_clair' if papier != NOIR else 'logo_fond'}" />
+    <foreground android:drawable="@drawable/ic_dessin_{nom}" />
+    <monochrome android:drawable="@drawable/ic_launcher_mono" />
+</adaptive-icon>
+""", "utf-8", newline="\n")
     print(f'<path fill="currentColor" fill-rule="evenodd" d="{CORPS}{OEIL}" />')

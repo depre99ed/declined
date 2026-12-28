@@ -49,7 +49,7 @@
 
   // Le cœur laisse « en attente » les fichiers au-dessus du seuil automatique : à moi de les demander.
   const limit = $derived((core.settings?.autoDownloadMaxMb ?? 25) * 1024 * 1024);
-  const manual = (a: Attachment) => a.state === "waiting_peer" && a.size > limit;
+  const manual = (a: Attachment) => a.state === "waiting_peer" && (a.paused || a.size > limit);
   async function download(a: Attachment) {
     try {
       await core.backend.downloadAttachment({ attachmentId: a.id });
@@ -127,7 +127,7 @@
         <span class="bar"><span style:width="{a.progress * 100}%"></span></span>
         <span class="fsize tabular">{a.state === "uploading" ? "Envoi" : "Téléchargement"} · {fileSize(a.size * a.progress)} sur {fileSize(a.size)}</span>
       {:else if manual(a)}
-        <span class="fsize">{fileSize(a.size)} · au-dessus de ta limite de téléchargement automatique</span>
+        <span class="fsize">{fileSize(a.size)} · {a.paused ? "pas téléchargé ici" : "au-dessus de ta limite de téléchargement automatique"}</span>
       {:else if a.state === "waiting_peer"}
         <span class="fsize"><Clock size={12} /> En attente de l'appareil de l'expéditeur</span>
       {:else}

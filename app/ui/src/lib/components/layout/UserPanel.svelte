@@ -17,6 +17,7 @@
   import Avatar from "../ui/Avatar.svelte";
   import Popout from "../ui/Popout.svelte";
   import VoicePanel from "../call/VoicePanel.svelte";
+  import Elsewhere from "../call/Elsewhere.svelte";
   import MeMenu from "../profile/MeMenu.svelte";
   import { statusExpiry, rememberStatusExpiry } from "../../util/status";
 
@@ -43,7 +44,7 @@
 </script>
 
 <div class="panel">
-{#if core.call}<VoicePanel />{/if}
+{#if core.call}<VoicePanel />{:else}<Elsewhere />{/if}
 <section class="bar" aria-label="Zone utilisateur">
   <button class="me" type="button" bind:this={anchor} onclick={() => ui.togglePopout("me")} aria-haspopup="dialog" aria-expanded={ui.popout === "me"}>
     <Nameplate decor={me.style} />

@@ -34,6 +34,10 @@ pub type Res<T> = Result<T, Fail>;
 pub const NOT_SAVED: &str = "Ce PC n'a pas pu enregistrer ton message (disque plein ?). Il n'est pas parti.";
 /// Mon disque a refusé d'enregistrer ce qu'on m'envoie : l'autre doit le garder.
 pub const DISK: &str = "disk";
+/// Le traitement d'un message a échoué ici : à renvoyer.
+pub const FAULT: &str = "fault";
+/// Il a échoué trop de fois : ni reçu, ni à renvoyer.
+pub const UNREADABLE: &str = "unreadable";
 
 impl std::fmt::Display for Fail {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -378,6 +382,18 @@ pub struct State {
     pub clock_warned: bool,
     pub last_backup: Option<i64>,
     pub wanted_files: BTreeSet<String>,
+    /// Fichiers complets dont la source n'est plus lisible (déplacée, modifiée) : à reprendre ailleurs.
+    /// Avec les blocs qui n'ont pas pu être lus.
+    pub lost: HashMap<String, BTreeSet<u64>>,
+    /// Téléchargements demandés d'un clic : ils passent avant les autres.
+    pub first_files: VecDeque<String>,
+    /// Téléchargements annulés par la personne.
+    pub paused: HashSet<String>,
+    /// Messages dont le traitement a échoué chez moi : combien de fois, et quand.
+    pub faults: HashMap<String, (u32, i64)>,
+    /// Essais : les prochains messages reçus font échouer leur traitement.
+    #[cfg(test)]
+    pub trip: u32,
     pub progress: HashMap<String, (TransferState, f32)>,
     /// Serveurs que j'ai demandé à rejoindre, et par qui.
     pub joining: HashMap<String, Uid>,

@@ -52,7 +52,7 @@ impl State {
         }
         let attachments: Vec<Attachment> = m.attachments.iter().map(|a| self.view_attachment(a, chan, id)).collect();
         if attachments.iter().any(|a| a.state != TransferState::Available) {
-            self.wanted_files.extend(m.attachments.iter().map(|a| a.id.clone()));
+            m.attachments.iter().for_each(|a| self.choose_file(&a.id, true));
             self.wake.notify_one();
             return Err("Le fichier n'est pas encore arrivé. Réessaie dans un instant.".into());
         }

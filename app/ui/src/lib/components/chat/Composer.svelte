@@ -31,6 +31,7 @@
   import PollModal from "./PollModal.svelte";
   import CapsuleModal from "./CapsuleModal.svelte";
   import VoiceRecorder from "./VoiceRecorder.svelte";
+  import { CANCEL_PX, type Held } from "./held";
   import { editable } from "./messageActions";
   import { call } from "../../call/call.svelte";
   import type { Clip } from "../../audio/recorder";
@@ -335,6 +336,42 @@
     panel = null;
     recording = true;
   }
+  /** Maintenir le micro : le bouton disparaît pendant l'enregistrement, mais les gestes d'un doigt restent à lui. */
+  let held = $state<Held | null>(null);
+  function hold(e: TouchEvent & { currentTarget: HTMLElement }) {
+    if (e.touches.length > 1 || disabled) return;
+    const el = e.currentTarget;
+    const x0 = e.touches[0].clientX;
+    let on = false;
+    const wait = setTimeout(() => {
+      on = true;
+      record();
+      if (recording) held = { dx: 0, end: "" };
+    }, 220);
+    const move = (m: TouchEvent) => {
+      const dx = m.touches[0].clientX - x0;
+      if (!on) {
+        if (Math.abs(dx) > 12) clearTimeout(wait);
+        return;
+      }
+      m.preventDefault();
+      if (!held || held.end) return;
+      held.dx = Math.min(0, dx);
+      if (dx <= -CANCEL_PX) held.end = "cancel";
+    };
+    const up = (m: TouchEvent) => {
+      clearTimeout(wait);
+      el.removeEventListener("touchmove", move);
+      el.removeEventListener("touchend", up);
+      el.removeEventListener("touchcancel", up);
+      if (!on) return;
+      m.preventDefault(); // pas de clic en plus
+      if (held && !held.end) held.end = m.type === "touchend" ? "send" : "free";
+    };
+    el.addEventListener("touchmove", move, { passive: false });
+    el.addEventListener("touchend", up, { passive: false });
+    el.addEventListener("touchcancel", up);
+  }
   async function sendVoice(clip: Clip) {
     const [replyTo, single] = [ctx.replyTo?.id, once];
     const path = await core.backend.stageFile({ name: "message-vocal.ogg", bytes: clip.bytes });
@@ -345,6 +382,7 @@
   }
   function endRecording() {
     recording = false;
+    held = null;
     if (!vp.mobile) queueMicrotask(() => ta?.focus());
   }
 
@@ -527,7 +565,7 @@
     {/if}
 
     {#if recording}
-      <VoiceRecorder onsend={sendVoice} onclose={endRecording} />
+      <VoiceRecorder {held} onsend={sendVoice} onclose={endRecording} />
     {:else}
     <div class="row">
       {#if vp.mobile}
@@ -560,7 +598,7 @@
             <!-- L'appui ne prend pas le focus : le clavier reste ouvert après l'envoi. -->
             <button type="button" class="send" aria-label="Envoyer" disabled={disabled || !ready || (cooldown > 0 && !exempt)} onmousedown={(e) => e.preventDefault()} onclick={send}><Send size={18} /></button>
           {:else}
-            <button type="button" class="tool" aria-label="Enregistrer un message vocal" {disabled} onclick={record}><Mic size={24} /></button>
+            <button type="button" class="tool hold" aria-label="Enregistrer un message vocal" {disabled} ontouchstart={hold} oncontextmenu={(e) => e.preventDefault()} onclick={record}><Mic size={24} /></button>
           {/if}
         {:else}
         {#if Number.isFinite(ephemeralSeconds)}
@@ -666,6 +704,10 @@
   :global([data-mobile]) .tool {
     width: 42px;
     height: 48px;
+  }
+  .hold {
+    touch-action: none;
+    user-select: none;
   }
   .send {
     display: flex;

@@ -141,7 +141,8 @@ pub struct StoredMessage {
     pub reply_to: Option<String>,
     pub attachments: Vec<AttachmentMeta>,
     /// Dans l'ordre d'ajout, le même chez tout le monde.
-    pub reactions: Vec<(EmojiRef, BTreeSet<UserId>)>,
+    /// (emoji, qui, et parmi eux : en super réaction).
+    pub reactions: Vec<(EmojiRef, BTreeSet<UserId>, BTreeSet<UserId>)>,
     pub pinned: bool,
     pub mentions: Vec<UserId>,
     pub mention_everyone: bool,
@@ -211,6 +212,8 @@ pub const STICKER_SIDE: u32 = 320;
 pub const STICKER_SIZE: u64 = 512 << 10;
 pub const STICKER_NAME: usize = 32;
 /// Étiquettes d'un sujet de forum.
+/// Étiquette d'une réaction : super réaction. Une version plus ancienne l'ignore et voit une réaction ordinaire.
+pub const SUPER: u8 = 1;
 pub const MAX_POST_TAGS: usize = declined_proto::extra::MAX_TAGS;
 pub const MAX_QUESTION: usize = 300;
 pub const MAX_ANSWER: usize = 55;
@@ -647,10 +650,17 @@ impl ChannelLog {
             MsgOpKind::React { msg, emoji } => {
                 let m = self.get_mut(msg)?;
                 let key = emoji_key(emoji);
-                match m.reactions.iter().position(|r| emoji_key(&r.0) == key) {
-                    Some(i) => drop(m.reactions[i].1.insert(a.into())),
+                let i = match m.reactions.iter().position(|r| emoji_key(&r.0) == key) {
+                    Some(i) => i,
                     None if m.reactions.len() >= MAX_REACTIONS_PER_MESSAGE => return Err(MsgError::Invalid("trop de réactions")),
-                    None => m.reactions.push((emoji.clone(), BTreeSet::from([a.into()]))),
+                    None => {
+                        m.reactions.push((emoji.clone(), BTreeSet::new(), BTreeSet::new()));
+                        m.reactions.len() - 1
+                    }
+                };
+                m.reactions[i].1.insert(a.into());
+                if op.extra.tags.contains(&SUPER) {
+                    m.reactions[i].2.insert(a.into());
                 }
             }
             MsgOpKind::Unreact { msg, emoji } => {
@@ -658,6 +668,7 @@ impl ChannelLog {
                 let key = emoji_key(emoji);
                 if let Some(i) = m.reactions.iter().position(|r| emoji_key(&r.0) == key) {
                     m.reactions[i].1.remove(a);
+                    m.reactions[i].2.remove(a);
                     if m.reactions[i].1.is_empty() {
                         m.reactions.remove(i);
                     }

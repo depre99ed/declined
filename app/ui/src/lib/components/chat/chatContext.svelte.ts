@@ -21,7 +21,7 @@ export class ChatCtx {
   /** Message dont la barre d'actions reste visible (menu ou sélecteur ouvert). */
   pinnedHover = $state<string | null>(null);
   /** Sélecteur de réaction ouvert pour un message. */
-  reactPicker = $state<{ messageId: string; anchor: HTMLElement } | null>(null);
+  reactPicker = $state<{ messageId: string; anchor: HTMLElement; burst?: boolean } | null>(null);
   composer: { insert: (text: string) => void; focus: () => void; addFiles: (files: LocalFile[]) => void } | null = null;
 
   constructor(init: { channelId: string; serverId: string | null; dm?: T.DmChannel; channel?: T.Channel; thread?: T.Thread; inPanel?: boolean; starter?: boolean }) {

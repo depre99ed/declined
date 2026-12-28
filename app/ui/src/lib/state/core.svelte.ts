@@ -1,4 +1,5 @@
 // État global alimenté par le cœur (Backend) : données + événements poussés.
+import { bursts } from "./bursts.svelte";
 import { isPhone } from "../util/platform";
 import type { Backend } from "../api/backend";
 import type * as T from "../api/types";
@@ -619,7 +620,10 @@ class CoreStore {
     else if (e.type === "message.deleted") ch.messages = ch.messages.filter((m) => m.id !== e.messageId);
     else {
       const i = ch.messages.findIndex((m) => m.id === e.message.id);
-      if (i >= 0) ch.messages[i] = e.message;
+      if (i >= 0) {
+        bursts.changed(ch.messages[i], e.message);
+        ch.messages[i] = e.message;
+      }
     }
   }
 
@@ -776,11 +780,14 @@ class CoreStore {
     this.backend.markRead({ channelId, messageId: last?.id ?? "" }).catch(() => {});
   }
 
-  async toggleReaction(m: T.Message, emoji: T.EmojiRef) {
+  async toggleReaction(m: T.Message, emoji: T.EmojiRef, burst = false) {
     const existing = m.reactions.find((r) => (emoji.customId ? r.emoji.customId === emoji.customId : r.emoji.unicode === emoji.unicode));
     try {
-      if (existing?.me) await this.backend.removeReaction({ channelId: m.channelId, messageId: m.id, emoji });
-      else await this.backend.addReaction({ channelId: m.channelId, messageId: m.id, emoji });
+      const at = { channelId: m.channelId, messageId: m.id, emoji };
+      // Une super réaction par-dessus une ordinaire la remplace ; la même deux fois l'enlève.
+      const same = existing?.me && burst === existing.superIds.some((id) => this.isMe(id));
+      if (existing?.me && (same || !burst)) await this.backend.removeReaction(at);
+      else await this.backend.addReaction({ ...at, burst });
     } catch (e) {
       ui.toast("error", errorText(e));
     }

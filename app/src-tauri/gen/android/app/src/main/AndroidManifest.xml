@@ -77,16 +77,72 @@
         <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
 
         <activity
-            android:name=".MainActivity"
+            android:name=".Principale"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|density|fontScale|layoutDirection|navigation|touchscreen|colorMode"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
+        </activity>
+
+        <!--
+            Une entrée par icône, une seule allumée (Icones.kt). La première garde le nom d'avant la 1.2.0 : le raccourci déjà
+            posé sur l'écran d'accueil ne disparaît pas à la mise à jour.
+        -->
+        <activity-alias
+            android:name=".MainActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:targetActivity=".Principale">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconeBlanc"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_blanc"
+            android:targetActivity=".Principale">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconeClair"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_clair"
+            android:targetActivity=".Principale">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconeRouge"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_rouge"
+            android:targetActivity=".Principale">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconeVert"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_vert"
+            android:targetActivity=".Principale">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <activity
             android:name=".AppelActivity"

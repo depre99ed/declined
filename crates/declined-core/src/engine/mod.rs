@@ -2,6 +2,7 @@
 
 pub mod album;
 pub mod callplus;
+pub mod calm;
 pub mod capsules;
 pub mod chat;
 pub mod community;
@@ -93,7 +94,7 @@ pub struct Engine {
     /// Téléchargements à arrêter.
     pub(crate) cancel: tokio::sync::broadcast::Sender<String>,
     flushing: Mutex<HashMap<Uid, bool>>,
-    backoff: Mutex<HashMap<Uid, (Instant, u32)>>,
+    pub(crate) backoff: Mutex<HashMap<Uid, (Instant, u32)>>,
     dialing: Mutex<HashSet<Uid>>,
     /// Personnes qu'on cherche à joindre en ce moment.
     seeking: Mutex<HashSet<Uid>>,
@@ -105,6 +106,8 @@ pub struct Engine {
     pub(crate) depositors: mailbox::Depositors,
     pub(crate) seen_blobs: Mutex<HashSet<[u8; 16]>>,
     pub hub: Arc<Mutex<Hub>>,
+    /// Ralentit les fichiers pendant un appel qui souffre.
+    pub(crate) calm: Arc<calm::Calm>,
     wake: Arc<Notify>,
     events: broadcast::Sender<CoreEvent>,
     conn_state: Mutex<&'static str>,
@@ -151,6 +154,9 @@ impl Paths {
         }
     }
 }
+
+/// Un message qui fait échouer son traitement est redemandé jusque-là.
+const FAULTS_MAX: u32 = 3;
 
 impl State {
     #[allow(clippy::too_many_arguments)]
@@ -333,6 +339,12 @@ impl State {
             clock: store.get("clock")?.unwrap_or(0),
             last_backup: store.get("last_backup")?,
             wanted_files: BTreeSet::new(),
+            lost: HashMap::new(),
+            first_files: Default::default(),
+            paused: HashSet::new(),
+            faults: HashMap::new(),
+            #[cfg(test)]
+            trip: 0,
             progress: HashMap::new(),
             joining: HashMap::new(),
             preview_assets: HashSet::new(),
@@ -398,7 +410,17 @@ impl State {
         st.finish_once(true);
         st.housekeeping();
         let auto = (st.settings.auto_download_max_mb as u64) << 20;
-        st.wanted_files = st.store.list_records::<files::FileRec>("file")?.into_iter().filter(|(_, r)| !r.complete() && r.size <= auto).map(|(i, _)| i).collect();
+        st.store.sweep_blobs();
+        // Un téléchargement annulé le reste, jusqu'à ce qu'on le redemande.
+        st.paused = st.store.list_records::<()>("paused")?.into_iter().map(|(i, _)| i).collect();
+        st.wanted_files = st.store.list_records::<files::FileRec>("file")?.into_iter().filter(|(i, r)| !r.complete() && r.size <= auto && !st.paused.contains(i)).map(|(i, _)| i).collect();
+        for (id, f) in st.store.list_records::<(u32, i64)>("fault")? {
+            if now_ms() - f.1 > 30 * 86_400_000 {
+                let _ = st.store.delete_record("fault", &id);
+            } else {
+                st.faults.insert(id, f);
+            }
+        }
         Ok((st, secret))
     }
 
@@ -409,12 +431,28 @@ impl State {
         self.store.begin().map_err(|_| Fail::from(DISK))?;
         let r = self.decrypt_from(node, ct);
         let mut later = false;
+        let mut faulty = None;
         if let Ok((uid, pt)) = &r {
+            let key = format!("{uid}/{}/{}", self.build.version, hex::encode(&declined_crypto::kdf::mac(&[0; 32], "fault", pt)[..16]));
+            let tries = self.faults.get(&key).map_or(0, |f| f.0);
             // Un défaut dans le traitement d'un message ne doit jamais fermer l'appli, ni laisser
             // la moitié de son effet : on ne garde que l'avancée de la session.
             self.store.savepoint()?;
-            let h = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.handle(uid, node, pt)));
+            let h = if tries >= FAULTS_MAX {
+                faulty = Some(tries);
+                Ok(Ok(()))
+            } else {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    #[cfg(test)]
+                    if self.trip > 0 {
+                        self.trip -= 1;
+                        panic!("essai");
+                    }
+                    self.handle(uid, node, pt)
+                }))
+            };
             match h {
+                _ if faulty.is_some() => {}
                 Ok(Ok(())) if *uid != self.me => self.relay_to_own(uid, &node, pt),
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => {
@@ -425,6 +463,13 @@ impl State {
                     tracing::error!("message ignoré : défaut interne");
                     self.store.rollback_to_savepoint()?;
                     self.logs.clear(); // relus depuis le disque
+                    faulty = Some(tries + 1);
+                    self.faults.insert(key.clone(), (tries + 1, now_ms()));
+                    let _ = self.store.put_record("fault", &key, &(tries + 1, now_ms()));
+                    if tries + 1 == FAULTS_MAX {
+                        let who = if *uid == self.me { "un de tes appareils".to_string() } else { self.name_of(uid) };
+                        self.toast("error", format!("Un envoi de {who} n'a pas pu être lu : Declined a rencontré un défaut. Il n'est pas marqué comme reçu."));
+                    }
                 }
             }
         }
@@ -436,6 +481,10 @@ impl State {
         }
         self.compact_if_needed();
         r?;
+        // Annulé ici, donc pas reçu : l'expéditeur garde sa copie et recommence, un nombre limité de fois.
+        if let Some(n) = faulty {
+            return Err(if n >= FAULTS_MAX { UNREADABLE } else { FAULT }.into());
+        }
         if later { Err(social::LATER.into()) } else { Ok(()) }
     }
 }
@@ -475,6 +524,7 @@ impl Engine {
             depositors: mailbox::Depositors::new(tor_proxy.clone()),
             seen_blobs: Mutex::default(),
             hub: st.voice.hub.clone(),
+            calm: Arc::new(calm::Calm::new(st.voice.hub.clone())),
             wake: st.wake.clone(),
             events: st.events.clone(),
             // Sans relais, il n'y a rien à attendre.
@@ -502,6 +552,7 @@ impl Engine {
         eng.spawn(eng.clone().tick_loop());
         eng.spawn(eng.clone().decoy_loop());
         eng.spawn(eng.clone().nap_loop());
+        eng.spawn(eng.clone().check_sources());
         Ok(eng)
     }
 
@@ -712,6 +763,8 @@ impl Engine {
                 match st.receive(from, &ct) {
                     Ok(()) => PeerReply::Ack,
                     Err(e) if e.0 == social::LATER || e.0 == DISK => PeerReply::Later,
+                    // Il le retire de sa file sans le croire remis : la suite passe.
+                    Err(e) if e.0 == UNREADABLE => PeerReply::Refused,
                     Err(e) => {
                         tracing::debug!("session à refaire : {e}");
                         PeerReply::NeedSession
@@ -740,7 +793,7 @@ impl Engine {
                         st.online_nodes.remove(&n);
                     }
                 }
-                (std::mem::take(&mut st.dirty), st.wanted_files.iter().cloned().collect::<Vec<_>>(), st.settings.parallel_downloads as usize)
+                (std::mem::take(&mut st.dirty), st.next_files(), st.settings.parallel_downloads as usize)
             };
             for uid in dirty {
                 self.kick(uid);
@@ -1065,17 +1118,27 @@ impl Engine {
 
     fn fetch_files(self: &Arc<Self>, ids: Vec<String>, at_once: usize) {
         for id in ids {
-            if self.downloading.lock().unwrap().len() >= at_once {
-                return;
-            }
             let key = format!("file:{id}");
-            if self.in_backoff(&key) || self.downloading.lock().unwrap().contains(&id) {
+            if self.in_backoff(&key) {
                 continue;
             }
+            // La place est prise avant de lancer : sinon tous partiraient avant que le premier se compte.
+            {
+                let mut d = self.downloading.lock().unwrap();
+                if d.len() >= at_once {
+                    return;
+                }
+                if !d.insert(id.clone()) {
+                    continue;
+                }
+            }
             self.backoff.lock().unwrap().insert(key, (Instant::now() + Duration::from_secs(8), 0));
+            // Abonné avant de partir : une annulation immédiate n'est pas manquée.
+            let stop = self.cancel.subscribe();
             let me = self.clone();
             self.spawn(async move {
-                let _ = me.download(&id).await;
+                let _ = me.download_held(&id, stop).await;
+                me.st.lock().await.wake.notify_one(); // une place se libère
             });
         }
     }

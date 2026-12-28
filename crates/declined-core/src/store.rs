@@ -60,6 +60,8 @@ pub struct Store {
     /// Une écriture a échoué (disque plein, retiré…).
     failed: std::cell::Cell<bool>,
     /// Essais : le disque refuse tout.
+    /// Des fichiers sont à effacer une fois le bloc validé.
+    doomed: std::cell::Cell<bool>,
     #[cfg(test)]
     pub broken: std::cell::Cell<bool>,
 }
@@ -114,7 +116,7 @@ impl Store {
         check_journal(&file)?;
         let conn = Connection::open(file)?;
         conn.execute_batch(SCHEMA)?;
-        Ok(Store { conn, sealer, dir: dir.to_path_buf(), depth: Default::default(), failed: Default::default(), #[cfg(test)] broken: Default::default() })
+        Ok(Store { conn, sealer, dir: dir.to_path_buf(), depth: Default::default(), failed: Default::default(), doomed: Default::default(), #[cfg(test)] broken: Default::default() })
     }
 
     /// Base vide en mémoire : remplace la vraie pour que ses fichiers puissent être effacés.
@@ -133,7 +135,7 @@ impl Store {
         }
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
-        Ok(Store { conn, sealer: std::sync::Arc::new(Blank), dir: std::env::temp_dir().join("declined-vide"), depth: Default::default(), failed: Default::default(), #[cfg(test)] broken: Default::default() })
+        Ok(Store { conn, sealer: std::sync::Arc::new(Blank), dir: std::env::temp_dir().join("declined-vide"), depth: Default::default(), failed: Default::default(), doomed: Default::default(), #[cfg(test)] broken: Default::default() })
     }
 
     /// Essais : octets en clair d'une valeur, pour y chercher ce qui ne devrait pas y être.
@@ -187,6 +189,9 @@ impl Store {
         self.depth.set(self.depth.get().saturating_sub(1));
         if self.depth.get() == 0 {
             self.conn.execute_batch("COMMIT")?;
+            if self.doomed.replace(false) {
+                self.sweep_blobs();
+            }
         }
         Ok(())
     }
@@ -208,6 +213,7 @@ impl Store {
     pub fn abort(&self) {
         let _ = self.conn.execute_batch("ROLLBACK");
         self.depth.set(0);
+        self.doomed.set(false);
     }
 
     pub fn in_block(&self) -> bool {
@@ -393,10 +399,30 @@ impl Store {
         blob_path(&self.dir, blob_id)
     }
 
+    /// Dans un bloc, le fichier n'est que condamné : si le bloc est annulé, le message revient, et son fichier
+    /// doit encore être là. La liste est écrite avec le bloc : une coupure juste après ne l'oublie pas.
     pub fn delete_blob(&self, blob_id: &str) {
+        if self.in_block() {
+            if self.put_record("doomed", blob_id, &()).is_ok() {
+                self.doomed.set(true);
+            }
+            return;
+        }
         let p = self.blob_path(blob_id);
         if p.exists() {
             let _ = overwrite_then_remove(&p);
+        }
+    }
+
+    /// Efface les fichiers condamnés. Un fichier encore ouvert ailleurs reste sur la liste, pour la prochaine fois.
+    pub fn sweep_blobs(&self) {
+        for (id, ()) in self.list_records("doomed").unwrap_or_default() {
+            let p = self.blob_path(&id);
+            // Apporté de nouveau entre-temps : ce n'est plus le même.
+            let back = self.conn.query_row("SELECT 1 FROM records WHERE kind = 'file' AND id = ?1", [self.ix("file", &id)], |_| Ok(())).optional().ok().flatten().is_some();
+            if back || !p.exists() || overwrite_then_remove(&p).is_ok() {
+                let _ = self.delete_record("doomed", &id);
+            }
         }
     }
 
@@ -530,6 +556,38 @@ mod tests {
         // Déplacer une valeur scellée vers une autre ligne doit échouer.
         s.conn.execute("INSERT INTO kv(k, v) SELECT 'other', v FROM kv WHERE k = 'profile'", []).unwrap();
         assert!(s.get::<(String, u32)>("other").is_err());
+    }
+
+    /// Suppression annulée : le fichier est encore là. Validée : il part, même si l'appli s'arrête juste après.
+    #[test]
+    fn a_cancelled_deletion_keeps_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = vault();
+        let s = Store::open(dir.path(), v.clone()).unwrap();
+        let p = s.blob_path("aa");
+        std::fs::write(&p, b"photo").unwrap();
+        s.begin().unwrap();
+        s.delete_blob("aa");
+        s.abort();
+        assert_eq!(std::fs::read(&p).unwrap(), b"photo");
+        s.begin().unwrap();
+        s.savepoint().unwrap();
+        s.delete_blob("aa");
+        s.rollback_to_savepoint().unwrap();
+        s.commit().unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), b"photo");
+        s.begin().unwrap();
+        s.delete_blob("aa");
+        assert!(p.exists(), "pas avant la validation");
+        s.commit().unwrap();
+        assert!(!p.exists());
+        // Coupure entre la validation et l'effacement : la liste est sur le disque.
+        std::fs::write(&p, b"photo").unwrap();
+        s.put_record("doomed", "aa", &()).unwrap();
+        drop(s);
+        let s = Store::open(dir.path(), v).unwrap();
+        s.sweep_blobs();
+        assert!(!p.exists() && s.list_records::<()>("doomed").unwrap().is_empty());
     }
 
     #[test]

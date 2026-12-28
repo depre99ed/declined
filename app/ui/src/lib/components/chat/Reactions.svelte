@@ -5,8 +5,16 @@
   import { tooltip } from "../../actions/tooltip";
   import { SmilePlus } from "../../icons";
   import EmojiGlyph from "./EmojiGlyph.svelte";
+  import { bursts, reactionKey } from "../../state/bursts.svelte";
 
   let { message, onadd, canReact = true }: { message: Message; onadd: (anchor: HTMLElement) => void; canReact?: boolean } = $props();
+
+  const mine = $derived(bursts.list.filter((b) => b.message === message.id));
+  /** Huit directions, un peu vers le haut. */
+  const RAYS = Array.from({ length: 8 }, (_, i) => {
+    const a = (i / 8) * 2 * Math.PI + 0.3;
+    return { x: Math.round(Math.cos(a) * 44), y: Math.round(Math.sin(a) * 34 - 14) };
+  });
 
   function who(r: Reaction) {
     const names = r.userIds.map((id) => (core.isMe(id) ? "toi" : core.displayName(id)));
@@ -15,7 +23,7 @@
     const label = r.emoji.unicode ?? `:${r.emoji.name}:`;
     if (!list.length) return label;
     const text = list.length > 1 ? `${list.slice(0, -1).join(", ")} et ${list[list.length - 1]}` : list[0];
-    return `${label} — réaction de ${text}`;
+    return `${label}, ${r.superIds.length ? "super réaction" : "réaction"} de ${text}`;
   }
 </script>
 
@@ -25,13 +33,19 @@
       type="button"
       class="r"
       class:me={r.me}
+      class:big={r.superIds.length > 0}
       aria-pressed={r.me}
       aria-label="{r.emoji.unicode ?? r.emoji.name}, {r.count} réaction{r.count > 1 ? 's' : ''}"
       use:tooltip={who(r)}
       disabled={!canReact && !r.me}
       onclick={() => (haptic("reaction"), core.toggleReaction(message, r.emoji))}
     >
-      <EmojiGlyph emoji={r.emoji} size={18} />
+      <EmojiGlyph emoji={r.emoji} size={r.superIds.length ? 24 : 18} />
+      {#each mine.filter((b) => b.key === reactionKey(r)) as b (b.id)}
+        <span class="burst" aria-hidden="true">
+          {#each RAYS as p, i (i)}<span style:--x="{p.x}px" style:--y="{p.y}px"><EmojiGlyph emoji={r.emoji} size={18} /></span>{/each}
+        </span>
+      {/each}
       <span class="n tabular">{r.count}</span>
     </button>
   {/each}
@@ -68,6 +82,35 @@
     transition:
       background-color var(--t-fast) var(--ease),
       border-color var(--t-fast) var(--ease);
+  }
+  .big {
+    position: relative;
+    height: 32px;
+  }
+  .burst {
+    position: absolute;
+    left: 11px;
+    top: 50%;
+    z-index: 2;
+    pointer-events: none;
+  }
+  .burst > span {
+    position: absolute;
+    margin: -9px 0 0 0;
+    animation: fly 800ms cubic-bezier(0.15, 0.7, 0.3, 1) both;
+  }
+  @keyframes fly {
+    from {
+      transform: scale(0.4);
+      opacity: 1;
+    }
+    60% {
+      opacity: 1;
+    }
+    to {
+      transform: translate(var(--x), var(--y)) scale(1.1);
+      opacity: 0;
+    }
   }
   .r:hover {
     border-color: var(--line-input);

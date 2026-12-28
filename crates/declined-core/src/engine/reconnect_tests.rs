@@ -397,15 +397,26 @@ async fn a_spy_on_the_wire_and_on_the_disks_reads_nothing() {
     let disk = || walk(r.run.service.data_dir()).iter().filter_map(|f| std::fs::read(f).ok()).flatten().collect::<Vec<u8>>();
     let before = disk().len();
     b.say(&dm, "et celui-ci attend: moulin deux").await;
-    until("déposé sur le relais", || async { disk().len() > before + 500 }).await;
+    // Gardé au moment du dépôt : un appareil encore allumé peut le relever aussitôt, et le relais l'efface.
+    let held = Mutex::new(Vec::new());
+    until("déposé sur le relais", || async {
+        let d = disk();
+        let there = d.len() > before + 500;
+        if there {
+            *held.lock().unwrap() = d;
+        }
+        there
+    })
+    .await;
     b.call("lock", json!({})).await;
     phone.call("lock", json!({})).await;
 
     let wire = seen();
-    let mut places = vec![("câble", wire), ("câble du téléphone", cp.2.lock().unwrap().clone())];
-    for (n, d) in [("disque du relais", r.run.service.data_dir().to_path_buf()), ("disque d'Alice", a.dir.path().into()), ("disque de Bob", b.dir.path().into()), ("disque du téléphone", phone.dir.path().into())] {
+    let mut places = vec![("câble", wire), ("câble du téléphone", cp.2.lock().unwrap().clone()), ("disque du relais, message en attente", held.into_inner().unwrap())];
+    for (n, d) in [("disque d'Alice", a.dir.path().to_path_buf()), ("disque de Bob", b.dir.path().into()), ("disque du téléphone", phone.dir.path().into())] {
         places.push((n, walk(&d).iter().filter_map(|f| std::fs::read(f).ok()).flatten().collect()));
     }
+    places.push(("disque du relais, à la fin", [disk(), vec![0; 1001]].concat())); // peut être vide : il a tout effacé
     for (n, bytes) in &places {
         eprintln!("{n} : {} octets fouillés", bytes.len());
         assert!(bytes.len() > 1000, "{n} : rien à fouiller, l'essai ne prouve rien");
@@ -414,4 +425,22 @@ async fn a_spy_on_the_wire_and_on_the_disks_reads_nothing() {
         }
     }
     assert!(places[0].1.len() > body.len(), "le fichier doit être passé par le câble");
+}
+
+/// L'ami accepte le repos alors que l'appli vient de revenir à l'écran : la liaison se refait aussitôt, au lieu de rester
+/// fermée une demi-heure.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_nap_agreed_too_late_does_not_hang_up_for_good() {
+    let (_r, phone, _cp, b, _cb, dm) = two_friends().await;
+    let e = phone.app.engine().unwrap();
+    let node = e.st.lock().await.contacts[&b.id].node;
+    assert!(!e.resting());
+    let net = e.net();
+    assert!(e.nap(&net, node).await);
+    let t = Instant::now();
+    until("raccroché puis refait", || async { linked(&phone, &b).await && !e.st.lock().await.napping(&node) }).await;
+    assert!(t.elapsed() < Duration::from_secs(20), "{:?}", t.elapsed());
+    b.say(&dm, "toujours là").await;
+    until("message reçu", || async { phone.texts(&dm).await.iter().any(|t| t == "toujours là") }).await;
+    assert!(see_each_other(&phone, &b).await);
 }

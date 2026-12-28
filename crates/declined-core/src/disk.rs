@@ -12,6 +12,21 @@ pub type Opener = Box<dyn Fn(u32, bool) -> io::Result<File> + Send + Sync>;
 
 static OPENER: OnceLock<Opener> = OnceLock::new();
 
+/// Le système décode une image prêtée, réduite à ce côté au plus, et la rend en PNG, sans ses données cachées.
+pub type Decoder = Box<dyn Fn(u32, u32) -> Option<Vec<u8>> + Send + Sync>;
+
+static DECODER: OnceLock<Decoder> = OnceLock::new();
+
+pub fn set_decoder(d: Decoder) {
+    let _ = DECODER.set(d);
+}
+
+/// Pour ce que l'appli ne lit pas elle-même : photos HEIC, ou trop grandes. Rien sur PC.
+pub fn picture(p: &Path, side: u32) -> Option<Vec<u8>> {
+    let (_, n) = document(p)?;
+    DECODER.get()?(n, side)
+}
+
 /// Donné une fois par la coque. Sans lui, seuls les chemins ordinaires existent.
 pub fn set_opener(o: Opener) {
     let _ = OPENER.set(o);

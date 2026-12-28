@@ -56,7 +56,7 @@ class AppelActivity : Activity() {
         }
         findViewById<android.view.View>(R.id.repondre).setOnClickListener {
             val ouvrir = {
-                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("repondre", salon).putExtra("jeton", Etat.jeton))
+                startActivity(Intent(this, Principale::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("repondre", salon).putExtra("jeton", Etat.jeton))
                 finish()
             }
             val k = getSystemService(KeyguardManager::class.java)

@@ -1,4 +1,5 @@
 // État de l'appel pour l'interface : relie le cœur (qui est là, muet, vidéo…), le moteur média et l'écran.
+import { diagnose, Steady, type Trouble } from "./diagnose";
 import { haptic } from "../util/haptics";
 import { SvelteSet } from "svelte/reactivity";
 import type * as T from "../api/types";
@@ -48,6 +49,9 @@ class CallStore {
   readonly mine = $derived(this.participants.find((s) => core.isMe(s.userId)));
   readonly dm = $derived(core.dm(this.channelId));
   readonly server = $derived(this.channelId ? core.serverOfChannel(this.channelId) : undefined);
+  /** Pourquoi ça coupe, s'il y a de quoi le dire. */
+  trouble = $state.raw<Trouble | null>(null);
+  private steady = new Steady();
   readonly title = $derived(this.dm ? core.dmTitle(this.dm) : (core.channel(this.channelId)?.name ?? "Appel"));
   readonly hasVideo = $derived(this.participants.some((s) => s.video || s.streaming));
   readonly tiles = $derived.by<Tile[]>(() => {
@@ -104,7 +108,8 @@ class CallStore {
   private edited = $state.raw<Volumes | null>(null);
   private volumes = $derived<Volumes>({ voice: {}, stream: {}, muted: {}, streamMuted: {}, ...(this.edited ?? core.settings?.callVolumes) });
   private volumeTimer: ReturnType<typeof setTimeout> | null = null;
-  private wasMuted = false;
+  /** Micro coupé avant de couper le casque. Inconnu après un redémarrage : on le garde coupé, jamais l'inverse. */
+  private wasMuted = true;
   private ringTimer: ReturnType<typeof setTimeout> | null = null;
   private known = new Map<T.Id, { streaming: boolean }>();
   private attached: T.Id | null = null;
@@ -132,6 +137,35 @@ class CallStore {
         localStorage.setItem(NOTICE_KEY, "1");
         then();
       });
+  }
+
+  /** Je suis en appel, mais sur un autre de mes appareils. */
+  get elsewhere(): { channelId: T.Id; serverId: T.Id | null; title: string; state: T.VoiceState } | null {
+    if (core.call || this.joining) return null;
+    for (const [id, people] of Object.entries(core.voice)) {
+      const state = people.find((p) => core.isMe(p.userId));
+      if (!state) continue;
+      const dm = core.dm(id);
+      const server = core.servers.find((s) => s.channels.some((c) => c.id === id));
+      if (dm || server) return { channelId: id, serverId: server?.id ?? null, title: dm ? core.dmTitle(dm) : `${core.channel(id)?.name ?? "Salon vocal"} / ${server!.name}`, state };
+    }
+    return null;
+  }
+
+  /** Continue ici cet appel ; en m'entendant arriver, l'autre appareil raccroche. */
+  takeOver() {
+    const e = this.elsewhere;
+    if (!e) return;
+    // Coupé là-bas, coupé ici : changer d'appareil n'ouvre jamais un micro.
+    if (e.state.selfMute) ui.micMuted = true;
+    if (e.state.selfDeaf) ui.deafened = true;
+    if (e.serverId) {
+      nav.openChannel(e.serverId, e.channelId);
+      this.joinChannel(e.channelId);
+    } else {
+      nav.openDm(e.channelId);
+      this.joinDm(e.channelId);
+    }
   }
 
   joinChannel(channelId: T.Id) {
@@ -217,6 +251,8 @@ class CallStore {
     this.known.clear();
     this.pings = [];
     this.link = null;
+    this.trouble = null;
+    this.steady = new Steady();
     this.viewers = [];
     this.picked = null;
     this.shareError = "";
@@ -257,6 +293,7 @@ class CallStore {
       onEnded: (source) => this.ended(source),
       onLink: (l) => {
         this.link = l;
+        this.trouble = this.steady.see(diagnose(l.peers), performance.now() / 1000);
         if (l.ping !== null) this.pings = [...this.pings.slice(-59), l.ping];
       },
       onViewers: (ids) => (this.viewers = ids),

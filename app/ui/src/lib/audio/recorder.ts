@@ -1,16 +1,25 @@
 // Enregistrement d'un message vocal : micro → suppression du bruit → voix modifiée → volume → Opus, comme en
 // appel. Tout reste en mémoire. Le micro est rendu dès la fin, quelle que soit la façon dont ça finit.
+//
+// Le circuit du son dépend de la sortie audio, même muette : sur certains téléphones, ouvrir le micro la coupe, et plus
+// rien n'arrive sans aucune erreur. On n'annonce donc « ça enregistre » qu'au premier son reçu, on surveille la suite, et
+// en dernier recours on lit le micro sans passer par ce circuit.
 import voiceUrl from "../call/worklets/voice.js?url&no-inline";
 import { VOICE_LATENCY, type VoiceMode } from "../call/worklets/voice.js";
 import captureUrl from "../call/worklets/capture.js?url&no-inline";
 import { createDenoiser, type Denoiser, type NoiseMode } from "../call/denoise";
 import { mediaError } from "../call/errors";
-import { OpusFile } from "./opus";
+import { isPhone } from "../util/platform";
+import { FRAME, OpusFile } from "./opus";
+import { Reframer } from "./reframe";
 
 const RATE = 48_000;
 const FRAME_MS = 20;
 export const MAX_MS = 10 * 60_000;
 const MIN_MS = 300;
+/** Sans une seule trame pendant ce temps, le circuit est mort (il en faut une toutes les 20 ms). */
+const STUCK_MS = 1500;
+const NO_SOUND = "Ton micro s'est ouvert, mais aucun son n'en arrive. Ferme les autres applis qui l'utilisent, puis réessaie.";
 
 export interface Clip {
   bytes: Uint8Array;
@@ -31,6 +40,8 @@ export interface RecorderEvents {
   onLevel(level: number, ms: number): void;
   /** Arrêt sans qu'on l'ait demandé : durée maximale, micro débranché, ou voix modifiée en panne (rien n'est gardé). */
   onStop(why: "limit" | "device" | "voice"): void;
+  /** La suppression du bruit demandée ne s'applique pas (ou plus) : le son est gardé tel quel. Une fois au plus. */
+  onRaw(): void;
 }
 
 /** Volume affiché, en décibels comme l'oreille (-55 dB = 0, -10 dB = 1), creusé pour que les syllabes se voient. */
@@ -47,71 +58,176 @@ export function peaksOf(levels: number[], n = 64): number[] {
   });
 }
 
+type Reader = ReadableStreamDefaultReader<AudioData>;
+type TrackProcessor = new (o: { track: MediaStreamTrack }) => { readable: ReadableStream<AudioData> };
+
 export class VoiceRecorder {
   private levels: number[] = [];
   private opus = new OpusFile("voice");
   private done = false;
   private stream: MediaStream;
-  private ctx: AudioContext;
-  private denoiser: Denoiser | null;
-  private capture: AudioWorkletNode;
-  private latency: number;
+  private o: RecorderOptions;
   private ev: RecorderEvents;
+  private ctx: AudioContext | null = null;
+  private denoiser: Denoiser | null = null;
+  private capture: AudioWorkletNode | null = null;
+  private reader: Reader | null = null;
+  private latency = 0;
+  /** Heure de la dernière trame. */
+  private at = 0;
+  private first: (() => void) | null = null;
+  private guard: ReturnType<typeof setInterval> | null = null;
+  private repairing = false;
+  private toldRaw = false;
+  /** Par quel chemin le son arrive : utile aux essais. */
+  path: "" | "circuit" | "direct" = "";
 
-  private constructor(ctx: AudioContext, stream: MediaStream, denoiser: Denoiser | null, voice: AudioWorkletNode | null, capture: AudioWorkletNode, ev: RecorderEvents) {
-    this.ev = ev;
-    this.ctx = ctx;
+  private constructor(stream: MediaStream, o: RecorderOptions, ev: RecorderEvents) {
     this.stream = stream;
-    this.denoiser = denoiser;
-    this.capture = capture;
-    this.latency = (denoiser?.latencyMs ?? 0) + (voice ? (VOICE_LATENCY / RATE) * 1000 : 0);
-    if (denoiser) {
-      denoiser.onFailure = () => {
-        // Comme en appel : le son continue, sans la suppression du bruit.
-        this.denoiser = null;
-      };
-    }
-    // La vraie voix ne part jamais à la place de la voix modifiée.
-    if (voice) voice.onprocessorerror = () => this.interrupt("voice");
+    this.o = o;
+    this.ev = ev;
     stream.getAudioTracks()[0].addEventListener("ended", () => this.interrupt("device"));
-    capture.port.onmessage = (e: MessageEvent<{ pcm: Float32Array[]; rms: number }>) => this.frame(e.data.pcm, e.data.rms);
   }
 
   /** `signal` : abandon pendant l'ouverture ; le micro ne reste jamais ouvert derrière. */
   static async open(o: RecorderOptions, ev: RecorderEvents, signal: AbortSignal): Promise<VoiceRecorder> {
-    const ctx = new AudioContext({ sampleRate: RATE, latencyHint: "interactive" });
-    let stream: MediaStream | null = null;
-    let denoiser: Denoiser | null = null;
+    const want = (deviceId: string | null) =>
+      navigator.mediaDevices.getUserMedia({
+        // Rien ne joue pendant qu'on enregistre : sur un téléphone, l'annulation d'écho ne ferait que passer tout le son
+        // en mode « appel », ce qui peut couper la sortie dont dépend le circuit.
+        audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: o.echoCancellation && !isPhone, noiseSuppression: false, autoGainControl: true, channelCount: 1, sampleRate: RATE },
+      });
+    // Le micro d'abord : le circuit démarre ensuite sur une sortie qui ne bougera plus.
+    const stream = await want(o.deviceId)
+      .catch((e: DOMException) => {
+        if (o.deviceId && (e.name === "OverconstrainedError" || e.name === "NotFoundError")) return want(null);
+        throw e;
+      })
+      .catch((e) => {
+        throw mediaError("mic", e) ?? e;
+      });
+    let rec: VoiceRecorder | null = null;
     try {
-      await Promise.all([ctx.audioWorklet.addModule(captureUrl), o.voiceChange === "off" ? null : ctx.audioWorklet.addModule(voiceUrl)]);
-      if (o.noiseSuppression !== "off") denoiser = await createDenoiser(ctx, o.noiseSuppression).catch(() => null);
       signal.throwIfAborted();
-      const want = (deviceId: string | null) =>
-        navigator.mediaDevices.getUserMedia({
-          audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: o.echoCancellation, noiseSuppression: false, autoGainControl: true, channelCount: 1, sampleRate: RATE },
-        });
-      stream = await want(o.deviceId)
-        .catch((e: DOMException) => {
-          if (o.deviceId && (e.name === "OverconstrainedError" || e.name === "NotFoundError")) return want(null);
-          throw e;
-        })
-        .catch((e) => {
-          throw mediaError("mic", e) ?? e;
-        });
-      signal.throwIfAborted();
-      const voice = o.voiceChange === "off" ? null : new AudioWorkletNode(ctx, "declined-voice", { outputChannelCount: [1], channelCount: 1, channelCountMode: "explicit", processorOptions: { mode: o.voiceChange } });
-      const gain = new GainNode(ctx, { gain: o.volume });
-      const capture = new AudioWorkletNode(ctx, "declined-capture", { numberOfOutputs: 0, processorOptions: { channels: 1 } });
-      const rec = new VoiceRecorder(ctx, stream, denoiser, voice, capture, ev);
-      let last: AudioNode = ctx.createMediaStreamSource(stream);
-      for (const n of [denoiser?.node, voice, gain, capture]) if (n) last = last.connect(n);
-      if (ctx.state === "suspended") void ctx.resume();
+      rec = new VoiceRecorder(stream, o, ev);
+      if (!(await rec.listen(signal))) throw new Error(NO_SOUND);
       return rec;
     } catch (e) {
-      stream?.getTracks().forEach((t) => t.stop());
-      denoiser?.dispose();
-      void ctx.close();
+      stream.getTracks().forEach((t) => t.stop());
+      rec?.cancel();
       throw e;
+    }
+  }
+
+  /** Ouvre un chemin qui donne vraiment du son. */
+  private async listen(signal?: AbortSignal): Promise<boolean> {
+    for (let i = 0; i < 2; i++) {
+      const ok = await this.build().then(
+        () => this.heard(),
+        () => false,
+      );
+      signal?.throwIfAborted();
+      if (this.done) return false;
+      if (ok) return this.follow("circuit");
+      this.dismantle();
+    }
+    const ok = await this.direct();
+    signal?.throwIfAborted();
+    return ok && !this.done && this.follow("direct");
+  }
+
+  private async build() {
+    const { voiceChange, noiseSuppression, volume } = this.o;
+    const ctx = (this.ctx = new AudioContext({ sampleRate: RATE, latencyHint: "interactive" }));
+    await Promise.all([ctx.audioWorklet.addModule(captureUrl), voiceChange === "off" ? null : ctx.audioWorklet.addModule(voiceUrl)]);
+    const denoiser = noiseSuppression === "off" ? null : await createDenoiser(ctx, noiseSuppression).catch(() => null);
+    if (this.done || this.ctx !== ctx) return void denoiser?.dispose();
+    this.plain = !denoiser;
+    this.denoiser = denoiser;
+    if (denoiser) {
+      denoiser.onFailure = () => {
+        // Comme en appel : le son continue, sans la suppression du bruit.
+        this.denoiser = null;
+        this.plain = true;
+        this.raw();
+      };
+    }
+    const voice = voiceChange === "off" ? null : new AudioWorkletNode(ctx, "declined-voice", { outputChannelCount: [1], channelCount: 1, channelCountMode: "explicit", processorOptions: { mode: voiceChange } });
+    // La vraie voix ne part jamais à la place de la voix modifiée.
+    if (voice) voice.onprocessorerror = () => this.interrupt("voice");
+    this.latency = (denoiser?.latencyMs ?? 0) + (voice ? (VOICE_LATENCY / RATE) * 1000 : 0);
+    const capture = (this.capture = new AudioWorkletNode(ctx, "declined-capture", { processorOptions: { channels: 1 } }));
+    capture.port.onmessage = (e: MessageEvent<{ pcm: Float32Array[]; rms: number }>) => this.frame(e.data.pcm, e.data.rms);
+    let last: AudioNode = ctx.createMediaStreamSource(this.stream);
+    for (const n of [denoiser?.node, voice, new GainNode(ctx, { gain: volume }), capture]) if (n) last = last.connect(n);
+    // Relié à la sortie, sans un bruit : un circuit qui n'y mène pas peut ne jamais tourner.
+    capture.connect(new GainNode(ctx, { gain: 0 })).connect(ctx.destination);
+    if (ctx.state !== "running") void ctx.resume().catch(() => {});
+  }
+
+  /** Sans circuit : les trames du micro, telles quelles. Jamais si la voix devait être modifiée. */
+  private async direct(): Promise<boolean> {
+    const P = (globalThis as { MediaStreamTrackProcessor?: TrackProcessor }).MediaStreamTrackProcessor;
+    if (this.o.voiceChange !== "off" || !P || this.done) return false;
+    try {
+      this.latency = 0;
+      const reader = (this.reader = new P({ track: this.stream.getAudioTracks()[0] }).readable.getReader());
+      const cut = new Reframer(FRAME, RATE, this.o.volume, (pcm, rms) => this.frame([pcm], rms));
+      void (async () => {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done || !value) return;
+          const pcm = new Float32Array(value.numberOfFrames);
+          value.copyTo(pcm, { planeIndex: 0, format: "f32-planar" });
+          cut.push(pcm, value.sampleRate);
+          value.close();
+          if (this.done || this.reader !== reader) return;
+        }
+      })().catch(() => {});
+      return await this.heard();
+    } catch {
+      return false;
+    }
+  }
+
+  /** `true` dès la première trame. */
+  private heard(ms = STUCK_MS): Promise<boolean> {
+    return new Promise((r) => {
+      const late = setTimeout(() => ((this.first = null), r(false)), ms);
+      this.first = () => (clearTimeout(late), (this.first = null), r(true));
+    });
+  }
+
+  /** Le son passe sans suppression du bruit. */
+  private plain = false;
+  private raw() {
+    if (this.toldRaw || !this.plain || this.o.noiseSuppression === "off") return;
+    this.toldRaw = true;
+    this.ev.onRaw();
+  }
+
+  private follow(path: "circuit" | "direct") {
+    this.path = path;
+    if (path === "direct") this.plain = true;
+    this.raw();
+    this.guard ??= setInterval(() => void this.check(), 500);
+    return true;
+  }
+
+  /** Le son s'est arrêté en route (casque branché, sortie changée) : on relance, puis on reconstruit. */
+  private async check() {
+    if (this.done || this.repairing || performance.now() - this.at < STUCK_MS) return;
+    this.repairing = true;
+    try {
+      if (this.ctx && this.ctx.state !== "closed") {
+        void this.ctx.resume().catch(() => {});
+        if (await this.heard(700)) return;
+      }
+      if (this.done) return;
+      this.dismantle();
+      if (!(await this.listen())) this.interrupt("device");
+    } finally {
+      this.repairing = false;
     }
   }
 
@@ -121,6 +237,8 @@ export class VoiceRecorder {
 
   private frame(pcm: Float32Array[], rms: number) {
     if (this.done) return;
+    this.at = performance.now();
+    this.first?.();
     try {
       this.opus.push(pcm);
     } catch {
@@ -139,15 +257,28 @@ export class VoiceRecorder {
     this.ev.onStop(why);
   }
 
+  /** Défait le circuit ; le micro, lui, reste ouvert. */
+  private dismantle() {
+    if (this.capture) {
+      this.capture.port.postMessage("stop");
+      this.capture.port.onmessage = null;
+    }
+    this.capture = null;
+    this.denoiser?.dispose();
+    this.denoiser = null;
+    void this.reader?.cancel().catch(() => {});
+    this.reader = null;
+    if (this.ctx && this.ctx.state !== "closed") void this.ctx.close().catch(() => {});
+    this.ctx = null;
+  }
+
   /** Rend le micro. Ce qui est déjà enregistré reste disponible pour `finish`. */
   private release() {
     this.done = true;
-    this.capture.port.postMessage("stop");
-    this.capture.port.onmessage = null;
+    if (this.guard) clearInterval(this.guard);
+    this.guard = null;
+    this.dismantle();
     this.stream.getTracks().forEach((t) => t.stop());
-    this.denoiser?.dispose();
-    this.denoiser = null;
-    if (this.ctx.state !== "closed") void this.ctx.close();
   }
 
   /** null : trop court pour être un message. */

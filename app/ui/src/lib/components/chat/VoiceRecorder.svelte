@@ -1,12 +1,12 @@
 <!--
   Enregistrement d'un message vocal, à la place de la ligne de saisie : durée et onde en direct, annuler,
-  réécouter, envoyer. Le micro est rendu dès l'arrêt, et si la conversation change ou se verrouille.
+  réécouter, envoyer. Au doigt : maintenir enregistre, relâcher envoie, glisser à gauche annule. Le micro est rendu dès l'arrêt, et si la conversation change ou se verrouille.
   Rien n'est écrit sur le disque : la réécoute passe par la mémoire, jamais par un fichier temporaire.
 -->
 <script lang="ts">
   import { haptic } from "../../util/haptics";
   import { vp } from "../../state/viewport.svelte";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { core, errorText } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
   import { call } from "../../call/call.svelte";
@@ -14,14 +14,19 @@
   import { player } from "../../audio/player.svelte";
   import { clock } from "../../util/format";
   import { tooltip } from "../../actions/tooltip";
-  import { Pause, Play, Send, Square, Trash2 } from "../../icons";
+  import { ChevronLeft, Pause, Play, Send, Square, Trash2 } from "../../icons";
   import Spinner from "../ui/Spinner.svelte";
   import Waveform from "./Waveform.svelte";
+  import { mediaError } from "../../call/errors";
+  import { isPhone } from "../../util/platform";
+  import type { Held } from "./held";
 
-  let { onsend, onclose }: { onsend: (clip: Clip) => Promise<void>; onclose: () => void } = $props();
+  let { onsend, onclose, held = null }: { onsend: (clip: Clip) => Promise<void>; onclose: () => void; held?: Held | null } = $props();
 
   const LIVE = 60;
-  let phase = $state<"opening" | "recording" | "review" | "sending">("opening");
+  let phase = $state<"asking" | "opening" | "recording" | "review" | "sending">("asking");
+  /** Le doigt est encore sur le micro. */
+  const holding = $derived(!!held && !held.end);
   let ms = $state(0);
   /** Dernières barres : une toutes les 100 ms. */
   let live = $state.raw<number[]>(Array(LIVE).fill(0));
@@ -61,23 +66,7 @@
 
   onMount(() => {
     player.stop();
-    const s = core.settings!;
-    VoiceRecorder.open(
-      { deviceId: s.inputDeviceId, echoCancellation: s.echoCancellation, noiseSuppression: s.noiseSuppression, voiceChange: s.voiceChange, volume: s.inputVolume },
-      { onLevel, onStop },
-      abort.signal,
-    ).then(
-      (r) => {
-        if (gone) return r.cancel();
-        rec = r;
-        phase = "recording";
-      },
-      (e) => {
-        if (gone) return;
-        ui.toast("error", e instanceof Error && /\s/.test(e.message) ? e.message : "L'enregistrement n'a pas pu démarrer. Réessaie.", 8000);
-        onclose();
-      },
-    );
+    void start();
     root?.focus();
     return () => {
       gone = true;
@@ -87,10 +76,56 @@
     };
   });
 
+  async function start() {
+    // Pendant sa question, Android met la page de côté : l'enregistrement ne commence qu'à son retour.
+    if (isPhone) {
+      const yes = await core.backend.phoneAsk({ what: "microphone" }).catch(() => true);
+      if (yes) for (let i = 0; i < 20 && document.hidden && !gone; i++) await new Promise((r) => setTimeout(r, 100));
+      if (gone) return;
+      if (!yes) {
+        ui.toast("error", mediaError("mic", new DOMException("", "NotAllowedError"))!.message, 8000);
+        return onclose();
+      }
+      if (document.hidden) return onclose();
+    }
+    phase = "opening";
+    const s = core.settings!;
+    VoiceRecorder.open(
+      { deviceId: s.inputDeviceId, echoCancellation: s.echoCancellation, noiseSuppression: s.noiseSuppression, voiceChange: s.voiceChange, volume: s.inputVolume },
+      { onLevel, onStop, onRaw: () => gone || ui.toast("warning", "La suppression du bruit ne marche pas pour cet enregistrement : les bruits autour de toi s'entendent.", 8000) },
+      abort.signal,
+    ).then(
+      (r) => {
+        if (gone) return r.cancel();
+        rec = r;
+        phase = "recording";
+        haptic("vocal");
+      },
+      (e) => {
+        if (gone) return;
+        ui.toast("error", e instanceof Error && /\s/.test(e.message) ? e.message : "L'enregistrement n'a pas pu démarrer. Réessaie.", 8000);
+        onclose();
+      },
+    );
+  }
+
+  $effect(() => {
+    const end = held?.end;
+    if (!end) return;
+    const now = untrack(() => phase);
+    if (end === "cancel") onclose();
+    else if (now === "asking" || now === "opening") {
+      // Relâché avant que le micro soit prêt : rien ne s'enregistre dans le dos de la personne.
+      ui.toast("info", "Relâché avant que le micro soit prêt : rien n'a été enregistré. Maintiens-le jusqu'à la vibration.");
+      onclose();
+    } else if (end === "send") void send();
+    else void stop(); // geste interrompu par le téléphone : on garde ce qui est dit, sans continuer
+  });
+
   // Un appel commence : il a besoin du micro, l'enregistrement s'arrête là.
   $effect(() => {
     if (!core.call && !call.joining) return;
-    if (phase === "opening") onclose();
+    if (phase === "asking" || phase === "opening") onclose();
     else if (phase === "recording") {
       ui.toast("info", "L'enregistrement s'est arrêté : l'appel utilise ton micro. Tu peux encore l'envoyer.");
       void stop();
@@ -213,8 +248,10 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div class="rec" bind:this={root} role="group" aria-label="Message vocal" tabindex="-1" onkeydown={key}>
-  <button type="button" class="ib" aria-label="Annuler l'enregistrement" use:tooltip={"Annuler"} onclick={onclose}><Trash2 size={20} /></button>
-  {#if phase === "opening"}
+  {#if !holding}
+    <button type="button" class="ib" aria-label="Annuler l'enregistrement" use:tooltip={"Annuler"} onclick={onclose}><Trash2 size={20} /></button>
+  {/if}
+  {#if phase === "asking" || phase === "opening"}
     <span class="opening" role="status"><Spinner size={18} /> Ouverture du micro…</span>
   {:else}
     {#if clip}
@@ -225,12 +262,16 @@
       <Waveform bars={LIVE} peaks={live} />
     {/if}
     <span class="time tabular" class:low={!clip && left < 30_000} role="timer" aria-label="Durée">{clock(playing ? progress * ms : ms)}</span>
+    {#if holding}
+      <span class="hint" style:transform="translateX({held!.dx / 2}px)" style:opacity={1 + held!.dx / 120}><ChevronLeft size={16} />Glisse pour annuler</span>
+    {:else}
     {#if !clip}
       <button type="button" class="ib" disabled={phase !== "recording"} aria-label="Arrêter pour réécouter" use:tooltip={"Arrêter et réécouter"} onclick={() => void stop()}><Square size={18} fill="currentColor" /></button>
     {/if}
     <button type="button" class="ib go" disabled={phase === "sending"} aria-label="Envoyer le message vocal" use:tooltip={"Envoyer"} onclick={() => void send()}>
       {#if phase === "sending"}<Spinner size={18} />{:else}<Send size={18} />{/if}
     </button>
+    {/if}
   {/if}
 </div>
 
@@ -284,6 +325,15 @@
   }
   .low {
     color: var(--danger-text);
+  }
+  .hint {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding-right: 8px;
+    font-size: var(--fs-14);
+    color: var(--text-muted);
   }
   .opening {
     display: flex;

@@ -86,6 +86,18 @@ pub fn document(n: u32, write: bool) -> io::Result<File> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
+/// Image prêtée, décodée par Android et réduite : PNG.
+pub fn image(n: u32, side: u32) -> Option<Vec<u8>> {
+    with(|env, class| {
+        let r = env.call_static_method(class, "image", "(II)[B", &[(n as i32).into(), (side as i32).into()])?.l()?;
+        if r.is_null() {
+            return Ok(None);
+        }
+        Ok(Some(env.convert_byte_array(JByteArray::from(r))?))
+    })
+    .flatten()
+}
+
 /// Trame reçue d'un appel, vers la page.
 pub fn media(frame: &[u8]) {
     with(|env, class| {

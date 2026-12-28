@@ -8,7 +8,7 @@ import { ui, type MenuItem } from "../../state/ui.svelte";
 import { copyText } from "../../util/clipboard";
 import { plainText } from "../../util/markdown";
 import { getRecentEmojis, emojiByChar } from "../../util/emoji";
-import { SmilePlus, Pencil, Reply, MessagesSquare, Copy, Pin, PinOff, MailOpen, Trash2, IdCard, RefreshCw, ChartBar } from "../../icons";
+import { SmilePlus, Pencil, Reply, MessagesSquare, Copy, Pin, PinOff, MailOpen, Trash2, IdCard, RefreshCw, ChartBar, Sparkles } from "../../icons";
 import type { ChatCtx } from "./chatContext.svelte";
 import DeleteMessageModal from "./DeleteMessageModal.svelte";
 import CreateThreadModal from "./CreateThreadModal.svelte";
@@ -76,7 +76,7 @@ export async function markUnread(m: T.Message) {
   }
 }
 
-export function messageMenu(m: T.Message, ctx: ChatCtx, openPicker: () => void): MenuItem[] {
+export function messageMenu(m: T.Message, ctx: ChatCtx, openPicker: (burst?: boolean) => void): MenuItem[] {
   const mine = core.isMe(m.authorId);
   const items: MenuItem[] = [];
   // « Épinglé », « a rejoint »… : rien à supprimer ni à marquer, ils se déduisent de ce qui s'est passé.
@@ -84,7 +84,8 @@ export function messageMenu(m: T.Message, ctx: ChatCtx, openPicker: () => void):
   const canReact = ctx.can("ADD_REACTIONS");
   if (m.kind === "default" && canReact) {
     items.push({ kind: "reactions", emojis: quickReactions(vp.mobile ? 5 : 4), onpick: (e) => (haptic("reaction"), core.toggleReaction(m, e)) });
-    items.push({ id: "react-more", label: "Ajouter une réaction", icon: SmilePlus, onclick: openPicker });
+    items.push({ id: "react-more", label: "Ajouter une réaction", icon: SmilePlus, onclick: () => openPicker() });
+    items.push({ id: "react-super", label: "Super réaction", icon: Sparkles, onclick: () => openPicker(true) });
     items.push({ kind: "separator" });
   }
   if (m.kind === "default" && !m.once) {

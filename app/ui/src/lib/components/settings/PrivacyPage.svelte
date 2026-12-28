@@ -13,6 +13,7 @@
   import Section from "./Section.svelte";
   import Row from "./Row.svelte";
   import OptionRow from "./OptionRow.svelte";
+  import StorageSection from "./StorageSection.svelte";
   import { GROUPS } from "./privacyOptions";
   import { getGoto } from "./settingsNav";
 
@@ -66,6 +67,8 @@
     {/if}
   </Section>
 {/each}
+
+<Section id="stockage" title="Stockage" text="Les fichiers restent chiffrés ici jusqu'à ce que leur message disparaisse. Tes propres envois sont gardés pour ceux qui ne les ont pas encore."><StorageSection /></Section>
 
 <style>
   .v {

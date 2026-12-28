@@ -468,11 +468,13 @@ struct Path {
     stalled: bool,
     /// Âge au-delà duquel une image non reçue est considérée en retard.
     stale: Duration,
+    /// Attente dans la file du lien : elle monte quand autre chose prend la place.
+    queue: Duration,
 }
 
 impl Default for Path {
     fn default() -> Self {
-        Path { rate: START, rtt: Duration::from_millis(100), stalled: false, stale: Duration::from_millis(550) }
+        Path { rate: START, rtt: Duration::from_millis(100), stalled: false, stale: Duration::from_millis(550), queue: Duration::ZERO }
     }
 }
 
@@ -487,7 +489,7 @@ fn path_of(c: &Connection) -> Option<Path> {
     if relayed(c) {
         rate = rate.min(RELAY_CEIL);
     }
-    Some(Path { rate, rtt: f.rtt, stalled: f.stalled(Instant::now()), stale: Duration::from_millis(300) + f.rtt * 4 })
+    Some(Path { rate, rtt: f.rtt, stalled: f.stalled(Instant::now()), stale: Duration::from_millis(300) + f.rtt * 4, queue: f.queue })
 }
 
 // ------------------------------------------------------------------ pertes vues à la réception
@@ -860,6 +862,19 @@ impl Hub {
         f[32] = kind;
         f.extend_from_slice(payload);
         s(f);
+    }
+
+    /// Ce que l'appel endure, d'après le dernier bilan : 0 rien, 1 il souffre, 2 on s'entend mal. Hors appel : 0.
+    pub fn strain(&self) -> u8 {
+        let live = self.peers.values().filter(|p| p.live(self.is_direct).is_some());
+        live.map(|p| {
+            let mine = p.feedback.filter(|(t, ..)| t.elapsed() < Duration::from_secs(3)).map_or(0, |f| f.1);
+            let loss = mine.max(p.heard.verdict().0);
+            let queue = p.path.queue.as_millis();
+            if p.path.stalled || loss > 80 || queue > 250 { 2 } else { (loss > 25 || queue > 90) as u8 }
+        })
+        .max()
+        .unwrap_or(0)
     }
 
     /// Débits accordés et mesures, demandés plusieurs fois par seconde par l'interface.

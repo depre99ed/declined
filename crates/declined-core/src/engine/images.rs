@@ -88,7 +88,7 @@ pub fn asset(bytes: &[u8], w: u32, h: u32) -> Res<Vec<u8>> {
     if out.len() > MAX_ASSET { Err("image trop lourde".into()) } else { Ok(out) }
 }
 
-fn decode_oriented(bytes: &[u8]) -> Res<DynamicImage> {
+pub(super) fn decode_oriented(bytes: &[u8]) -> Res<DynamicImage> {
     use image::ImageDecoder;
     let mut dec = reader(bytes)?.into_decoder()?;
     let o = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);

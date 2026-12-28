@@ -58,7 +58,7 @@ object Avis {
     }
 
     fun ouvrir(c: Context, code: Int, extra: Pair<String, String>? = null): PendingIntent {
-        val i = Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val i = Intent(c, Principale::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         extra?.let { i.putExtra(it.first, it.second).putExtra("jeton", Etat.jeton) }
         return PendingIntent.getActivity(c, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }

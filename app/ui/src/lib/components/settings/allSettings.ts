@@ -58,6 +58,7 @@ export const EXPLAIN: Record<keyof Settings, string> = {
   cameraFps: "Images par seconde de la caméra (10 à 60).",
   udpPort: "Port réseau de l'appli (0 = au choix de Windows).",
   mailboxSeconds: "Secondes entre deux relèves de ta boîte aux lettres (0 = automatique).",
+  voiceFirst: "Ralentir les fichiers quand un appel souffre.",
   parallelDownloads: "Fichiers téléchargés en même temps (1 à 10).",
   offlineFileMaxMb: "Taille maximale d'un fichier déposé sur le relais pour un absent (Mo).",
   restInBackground: "Libérer la mémoire quand l'appli n'est pas devant.",

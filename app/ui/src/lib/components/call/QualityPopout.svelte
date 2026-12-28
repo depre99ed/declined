@@ -3,8 +3,10 @@
   import { untrack } from "svelte";
   import { core } from "../../state/core.svelte";
   import { call } from "../../call/call.svelte";
+  import { explain } from "../../call/diagnose";
 
   const pings = $derived(call.pings);
+  const why = $derived(call.trouble ? explain(call.trouble, call.trouble.ids.map((id) => core.displayName(id, call.server?.id)).join(", "), !!call.camera || !!call.screen).text : "");
   const link = $derived(call.link);
   /** Une ligne par personne, dès qu'il y en a plusieurs : on voit tout de suite de qui vient le problème. */
   const people = $derived(link && link.peers.length > 1 ? link.peers : []);
@@ -70,6 +72,7 @@
       {/each}
     </dl>
   {/if}
+  {#if why}<p class="why">{why}</p>{/if}
   <p>{path}, chiffrée de bout en bout.</p>
 </div>
 
@@ -98,6 +101,10 @@
     gap: 6px;
     font-size: var(--fs-14);
     line-height: 18px;
+  }
+  .why {
+    margin-bottom: 8px;
+    color: var(--text-normal);
   }
   .people {
     max-height: 160px;

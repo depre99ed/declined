@@ -11,7 +11,7 @@
   import { getChat } from "./chatContext.svelte";
   import { quickReactions, messageMenu, canThread, startThread, deleteMessage, canManage, togglePin, canPin, editable } from "./messageActions";
 
-  let { message: m, onreact }: { message: Message; onreact: (anchor: HTMLElement) => void } = $props();
+  let { message: m, onreact }: { message: Message; onreact: (anchor: HTMLElement, burst?: boolean) => void } = $props();
   const ctx = getChat();
   const mine = $derived(core.isMe(m.authorId));
   const canReact = $derived(ctx.can("ADD_REACTIONS"));
@@ -21,7 +21,7 @@
   function more(e: MouseEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     ctx.pinnedHover = m.id;
-    ui.contextMenu = { x: r.left - 200, y: r.bottom + 4, items: messageMenu(m, ctx, () => onreact(e.currentTarget as HTMLElement)), label: "Plus" };
+    ui.contextMenu = { x: r.left - 200, y: r.bottom + 4, items: messageMenu(m, ctx, (burst) => onreact(e.currentTarget as HTMLElement, burst)), label: "Plus" };
   }
 </script>
 

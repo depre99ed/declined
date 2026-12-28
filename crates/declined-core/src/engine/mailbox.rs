@@ -118,6 +118,9 @@ impl Depositors {
     }
 }
 
+/// Interruptions tolérées sur un même dépôt avant d'y renoncer.
+const BLOB_TRIES: u32 = 3;
+
 impl Engine {
     pub(super) fn tor(&self) -> bool {
         self.tor_proxy.is_some()
@@ -566,9 +569,9 @@ impl Engine {
 
     /// Le fichier (déjà chiffré par blocs) attend l'absent dans sa boîte.
     async fn deposit_file(&self, uid: &str, mb: &MailboxAddress, id: &str) -> Res<()> {
-        let (pad, rec) = {
+        let (pad, calm, rec) = {
             let st = self.st.lock().await;
-            (st.settings.disguise_files, st.file(id).filter(|r| r.complete() && r.size <= MAILBOX_FILE_LIMIT.min((st.settings.offline_file_max_mb as u64) << 20)))
+            (st.settings.disguise_files, st.settings.voice_first.then(|| self.calm.clone()), st.ready(id).filter(|r| r.size <= MAILBOX_FILE_LIMIT.min((st.settings.offline_file_max_mb as u64) << 20)))
         };
         // Écrit sur un autre de mes appareils, et pas encore arrivé ici : plus tard.
         if rec.is_none() && self.st.lock().await.awaits_own_file(id) {
@@ -576,7 +579,7 @@ impl Engine {
         }
         // Supprimé, ou trop gros pour la boîte aux lettres : il se transmettra en direct.
         let Some(rec) = rec else { return Ok(()) };
-        let (total, reader) = self.sealed_reader(id, rec, pad);
+        let (total, reader) = self.sealed_reader(id, rec, pad, calm);
         let blob = new_blob_id();
         let c = self.depositor(mb).await?;
         let d = Deposit { mailbox: mb.mailbox_id, token: deposit_token(&mb.secret), blob, total_len: total, offset: 0, ttl_secs: 0 };
@@ -763,13 +766,11 @@ impl Engine {
                     self.seen_blobs.lock().unwrap().insert(b.blob);
                     continue;
                 };
-                // Si le traitement précédent de ce dépôt a fait tomber l'appli, on ne recommence pas.
+                // Interrompu pendant ce dépôt : une coupure de courant, le plus souvent. Seulement s'il fait tomber
+                // l'appli à chaque fois, on y renonce.
                 let busy = hex::encode(b.blob);
                 let crashed = {
-                    let st = self.st.lock().await;
-                    let was = st.store.get::<String>("mailbox_busy").ok().flatten();
-                    st.store.put("mailbox_busy", &busy)?;
-                    was.as_deref() == Some(busy.as_str())
+                    self.st.lock().await.gives_up(&busy)?
                 };
                 let mut kept = true;
                 if crashed {
@@ -778,7 +779,7 @@ impl Engine {
                     // Heure arrondie à la minute par le relais : la fin de cette minute.
                     kept = self.take_envelope(&owner, env, (b.deposited_at.min(1 << 40) as i64) * 1000 + 59_999).await;
                 }
-                self.st.lock().await.store.put("mailbox_busy", "")?;
+                self.st.lock().await.store.put("mailbox_try", &("", 0u32))?;
                 if !kept {
                     return Err(DISK.into());
                 }
@@ -801,8 +802,10 @@ impl Engine {
             return true;
         }
         let id = hex::encode(env.id);
-        let done = st.store.get_record::<i64>("envelope", &id).ok().flatten().is_some();
-        let mut lost = false;
+        // Date négative : lu, mais refusé. S'il revient (coupure avant son effacement du relais), toujours pas d'accusé.
+        let seen = st.store.get_record::<i64>("envelope", &id).ok().flatten();
+        let done = seen.is_some();
+        let (mut lost, mut refused) = (false, seen.is_some_and(|at| at < 0));
         if !done {
             for i in &env.items {
                 st.arrived = Some(at);
@@ -813,6 +816,8 @@ impl Engine {
                     // Clé à revérifier : pas d'accusé, l'expéditeur garde tout.
                     Err(x) if x.0 == LATER => return true,
                     Err(x) if x.0 == DISK => return false,
+                    // Pas d'accusé pour ce dépôt : son auteur ne doit pas le croire remis.
+                    Err(x) if x.0 == UNREADABLE => refused = true,
                     Err(x) => {
                         tracing::info!("dépôt illisible : {x}");
                         lost = true;
@@ -830,8 +835,8 @@ impl Engine {
             }
             return true;
         }
-        let _ = st.store.put_record("envelope", &id, &now_ms());
-        if env.wants_ack {
+        let _ = st.store.put_record("envelope", &id, &if refused { -now_ms() } else { now_ms() });
+        if env.wants_ack && !refused {
             let to = device_addr(uid_of(owner), &env.from_node);
             st.enqueue(&to, &AppPayload::EnvelopeAck(vec![env.id]), true, None);
         }
@@ -874,6 +879,18 @@ pub fn url_of(desc: &str) -> String {
 }
 
 impl State {
+    /// Note qu'un dépôt est en cours de traitement. `true` : il a déjà interrompu l'appli trop de fois.
+    pub(super) fn gives_up(&self, blob: &str) -> Res<bool> {
+        let was = self.store.get::<(String, u32)>("mailbox_try").ok().flatten();
+        let n = was.filter(|w| w.0 == blob).map_or(0, |w| w.1);
+        if n < BLOB_TRIES {
+            self.store.put("mailbox_try", &(blob, n + 1))?;
+            return Ok(false);
+        }
+        self.toast("error", "Un envoi gardé par ton relais arrête Declined à chaque fois : il est mis de côté. Son auteur le renverra quand vous serez en ligne ensemble.");
+        Ok(true)
+    }
+
     /// Jetons de dépôt donnés : (appareil, secret).
     fn tokens(&self) -> Vec<(String, [u8; 32])> {
         let own = self.account.iter().flat_map(|a| &a.others).filter_map(|d| Some((device_addr(&self.me, &d.node), d.my_token?)));

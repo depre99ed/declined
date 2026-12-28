@@ -36,7 +36,7 @@
   {#if waiting && a.state === "downloading"}
     <span class="play off"><Spinner size={18} /></span>
   {:else if waiting}
-    <button type="button" class="play" aria-label="Télécharger le message vocal" use:tooltip={"En attente de l'appareil de l'expéditeur. Cliquer pour réessayer"} onclick={fetchIt}><Download size={18} /></button>
+    <button type="button" class="play" aria-label="Télécharger le message vocal" use:tooltip={a.state === "failed" ? "Ce fichier n'a pas pu être enregistré, ou il est abîmé. Cliquer pour réessayer" : a.paused ? "Pas téléchargé ici. Cliquer pour le demander" : "En attente de l'appareil de l'expéditeur. Cliquer pour réessayer"} onclick={fetchIt}><Download size={18} /></button>
   {:else}
     <button type="button" class="play" aria-label={mine && player.playing ? "Mettre en pause" : "Lire le message vocal"} onclick={() => player.toggle(id, url!)}>
       {#if mine && player.playing}<Pause size={18} />{:else}<Play size={18} />{/if}

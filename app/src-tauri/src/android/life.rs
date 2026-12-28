@@ -33,6 +33,7 @@ static HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
 pub fn prepare(data: PathBuf, libs: PathBuf) {
     let _ = DIRS.set(Dirs { data, libs });
     declined_core::disk::set_opener(Box::new(pont::document));
+    declined_core::disk::set_decoder(Box::new(pont::image));
 }
 
 /// Dossier privé de l'appli, exclu des sauvegardes de Google et du transfert vers un autre téléphone.
@@ -178,6 +179,12 @@ async fn notify(core: &App, title: String, body: String, channel: String) {
     }
 }
 
+async fn ring(core: &App, dm: &str, from: &str) {
+    let name = core.caller_name(from).await;
+    let vibre = core.may_vibrate(false).await;
+    pont::ask("sonnerie", json!({ "salon": dm, "nom": name, "devant": FRONT.load(Relaxed) && !core.is_veiled(), "vibre": vibre }));
+}
+
 /// Ce que le téléphone doit savoir de l'état du cœur.
 async fn watch(core: Arc<App>) {
     let mut events = core.subscribe();
@@ -197,15 +204,27 @@ async fn watch(core: Arc<App>) {
                 if from_user_id.is_empty() {
                     pont::ask("sonnerie_fin", json!({ "salon": dm_id }));
                 } else {
-                    let name = core.caller_name(&from_user_id).await;
-                    let vibre = core.may_vibrate(false).await;
-                    pont::ask("sonnerie", json!({ "salon": dm_id, "nom": name, "devant": FRONT.load(Relaxed) && !core.is_veiled(), "vibre": vibre }));
+                    ring(&core, &dm_id, &from_user_id).await;
                 }
             }
             Ok(CoreEvent::CallUpdated { call }) => call_changed(call.is_some()),
             Ok(_) => {}
             // En retard : l'état final seul compte.
-            Err(RecvError::Lagged(_)) => tell_service(&core),
+            // La fin d'un appel a pu se perdre : sans elle, le téléphone garderait son service et resterait éveillé.
+            Err(RecvError::Lagged(_)) => {
+                tell_service(&core);
+                if core.phase_now() == AppPhase::NoVault {
+                    pont::ask("oublier", json!({}));
+                }
+                let (on, rings) = core.calls_now().await;
+                call_changed(on);
+                if rings.is_empty() {
+                    pont::ask("sonnerie_fin", json!({}));
+                }
+                for (dm, uid) in rings {
+                    ring(&core, &dm, &uid).await;
+                }
+            }
             Err(RecvError::Closed) => return,
         }
     }

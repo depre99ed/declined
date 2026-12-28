@@ -11,6 +11,7 @@
 mod android;
 #[cfg(windows)]
 mod background;
+mod icon;
 mod journal;
 #[cfg(windows)]
 mod rest;
@@ -532,7 +533,7 @@ fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![background::idle_ms, rest::rest, journal::journal, core, stage_file, pick_files, clipboard_files, copy_text, pick_save, update_check, update_install, firewall_status, firewall_allow, tor_status, tor_bridges, tor_set_bridges, media_send, media_subscribe, capture::capture_sources, capture::capture_start, capture::capture_quality, capture::capture_stop, overlay::overlay_update, overlay::overlay_avatar, phone::phone_state, phone::phone_insets, phone::phone_watch, phone::phone_stage, phone::phone_photos, phone::phone_camera, phone::phone_ask, phone::phone_open_mode, phone::phone_routes, phone::phone_route, phone::phone_screen, phone::phone_screen_set, phone::phone_haptic])
+        .invoke_handler(tauri::generate_handler![background::idle_ms, rest::rest, journal::journal, core, stage_file, pick_files, clipboard_files, copy_text, pick_save, update_check, update_install, firewall_status, firewall_allow, tor_status, tor_bridges, tor_set_bridges, media_send, media_subscribe, capture::capture_sources, capture::capture_start, capture::capture_quality, capture::capture_stop, overlay::overlay_update, overlay::overlay_avatar, phone::phone_state, phone::phone_insets, phone::phone_watch, phone::phone_stage, phone::phone_photos, phone::phone_camera, phone::phone_ask, phone::phone_open_mode, phone::phone_routes, phone::phone_route, phone::phone_screen, phone::phone_screen_set, phone::phone_haptic, icon::app_icon])
         .build(context())
         .expect("erreur au lancement de l'appli")
         .run(|app, ev| match ev {
@@ -604,6 +605,7 @@ pub fn run() {
             feed_page(&handle, &core);
             register_hotkey(&handle);
             background::tray(&handle)?;
+            icon::restore(&handle);
 
             ptt::watch(handle.clone(), core.clone());
             // Essais automatisés : rien ne doit apparaître à l'écran de la personne.
@@ -643,7 +645,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![background::idle_ms, rest::rest, journal::journal, core, stage_file, pick_files, clipboard_files, copy_text, pick_save, update_check, update_install, firewall_status, firewall_allow, tor_status, tor_bridges, tor_set_bridges, media_send, media_subscribe, capture::capture_sources, capture::capture_start, capture::capture_quality, capture::capture_stop, overlay::overlay_update, overlay::overlay_avatar])
+        .invoke_handler(tauri::generate_handler![background::idle_ms, rest::rest, journal::journal, core, stage_file, pick_files, clipboard_files, copy_text, pick_save, update_check, update_install, firewall_status, firewall_allow, tor_status, tor_bridges, tor_set_bridges, media_send, media_subscribe, capture::capture_sources, capture::capture_start, capture::capture_quality, capture::capture_stop, overlay::overlay_update, overlay::overlay_avatar, icon::app_icon])
         .run(context())
         .expect("erreur au lancement de l'appli");
 }

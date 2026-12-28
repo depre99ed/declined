@@ -21,7 +21,10 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
 
-class MainActivity : TauriActivity() {
+/** La vraie fenêtre. Son nom d'avant désigne maintenant l'icône bleue (voir le manifeste). */
+class Principale : MainActivity()
+
+open class MainActivity : TauriActivity() {
     private var page: WebView? = null
 
     // ---------------------------------------------------------------- demandes en cours, une de chaque à la fois
@@ -136,6 +139,7 @@ class MainActivity : TauriActivity() {
         super.onStop()
         if (Build.VERSION.SDK_INT >= 35) Enregistrement.oublier(this)
         Etat.sortir()
+        Icones.appliquer(this)
         // Plus aucune minuterie dans la page cachée. En appel, elle porte le son : elle continue.
         if (!Etat.enAppel) page?.pauseTimers()
     }
@@ -244,7 +248,7 @@ class MainActivity : TauriActivity() {
     /** Android a arrêté la page (mémoire). Le cœur, lui, tourne toujours : la fenêtre se refait. */
     fun pagePerdue() {
         page = null
-        Ecran.arreter(applicationContext, false) // plus aucun bouton pour l'arrêter
+        Ecran.arreter(false) // plus aucun bouton pour l'arrêter
         raccrocher()
         if (Etat.devant) recreate() else finish()
     }

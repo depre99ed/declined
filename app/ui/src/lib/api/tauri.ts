@@ -58,6 +58,7 @@ const special: Partial<Backend> = {
   rest: ({ on }) => invoke("rest", { on }),
   overlayUpdate: ({ content }) => invoke<{ missing: string[] }>("overlay_update", { content }),
   overlayAvatar: ({ url }) => invoke<void>("overlay_avatar", { url }),
+  appIcon: ({ name }) => invoke<string>("app_icon", { name }),
   copyText: ({ text, guard }) => invoke<void>("copy_text", { text, guard }),
   phoneState: async () => (isPhone ? invoke<T.PhoneState>("phone_state") : null),
   phoneWatch: async () => (isPhone ? invoke<T.PhoneWatch | null>("phone_watch") : null),

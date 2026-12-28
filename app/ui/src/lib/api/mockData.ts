@@ -458,7 +458,7 @@ function build(channelId: string, now: number, specs: MsgSpec[]): T.Message[] {
         ? { messageId: replyTarget.id, authorId: replyTarget.authorId, excerpt: replyTarget.content.slice(0, 120), deleted: false }
         : undefined,
       attachments: s.att ?? [],
-      reactions: (s.reactions ?? []).map(([e, count, me]) => ({ emoji: emojiRef(e), count, me, userIds: me ? [ME_ID] : [] })),
+      reactions: (s.reactions ?? []).map(([e, count, me]) => ({ emoji: emojiRef(e), count, me, userIds: me ? [ME_ID] : [], superIds: [] })),
       pinned: s.pinned ?? false,
       mentionsMe: s.mentionsMe ?? (s.c ?? "").includes(`<@${ME_ID}>`),
       mentionEveryone: (s.c ?? "").includes("@everyone"),

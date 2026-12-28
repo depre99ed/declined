@@ -13,6 +13,7 @@
   import EditNameModal from "./EditNameModal.svelte";
   import ChangePasswordModal from "./ChangePasswordModal.svelte";
   import BackupModal from "./BackupModal.svelte";
+  import CheckBackupModal from "./CheckBackupModal.svelte";
 
   const me = $derived(core.me!);
   const last = $derived(core.security?.lastBackupAt ?? null);
@@ -57,6 +58,9 @@
   {/if}
   <Row label="Dernière création" text="Le fichier contient ton identité, tes amis et tes serveurs, chiffrés par un mot de passe à part." center>
     {#snippet control()}<span class="v">{last === null ? "Jamais" : dayLabel(last)}</span><Button variant="secondary" size="lg" disabled={!core.isMain} onclick={() => ui.openModal(BackupModal, {})}>Créer</Button>{/snippet}
+  </Row>
+  <Row label="Vérifier un fichier" text="Ouvre un fichier de secours en mémoire pour savoir s'il marche et ce qu'il contient. Ton compte ne change pas." center>
+    {#snippet control()}<Button variant="secondary" size="lg" onclick={() => ui.openModal(CheckBackupModal, {})}>Vérifier</Button>{/snippet}
   </Row>
 </Section>
 

@@ -41,6 +41,9 @@
 </Section>
 
 <Section id="son" title="Son des appels" text="En automatique, l'appli s'adapte à la connexion de chacun plusieurs fois par seconde. Un choix fixe peut couper le son sur une connexion faible.">
+  <Row label="La voix avant les fichiers" text="Quand un appel coupe ou prend du retard, les fichiers ralentissent d'eux-mêmes, puis reprennent. La vidéo, elle, laisse toujours sa place à la voix.">
+    {#snippet control()}<Toggle label="La voix avant les fichiers" checked={s.voiceFirst} onchange={(v) => core.setSettings({ voiceFirst: v })} />{/snippet}
+  </Row>
   <Row label="Débit de ta voix">
     {#snippet control()}<div class="sel"><Select label="Débit de ta voix" value={s.voiceBitrate} options={RATES} onchange={(v) => core.setSettings({ voiceBitrate: v })} /></div>{/snippet}
   </Row>

@@ -45,7 +45,7 @@ const ALL: Group[] = [
         sections: [
           { id: "infos", label: "Infos du compte", keywords: "nom affichage utilisateur empreinte identité" },
           { id: "motdepasse", label: "Mot de passe", keywords: "changer mot de passe coffre" },
-          { id: "secours", label: "Fichier de secours", keywords: "sauvegarde exporter restaurer backup messages" },
+          { id: "secours", label: "Fichier de secours", keywords: "vérifier tester marche sauvegarde exporter restaurer backup messages" },
         ],
       },
       {
@@ -71,6 +71,7 @@ const ALL: Group[] = [
           { id: "pc", label: "Ce PC", phone: "Ce téléphone", keywords: "verrouiller automatique inactivité windows veille presse-papiers copier contrôle à distance teamviewer anydesk erreurs mot de passe" },
           { id: "visible", label: "Ce que les autres voient", keywords: "en train d'écrire lu accusés lecture présence en ligne statut demandes de message inconnus" },
           { id: "notifications", label: "Contenu des notifications", keywords: "aperçu discrètes nom salon" },
+          { id: "stockage", label: "Stockage", keywords: "place disque espace libérer vider fichiers gigaoctets cache plein mémoire" },
         ],
       },
       {
@@ -154,6 +155,7 @@ const ALL: Group[] = [
         component: AppearancePage,
         sections: [
           { id: "theme", label: "Thème", keywords: "noir sombre couleur dégradé créer personnaliser" },
+          { id: "icone", label: "Icône de l'appli", keywords: "logo changer couleur barre des tâches écran d'accueil" },
           { id: "pseudos", label: "Styles des pseudos", keywords: "couleur police effet masquer des autres" },
           { id: "texte", label: "Taille du texte", keywords: "police agrandir zoom" },
           { id: "messages", label: "Messages", keywords: "compact confort affichage" },
@@ -174,7 +176,7 @@ const ALL: Group[] = [
         sections: [
           { id: "liaisons", label: "Liaisons en cours", keywords: "connexion direct relais tor ping adresse ip latence pairs état" },
           { id: "connexion", label: "Connexion", keywords: "port udp relève boîte aux lettres téléchargements simultanés hors ligne" },
-          { id: "son", label: "Son des appels", keywords: "débit opus copies redondance tampon gigue délai gain automatique" },
+          { id: "son", label: "Son des appels", keywords: "débit opus copies redondance tampon gigue délai gain automatique ça coupe haché fichiers priorité voix" },
           { id: "image", label: "Image des appels", keywords: "codec h264 vp9 vp8 encodage matériel caméra définition images par seconde aperçu partage" },
           { id: "appli", label: "Appli", keywords: "mémoire ram animations stockage" },
           { id: "chiffrement", label: "Chiffrement", keywords: "algorithmes clés empreinte argon2 ml-kem x25519 post-quantique" },

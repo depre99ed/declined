@@ -30,12 +30,17 @@ object Sonnerie {
 
     /** Conversation qui sonne : la fin d'un autre appel ne la fait pas taire. */
     @Volatile private var salonQuiSonne: String? = null
+    private var nomAffiche = false
+    private var vibration = false
 
     fun debut(c: Context, salon: String, nom: String, devant: Boolean, vibre: Boolean) {
         salonQuiSonne = salon
         // Devant, la page sonne et affiche tout : il ne reste que la vibration.
         if (devant) return run { if (vibre) Vibrations.sonner(c, DUREE) }
-        val qui = nom.ifBlank { "Appel Declined" }
+        // Pendant un partage d'écran, ceux qui regardent n'ont pas à savoir qui m'appelle.
+        val qui = if (Ecran.actif) "Appel Declined" else nom.ifBlank { "Appel Declined" }
+        nomAffiche = qui != "Appel Declined"
+        vibration = vibre
         val refuser = PendingIntent.getBroadcast(c, 2, Intent(c, Refus::class.java).putExtra("salon", salon), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val repondre = Avis.ouvrir(c, 3, "repondre" to salon)
         val plein = PendingIntent.getActivity(c, 4, AppelActivity.intention(c, salon, qui), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -58,9 +63,16 @@ object Sonnerie {
         c.getSystemService(NotificationManager::class.java).notify(Avis.N_SONNERIE, n)
     }
 
+    /** Un partage d'écran commence pendant que ça sonne : le nom disparaît, l'appel reste. */
+    fun masquer(c: Context) {
+        val salon = salonQuiSonne ?: return
+        if (nomAffiche) debut(c, salon, "", false, vibration)
+    }
+
     fun fin(c: Context, salon: String? = null) {
         if (salon != null && salonQuiSonne != null && salon != salonQuiSonne) return
         salonQuiSonne = null
+        nomAffiche = false
         Vibrations.taire(c)
         c.getSystemService(NotificationManager::class.java).cancel(Avis.N_SONNERIE)
         AppelActivity.fermer()
@@ -91,7 +103,7 @@ class Appel : Service() {
                     Son.prendre(c)
                     lancer(c)
                 } else {
-                    Ecran.arreter(c, false)
+                    Ecran.arreter(false)
                     c.stopService(Intent(c, Appel::class.java))
                     Son.rendre(c)
                 }
@@ -99,12 +111,14 @@ class Appel : Service() {
         }
 
         /** À rappeler quand le micro ou la caméra vient d'être autorisé : le service doit l'annoncer. */
-        fun lancer(c: Context) {
-            if (!Etat.enAppel) return
-            try {
-                c.startForegroundService(Intent(c, Appel::class.java))
+        fun lancer(c: Context): Boolean {
+            if (!Etat.enAppel) return false
+            return try {
+                c.startForegroundService(Intent(c, Appel::class.java)) != null
             } catch (_: IllegalStateException) {
-                // L'appli n'est plus à l'écran : l'appel vit tant qu'Android ne l'arrête pas.
+                false // L'appli n'est plus à l'écran : l'appel vit tant qu'Android ne l'arrête pas.
+            } catch (_: SecurityException) {
+                false
             }
         }
     }
@@ -137,7 +151,7 @@ class Appel : Service() {
             val seul = genre and ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION.inv()
             // Partage refusé : il s'annule, l'appel continue.
             val reste = admis || runCatching { ServiceCompat.startForeground(this, Avis.N_APPEL, n, seul) }.isSuccess
-            Ecran.pret(this, admis)
+            Ecran.pret(admis)
             if (!reste) stopSelf()
         } else if (!admis) stopSelf()
         if (eveil == null) {
@@ -148,7 +162,7 @@ class Appel : Service() {
 
     override fun onConfigurationChanged(c: android.content.res.Configuration) {
         super.onConfigurationChanged(c)
-        Ecran.tourner(this)
+        Ecran.tourner()
     }
 
     override fun onTaskRemoved(i: Intent?) = Natif.dire("raccrocher", "oui" to true)

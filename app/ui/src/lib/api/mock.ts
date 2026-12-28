@@ -81,6 +81,7 @@ export class MockBackend implements Backend {
     udpPort: 0,
     mailboxSeconds: 0,
     parallelDownloads: 4,
+    voiceFirst: true,
     offlineFileMaxMb: 1024,
     restInBackground: true,
     animations: true,
@@ -457,6 +458,23 @@ export class MockBackend implements Backend {
   }
   async cancelJoin(): Promise<void> {
     this.setLink(null);
+  }
+  async checkBackup(a: { path: string; backupPassword: string }): Promise<T.BackupCheck> {
+    await wait(900);
+    if (a.backupPassword === "faux") fail("wrong_password");
+    return { mine: true, username: this.me.username, friends: 12, servers: 3, messages: 0, newFriends: 1, newServers: 0 };
+  }
+  private kept: T.StorageUse[] | null = null;
+  async getStorage(): Promise<T.StorageUse[]> {
+    this.kept ??= [...this.dms.slice(0, 3).map((d) => d.id), ...this.servers.slice(0, 1).flatMap((s) => s.channels.filter((c) => c.kind === "text").slice(0, 2).map((c) => c.id)), ""].map((channelId, i) => ({ channelId, files: 40 - i * 5, bytes: 1.6e9 / (i * 2 + 1), freeFiles: channelId ? 30 - i * 5 : 0, freeBytes: channelId ? 1.2e9 / (i * 2 + 1) : 0 }));
+    return structuredClone(this.kept);
+  }
+  async freeStorage(a: { channelId: T.Id }): Promise<number> {
+    const u = this.kept?.find((x) => x.channelId === a.channelId);
+    if (!u) return 0;
+    const n = u.freeBytes;
+    Object.assign(u, { files: u.files - u.freeFiles, bytes: u.bytes - n, freeFiles: 0, freeBytes: 0 });
+    return n;
   }
   async importBackup(a: { path: string; backupPassword: string; newPassword: string }): Promise<T.Me> {
     await wait(1100);
@@ -1386,7 +1404,7 @@ export class MockBackend implements Backend {
   private sameEmoji(x: T.EmojiRef, y: T.EmojiRef) {
     return x.customId ? x.customId === y.customId : x.unicode === y.unicode;
   }
-  async addReaction(a: { channelId: T.Id; messageId: T.Id; emoji: T.EmojiRef }): Promise<void> {
+  async addReaction(a: { channelId: T.Id; messageId: T.Id; emoji: T.EmojiRef; burst?: boolean }): Promise<void> {
     const m = this.findMessage(a.channelId, a.messageId);
     const r = m.reactions.find((x) => this.sameEmoji(x.emoji, a.emoji));
     if (r) {
@@ -1394,7 +1412,8 @@ export class MockBackend implements Backend {
       r.me = true;
       r.count++;
       r.userIds.push(ME_ID);
-    } else m.reactions.push({ emoji: a.emoji, count: 1, me: true, userIds: [ME_ID] });
+      if (a.burst) r.superIds.push(ME_ID);
+    } else m.reactions.push({ emoji: a.emoji, count: 1, me: true, userIds: [ME_ID], superIds: a.burst ? [ME_ID] : [] });
     this.emitMessage(m);
   }
   async removeReaction(a: { channelId: T.Id; messageId: T.Id; emoji: T.EmojiRef }): Promise<void> {
@@ -1404,6 +1423,7 @@ export class MockBackend implements Backend {
     r.me = false;
     r.count--;
     r.userIds = r.userIds.filter((u) => u !== ME_ID);
+    r.superIds = r.superIds.filter((u) => u !== ME_ID);
     if (r.count <= 0) m.reactions = m.reactions.filter((x) => x !== r);
     this.emitMessage(m);
   }
@@ -2030,6 +2050,10 @@ export class MockBackend implements Backend {
   async overlayAvatar(_: { url: string }): Promise<void> {}
   async idleMs(): Promise<number> {
     return 0;
+  }
+  private icon = "bleu";
+  async appIcon(a: { name?: string }): Promise<string> {
+    return (this.icon = a.name ?? this.icon);
   }
   async copyText(a: { text: string; guard: boolean }): Promise<void> {
     await navigator.clipboard.writeText(a.text);

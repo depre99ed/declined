@@ -521,7 +521,7 @@ impl State {
             self.requeue(&u);
         }
         for (id, at) in self.store.list_records::<i64>("envelope").unwrap_or_default() {
-            if at < now_ms() - 20 * DAY_S as i64 * 1000 {
+            if at.abs() < now_ms() - 20 * DAY_S as i64 * 1000 {
                 let _ = self.store.delete_record("envelope", &id);
             }
         }

@@ -112,6 +112,20 @@
   :global([data-mobile]) .picker .grid {
     padding: 0 8px calc(8px + var(--safe-b));
   }
+  :global([data-mobile]) .picker .sh {
+    height: 40px;
+  }
+  :global([data-mobile]) .picker .add {
+    height: 40px;
+    padding: 0 8px;
+    font-size: var(--fs-14);
+  }
+  :global([data-mobile]) .picker .cells {
+    grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+  }
+  :global([data-mobile]) .picker .cell {
+    width: 100%;
+  }
   .picker {
     width: 432px;
     height: 444px;

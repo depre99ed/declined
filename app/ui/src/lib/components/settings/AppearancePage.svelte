@@ -10,6 +10,7 @@
   import ThemeCreator from "./ThemeCreator.svelte";
   import Toggle from "../ui/Toggle.svelte";
   import Row from "./Row.svelte";
+  import AppIconPicker from "./AppIconPicker.svelte";
   const themes = [
     { id: "dark" as const, label: "Sombre", color: "#313338" },
     { id: "black" as const, label: "Noir", color: "#000000" },
@@ -36,6 +37,8 @@
   </div>
   <ThemeCreator />
 </Section>
+
+<Section id="icone" title="Icône de l'appli" text={isPhone ? "Celle de ton écran d'accueil." : "Celle de la barre des tâches et de la zone près de l'horloge. Un raccourci ou une appli épinglée gardent l'icône bleue."}><AppIconPicker /></Section>
 
 <Section id="pseudos" title="Styles des pseudos">
   <Row label="Ne pas voir les styles des autres" text="Leurs noms s'affichent simplement, sans police ni effet. Les tiens ne changent pas. Ton style à toi se choisit dans « Modifier le profil ».">

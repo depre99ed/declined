@@ -837,19 +837,7 @@ impl App {
                 let new: String = get(&a, "newPassword")?;
                 Self::check_password(&new)?;
                 self.paths.check(Path::new(&path))?;
-                let raw = crate::disk::read(Path::new(&path)).map_err(|_| Fail::from("Fichier illisible."))?;
-                let plain = tokio::task::spawn_blocking(move || backup::import(&raw, &bp)).await.map_err(|e| Fail(e.to_string()))?.map_err(|_| Fail::from("wrong_password"))?;
-                let (mut b, rest): (Backup, &[u8]) = postcard::take_from_bytes(&plain).map_err(|_| Fail::from("Ce fichier de secours vient d'une version trop différente."))?;
-                // À la suite depuis la 1.0.4 : absents d'un fichier plus ancien.
-                let (cues, rest): (Vec<(String, String, Vec<u8>)>, &[u8]) = postcard::take_from_bytes(rest).unwrap_or((Vec::new(), &[]));
-                // Puis, depuis la 1.0.5, mes sons et le style de mon profil.
-                let (mine, rest): (Personal, &[u8]) = postcard::take_from_bytes(rest).unwrap_or((Personal::default(), &[]));
-                // Puis, depuis la 1.0.6, les capsules : le compte principal, puis chaque identité.
-                let (capsules, rest): (Vec<Vec<CapsuleBackup>>, &[u8]) = postcard::take_from_bytes(rest).unwrap_or((Vec::new(), &[]));
-                // Puis mes autocollants.
-                let (stickers, rest): (Vec<(String, crate::engine::stickers::MySticker)>, &[u8]) = postcard::take_from_bytes(rest).unwrap_or((Vec::new(), &[]));
-                // Puis, depuis la 1.1.0, la racine du compte, s'il a (ou a eu) plusieurs appareils.
-                let account: Option<AccountBackup> = postcard::from_bytes(rest).unwrap_or_default();
+                let Opened { backup: mut b, cues, mine, capsules, stickers, account } = open_backup(path, bp).await?;
                 let personas = std::mem::take(&mut b.personas);
                 self.create(new, Origin::Backup(Box::new(b))).await?;
                 self.restore_personas(personas).await?;
@@ -1064,6 +1052,44 @@ impl App {
                 e.leave_account().await?;
                 return DONE;
             }
+            // Lu en mémoire puis oublié : rien n'est écrit, et ce compte ne change pas.
+            "checkBackup" => {
+                let (path, pw): (String, String) = (get(&a, "path")?, get(&a, "backupPassword")?);
+                self.paths.check(Path::new(&path))?;
+                let o = open_backup(path, pw).await?;
+                let st = e.st.lock().await;
+                let friends = |rel: Relationship| rel == Relationship::Friend;
+                let mine = o.backup.identity == st.identity.to_secret_bytes().expose().to_vec();
+                let kept: std::collections::HashSet<&String> = o.backup.contacts.iter().map(|(u, _)| u).collect();
+                let servers: std::collections::HashSet<&String> = o.backup.spaces.iter().map(|(s, ..)| s).collect();
+                return Ok(json!({
+                    "mine": mine,
+                    "username": o.backup.profile.username,
+                    "friends": o.backup.contacts.iter().filter(|(_, c)| friends(c.rel)).count(),
+                    "servers": servers.len(),
+                    "messages": o.backup.messages.len(),
+                    // Ajoutés depuis : absents du fichier.
+                    "newFriends": if mine { st.contacts.iter().filter(|(u, c)| friends(c.rec.rel) && !kept.contains(u)).count() } else { 0 },
+                    "newServers": if mine { st.spaces.keys().filter(|s| !servers.contains(s)).count() } else { 0 },
+                }));
+            }
+            "getStorage" => {
+                let mut all: std::collections::BTreeMap<String, StorageUse> = Default::default();
+                for e in self.engines() {
+                    e.st.lock().await.storage(&mut all);
+                }
+                let mut list: Vec<StorageUse> = all.into_values().collect();
+                list.sort_by_key(|u| std::cmp::Reverse(u.bytes));
+                return ok(list);
+            }
+            "freeStorage" => {
+                let chan: String = get(&a, "channelId")?;
+                let mut freed = 0;
+                for e in self.engines() {
+                    freed += e.st.lock().await.free_storage(&chan);
+                }
+                return ok(freed);
+            }
             "exportBackup" => {
                 if !e.st.lock().await.is_main() {
                     return Err("Le fichier de secours se crée sur ton appareil principal : lui seul a la clé qui autorise les autres.".into());
@@ -1243,16 +1269,13 @@ impl App {
             }
             "downloadAttachment" => {
                 let id: String = get(&a, "attachmentId")?;
-                e.st.lock().await.wanted_files.insert(id.clone());
-                let me = e.clone();
-                e.spawn(async move {
-                    let _ = me.download(&id).await;
-                });
+                e.backoff.lock().unwrap().remove(&format!("file:{id}"));
+                e.st.lock().await.choose_file(&id, true); // lancé dès qu'une place est libre
                 return DONE;
             }
             "cancelTransfer" => {
                 let id: String = get(&a, "attachmentId")?;
-                e.st.lock().await.wanted_files.remove(&id);
+                e.st.lock().await.choose_file(&id, false);
                 let _ = e.cancel.send(id);
                 return DONE;
             }
@@ -2218,7 +2241,9 @@ impl App {
                     "pinMessage" => MsgOpKind::Pin { msg },
                     _ => MsgOpKind::Unpin { msg },
                 };
-                st.publish(&chan, kind)?;
+                let burst = method == "addReaction" && get::<Option<bool>>(a, "burst")?.unwrap_or(false);
+                let extra = declined_proto::extra::PostExtra { tags: if burst { vec![crate::channel_log::SUPER] } else { Vec::new() }, ..Default::default() };
+                st.publish_with(&chan, kind, extra, |_, _| Ok(()))?;
                 DONE
             }
             "listPins" => {
@@ -2412,6 +2437,37 @@ fn set_private(v: &mut Vec<crate::server_state::WireOverwrite>, sid: &str, me: &
         e.deny &= !view;
     }
     v.retain(|o| o.allow != 0 || o.deny != 0);
+}
+
+/// Contenu d'un fichier de secours, déchiffré.
+struct Opened {
+    backup: Backup,
+    cues: Vec<(String, String, Vec<u8>)>,
+    mine: Personal,
+    capsules: Vec<Vec<CapsuleBackup>>,
+    stickers: Vec<(String, crate::engine::stickers::MySticker)>,
+    account: Option<AccountBackup>,
+}
+
+async fn open_backup(path: String, password: String) -> Res<Opened> {
+    tokio::task::spawn_blocking(move || {
+        let raw = crate::disk::read(Path::new(&path)).map_err(|_| Fail::from("Fichier illisible."))?;
+        let plain = backup::import(&raw, &password).map_err(|_| Fail::from("wrong_password"))?;
+        let (backup, rest): (Backup, &[u8]) = postcard::take_from_bytes(&plain).map_err(|_| Fail::from("Ce fichier de secours vient d'une version trop différente."))?;
+        // À la suite depuis la 1.0.4 : absents d'un fichier plus ancien.
+        let (cues, rest) = postcard::take_from_bytes(rest).unwrap_or((Vec::new(), &[]));
+        // Puis, depuis la 1.0.5, mes sons et le style de mon profil.
+        let (mine, rest) = postcard::take_from_bytes(rest).unwrap_or((Personal::default(), &[]));
+        // Puis, depuis la 1.0.6, les capsules : le compte principal, puis chaque identité.
+        let (capsules, rest) = postcard::take_from_bytes(rest).unwrap_or((Vec::new(), &[]));
+        // Puis mes autocollants.
+        let (stickers, rest) = postcard::take_from_bytes(rest).unwrap_or((Vec::new(), &[]));
+        // Puis, depuis la 1.1.0, la racine du compte, s'il a (ou a eu) plusieurs appareils.
+        let account = postcard::from_bytes(rest).unwrap_or_default();
+        Ok(Opened { backup, cues, mine, capsules, stickers, account })
+    })
+    .await
+    .map_err(|e| Fail(e.to_string()))?
 }
 
 /// Contenu d'un petit fichier son choisi dans l'appli.

@@ -312,11 +312,11 @@
 
 {#if ctx.reactPicker}
   {@const target = messages.find((m) => m.id === ctx.reactPicker?.messageId)}
-  <Popout anchor={ctx.reactPicker?.anchor} side="left" align="start" label="Ajouter une réaction" onclose={() => ((ctx.reactPicker = null), (ctx.pinnedHover = null))}>
+  <Popout anchor={ctx.reactPicker?.anchor} side="left" align="start" label={ctx.reactPicker?.burst ? "Super réaction" : "Ajouter une réaction"} onclose={() => ((ctx.reactPicker = null), (ctx.pinnedHover = null))}>
     <EmojiPicker
       serverId={ctx.serverId}
       onpick={(e, keep) => {
-        if (target) core.toggleReaction(target, e);
+        if (target) core.toggleReaction(target, e, ctx.reactPicker?.burst);
         if (!keep) {
           ctx.reactPicker = null;
           ctx.pinnedHover = null;

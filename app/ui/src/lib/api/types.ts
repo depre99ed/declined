@@ -451,7 +451,30 @@ export interface Attachment {
   state: "available" | "downloading" | "uploading" | "waiting_peer" | "failed";
   progress: number; // 0..1
   preview?: BlobRef; // vignette ou fichier lisible directement
+  paused?: boolean; // téléchargement annulé : ne reprend que sur demande
   voice?: VoiceInfo; // message vocal
+}
+
+/** Place prise par les fichiers d'une conversation (`channelId` vide : non nommées, dont les cachées). */
+export interface StorageUse {
+  channelId: Id;
+  files: number;
+  bytes: number;
+  /** Reçus : effaçables d'ici, et redemandables tant que quelqu'un les a. */
+  freeFiles: number;
+  freeBytes: number;
+}
+
+export interface BackupCheck {
+  /** C'est bien le compte ouvert ici. */
+  mine: boolean;
+  username: string;
+  friends: number;
+  servers: number;
+  messages: number;
+  /** Ajoutés depuis sa création : absents du fichier. */
+  newFriends: number;
+  newServers: number;
 }
 
 export interface VoiceInfo {
@@ -473,6 +496,7 @@ export interface Reaction {
   count: number;
   me: boolean;
   userIds: Id[];
+  superIds: Id[]; // parmi elles, les super réactions
 }
 
 export interface ReplyRef {
@@ -716,6 +740,7 @@ export interface Settings {
   udpPort: number;
   mailboxSeconds: number;
   parallelDownloads: number;
+  voiceFirst: boolean; // pendant un appel qui souffre, les fichiers ralentissent
   offlineFileMaxMb: number;
   restInBackground: boolean;
   animations: boolean;

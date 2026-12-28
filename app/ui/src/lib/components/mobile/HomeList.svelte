@@ -13,6 +13,7 @@
   import DmRow from "./DmRow.svelte";
   import NewMessage from "./NewMessage.svelte";
   import VoiceNow from "./VoiceNow.svelte";
+  import Elsewhere from "../call/Elsewhere.svelte";
 
   const route = $derived(nav.route);
   // Notifications refusées : des messages et des appels se perdraient en silence.
@@ -48,6 +49,7 @@
   <button type="button" class="t sq plus" aria-label="Nouveau message" onclick={() => ui.openModal(NewMessage, {})}><Plus size={20} /></button>
 </div>
 <div class="list scroll">
+  <Elsewhere />
   <VoiceNow />
   {#if deaf && core.settings?.closeToTray}
     <div class="hid"><BellOff size={16} /><span class="ellipsis">Notifications coupées</span><button type="button" onclick={() => void core.backend.phoneAsk({ what: "notifications" }).then((ok) => (deaf = !ok))}>Autoriser</button></div>

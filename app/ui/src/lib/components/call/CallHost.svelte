@@ -108,6 +108,7 @@
   $effect(() => {
     const root = document.documentElement.style;
     if (core.call) root.setProperty("--userpanel-h", "159px");
+    else if (call.elsewhere) root.setProperty("--userpanel-h", "109px");
     else root.removeProperty("--userpanel-h");
   });
 

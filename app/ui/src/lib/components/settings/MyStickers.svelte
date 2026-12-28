@@ -58,7 +58,7 @@
     {/each}
   </ul>
 {:else}
-  <p class="none">Aucun autocollant pour l'instant. Ajoute une image PNG, WebP, GIF ou APNG : tu pourras l'envoyer dans n'importe quelle conversation.</p>
+  <p class="none">Aucun autocollant pour l'instant. Ajoute une photo ou une image (JPEG, PNG, WebP, GIF, APNG) : tu pourras l'envoyer dans n'importe quelle conversation.</p>
 {/if}
 
 <style>

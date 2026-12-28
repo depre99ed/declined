@@ -7,6 +7,7 @@
     <color name="accent">#3B6EF5</color>
     <color name="logo">#5B8DEF</color>
     <color name="logo_fond">#0B0C0E</color>
+    <color name="papier_clair">#F2F3F5</color>
     <color name="danger">#DA373C</color>
     <color name="ok">#248046</color>
 </resources>

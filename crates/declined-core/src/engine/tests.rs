@@ -1287,3 +1287,296 @@ async fn ghost_mode_always_turns_off() {
     a.app.dispatch("unlock", json!({ "password": PW })).await.unwrap();
     assert_eq!(a.call("getSettings", json!({})).await["ghostMode"], false);
 }
+
+/// Un défaut dans le traitement d'un message : jamais « distribué » à tort. Passager, il arrive au nouvel essai. S'il
+/// se répète, on y renonce sans bloquer la suite, et la personne qui le reçoit l'apprend.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_that_breaks_its_reader_is_never_acknowledged() {
+    let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
+    let dm = befriend(&a, &b).await;
+    a.say(&dm, "un").await;
+    until("reçu", || async { b.texts(&dm).await == ["un"] }).await;
+    let e = b.app.engine().unwrap();
+    for p in [&a, &b] {
+        p.call("updateSettings", json!({ "patch": { "decoyEnabled": false, "sendTyping": false } })).await;
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await; // plus rien d'autre en route
+    e.st.lock().await.trip = 1;
+    let two = a.say(&dm, "deux").await;
+    until("relu", || async { b.texts(&dm).await == ["un", "deux"] }).await;
+    until("distribué pour de vrai", || async { a.messages(&dm).await.iter().any(|m| m["id"] == two.as_str() && m["delivery"] == "delivered") }).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_that_always_breaks_is_given_up_honestly() {
+    let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
+    let dm = befriend(&a, &b).await;
+    a.say(&dm, "un").await;
+    until("reçu", || async { b.texts(&dm).await == ["un"] }).await;
+    for p in [&a, &b] {
+        p.call("updateSettings", json!({ "patch": { "decoyEnabled": false, "sendTyping": false } })).await;
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let e = b.app.engine().unwrap();
+    e.st.lock().await.trip = 3;
+    let bad = a.say(&dm, "maudit").await;
+    until("dit à la personne", || async { b.saw(|e| e["type"] == "toast" && e["text"].as_str().is_some_and(|t| t.contains("n'a pas pu être lu"))) }).await;
+    a.say(&dm, "après").await;
+    until("la suite passe", || async { b.texts(&dm).await.contains(&"après".to_string()) }).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!b.texts(&dm).await.contains(&"maudit".to_string()));
+    let m = a.messages(&dm).await;
+    assert_ne!(m.iter().find(|m| m["id"] == bad.as_str()).unwrap()["delivery"], "delivered", "accusé alors que rien n'est arrivé");
+}
+
+/// Une coupure de courant pendant un dépôt ne le fait pas jeter ; seulement s'il arrête l'appli à chaque fois.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deposit_survives_a_power_cut() {
+    let a = Pc::new("alice").await;
+    let e = a.app.engine().unwrap();
+    let st = e.st.lock().await;
+    let tries: Vec<bool> = (0..4).map(|_| st.gives_up("aa").unwrap()).collect();
+    assert_eq!(tries, [false, false, false, true]);
+    assert!(!st.gives_up("bb").unwrap(), "un autre dépôt repart de zéro");
+}
+
+/// Annulé, un téléchargement le reste après un redémarrage, et se reprend à la demande.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_download_stays_cancelled_after_a_restart() {
+    let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
+    let dm = befriend(&a, &b).await;
+    b.call("updateSettings", json!({ "patch": { "autoDownloadMaxMb": 0 } })).await;
+    let f = a.dir.path().join("note.bin");
+    std::fs::write(&f, vec![7u8; 300_000]).unwrap();
+    a.call("sendMessage", json!({ "channelId": dm, "content": "", "filePaths": [f.to_str().unwrap()] })).await;
+    until("annoncé", || async { b.messages(&dm).await.len() == 1 }).await;
+    let file = || async { b.messages(&dm).await[0]["attachments"][0].clone() };
+    let id = file().await["id"].clone();
+    b.call("cancelTransfer", json!({ "attachmentId": id })).await;
+    b.call("updateSettings", json!({ "patch": { "autoDownloadMaxMb": 25 } })).await;
+    b.call("lock", json!({})).await;
+    b.call("unlock", json!({ "password": PW })).await;
+    until("revenu", || async { b.user(&a.id).await["status"] == "online" }).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let now = file().await;
+    assert_eq!((now["state"].as_str(), now["paused"].as_bool()), (Some("waiting_peer"), Some(true)));
+    b.call("downloadAttachment", json!({ "attachmentId": id })).await;
+    until("repris", || async { file().await["state"] == "available" }).await;
+    assert_eq!(file().await["paused"], false);
+}
+
+/// Ma copie a disparu du disque : elle ne passe plus pour disponible, et une autre personne peut me la rendre. Un disque
+/// qui refuse d'écrire ne se fait pas passer pour un ami absent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_file_is_told_and_comes_back_from_a_friend() {
+    let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
+    let dm = befriend(&a, &b).await;
+    let data: Vec<u8> = (0..1_500_000u32).map(|i| (i % 251) as u8).collect();
+    let f = a.dir.path().join("note.bin");
+    std::fs::write(&f, &data).unwrap();
+    a.call("sendMessage", json!({ "channelId": dm, "content": "", "filePaths": [f.to_str().unwrap()] })).await;
+    until("reçu", || async { b.messages(&dm).await.first().is_some_and(|m| m["attachments"][0]["state"] == "available") }).await;
+    let file = || async { a.messages(&dm).await[0]["attachments"][0].clone() };
+    let id = file().await["id"].as_str().unwrap().to_string();
+    let e = a.app.engine().unwrap();
+    let blob = crate::store::blob_path(&e.dir, &id);
+    std::fs::remove_file(&blob).unwrap();
+    let (e2, path) = (e.clone(), format!("f/{id}"));
+    let read = move || { let (e, p) = (e2.clone(), path.clone()); tokio::task::spawn_blocking(move || e.read_blob(&p, None).map(|b| b.data).ok()) };
+    assert!(read().await.unwrap().is_none());
+    assert_eq!(file().await["state"], "failed", "il passait encore pour disponible");
+    // Mon disque refuse : c'est dit comme tel.
+    std::fs::create_dir(&blob).unwrap();
+    assert_eq!(e.download(&id).await.unwrap_err().0, super::state::DISK);
+    assert_eq!(file().await["state"], "failed");
+    std::fs::remove_dir(&blob).unwrap();
+    a.call("downloadAttachment", json!({ "attachmentId": id })).await;
+    until("rendu par bob", || async { file().await["state"] == "available" }).await;
+    assert_eq!(read().await.unwrap().unwrap(), data);
+}
+
+/// Supprimé pendant son téléchargement, un fichier ne revient pas, ni sa trace sur le disque.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_deleted_while_downloading_leaves_nothing() {
+    let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
+    let dm = befriend(&a, &b).await;
+    b.call("updateSettings", json!({ "patch": { "autoDownloadMaxMb": 0 } })).await;
+    let f = a.dir.path().join("gros.bin");
+    std::fs::write(&f, vec![7u8; 200 << 20]).unwrap();
+    a.call("sendMessage", json!({ "channelId": dm, "content": "", "filePaths": [f.to_str().unwrap()] })).await;
+    until("annoncé", || async { b.messages(&dm).await.len() == 1 }).await;
+    let m = b.messages(&dm).await[0].clone();
+    let id = m["attachments"][0]["id"].as_str().unwrap().to_string();
+    b.call("downloadAttachment", json!({ "attachmentId": id })).await;
+    until("commencé", || async { b.messages(&dm).await[0]["attachments"][0]["progress"].as_f64().is_some_and(|p| p > 0.05) }).await;
+    let e = b.app.engine().unwrap();
+    e.st.lock().await.forget_file(&id);
+    until("arrêté", || async { !e.downloading.lock().unwrap().contains(&id) }).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(e.st.lock().await.file(&id).is_none(), "le fichier est revenu");
+    assert!(!crate::store::blob_path(&e.dir, &id).exists(), "ses octets sont restés");
+}
+
+/// Le plafond de téléchargements tient même quand tout arrive d'un coup.
+#[tokio::test(flavor = "multi_thread")]
+async fn downloads_never_exceed_their_limit() {
+    let a = Pc::new("alice").await;
+    let e = a.app.engine().unwrap();
+    let hold = e.st.lock().await; // aucun ne peut avancer
+    e.fetch_files((0..10).map(|i| format!("{i:032x}")).collect(), 3);
+    assert_eq!(e.downloading.lock().unwrap().len(), 3);
+    drop(hold);
+    until("places rendues", || async { e.downloading.lock().unwrap().is_empty() }).await;
+}
+
+/// Un dépôt refusé, représenté par le relais après une coupure, n'est toujours pas accusé.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_deposit_is_never_acknowledged_later() {
+    let r = relay().await;
+    let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
+    a.call("addRelay", json!({ "ticket": r.ticket(), "label": "HomeLab" })).await;
+    let dm = befriend(&a, &b).await;
+    until("bob connaît la boîte d'alice", || async { b.app.engine().unwrap().st.lock().await.contacts[&a.id].rec.mailbox.is_some() }).await;
+    let ea = a.app.engine().unwrap();
+    ea.check_mailbox().await.unwrap();
+    a.call("lock", json!({})).await;
+    let m = b.say(&dm, "maudit").await;
+    until("déposé", || async { b.messages(&dm).await.iter().any(|x| x["id"] == m.as_str() && x["delivery"] == "sent") }).await;
+    let envelope = b.app.engine().unwrap().st.lock().await.outbox.values().flatten().find_map(|i| i.deposited.map(|d| d.0)).unwrap();
+    b.call("lock", json!({})).await;
+    a.call("unlock", json!({ "password": PW })).await;
+    // Comme si ce dépôt avait déjà été lu et refusé, juste avant une coupure.
+    let e = a.app.engine().unwrap();
+    e.st.lock().await.store.put_record("envelope", &hex::encode(envelope), &-super::state::now_ms()).unwrap();
+    let _ = e.check_mailbox().await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let acks = e.st.lock().await.outbox.values().flatten().filter(|i| i.durable).count();
+    assert_eq!(acks, 0, "un accusé est parti pour un dépôt refusé");
+}
+
+/// Abîmé au milieu : les bords se lisent, le fichier n'est pas bon pour autant.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_damaged_in_the_middle_is_not_called_good() {
+    let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
+    let dm = befriend(&a, &b).await;
+    let data: Vec<u8> = (0..3_500_000u32).map(|i| (i % 251) as u8).collect();
+    let f = a.dir.path().join("note.bin");
+    std::fs::write(&f, &data).unwrap();
+    a.call("sendMessage", json!({ "channelId": dm, "content": "", "filePaths": [f.to_str().unwrap()] })).await;
+    until("reçu", || async { b.messages(&dm).await.first().is_some_and(|m| m["attachments"][0]["state"] == "available") }).await;
+    let file = || async { a.messages(&dm).await[0]["attachments"][0].clone() };
+    let id = file().await["id"].as_str().unwrap().to_string();
+    let e = a.app.engine().unwrap();
+    let blob = crate::store::blob_path(&e.dir, &id);
+    let mut raw = std::fs::read(&blob).unwrap();
+    let mid = raw.len() / 2;
+    raw[mid] ^= 1;
+    std::fs::write(&blob, raw).unwrap();
+    let to = a.dir.path().join("copie.bin");
+    assert!(e.save_as(&id, to.to_str().unwrap()).await.is_err());
+    assert_eq!(file().await["state"], "failed");
+    b.call("lock", json!({})).await; // plus personne pour le rendre
+    assert!(e.download(&id).await.is_err(), "les bords ne suffisent pas");
+    assert_eq!(file().await["state"], "waiting_peer");
+    b.call("unlock", json!({ "password": PW })).await;
+    until("bob revenu", || async { a.user(&b.id).await["status"] == "online" }).await;
+    a.call("downloadAttachment", json!({ "attachmentId": id })).await;
+    until("rendu", || async { file().await["state"] == "available" }).await;
+    let (e2, p) = (e.clone(), format!("f/{id}"));
+    assert_eq!(tokio::task::spawn_blocking(move || e2.read_blob(&p, None).map(|b| b.data).unwrap_or_default()).await.unwrap(), data);
+}
+
+/// Des clics ne dépassent pas la limite non plus, et passent avant le reste ; une annulation immédiate est entendue.
+#[tokio::test(flavor = "multi_thread")]
+async fn clicked_downloads_wait_their_turn_and_come_first() {
+    let a = Pc::new("alice").await;
+    let e = a.app.engine().unwrap();
+    let ids: Vec<String> = (0..6).map(|i| format!("{i:032x}")).collect();
+    let mut st = e.st.lock().await;
+    ids.iter().for_each(|i| drop(st.wanted_files.insert(i.clone())));
+    st.choose_file(&ids[4], true);
+    st.choose_file(&ids[2], true);
+    let next = st.next_files();
+    assert_eq!((&next[..2], next.len()), (&[ids[4].clone(), ids[2].clone()][..], 6));
+    e.fetch_files(next, 2);
+    let mut on: Vec<String> = e.downloading.lock().unwrap().iter().cloned().collect();
+    on.sort();
+    assert_eq!(on, [ids[2].clone(), ids[4].clone()]);
+    let _ = e.cancel.send(ids[4].clone());
+    st.choose_file(&ids[4], false);
+    assert!(!st.next_files().contains(&ids[4]));
+    drop(st);
+}
+
+/// Vérifier un fichier de secours dit ce qu'il contient et ce qui lui manque, sans rien changer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_can_be_checked_without_restoring_it() {
+    let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
+    let f = a.dir.path().join("secours.declined");
+    let path = f.to_str().unwrap();
+    a.call("exportBackup", json!({ "path": path, "backupPassword": "mot de secours 12", "includeMessages": false })).await;
+    let check = |p: &'static str, who: Arc<App>| { let path = path.to_string(); async move { who.dispatch("checkBackup", json!({ "path": path, "backupPassword": p })).await.map_err(|e| e.0) } };
+    let r = check("mot de secours 12", a.app.clone()).await.unwrap();
+    assert_eq!((r["mine"].as_bool(), r["username"].as_str(), r["friends"].as_u64(), r["newFriends"].as_u64()), (Some(true), Some("alice"), Some(0), Some(0)));
+    befriend(&a, &b).await;
+    a.call("createServer", json!({ "name": "Nouveau", "template": "custom" })).await;
+    let r = check("mot de secours 12", a.app.clone()).await.unwrap();
+    assert_eq!((r["newFriends"].as_u64(), r["newServers"].as_u64()), (Some(1), Some(1)), "ajoutés depuis");
+    assert_eq!(check("un autre mot 34", a.app.clone()).await.unwrap_err(), "wrong_password");
+    assert_eq!(check("mot de secours 12", b.app.clone()).await.unwrap()["mine"], false);
+    assert_eq!(a.call("getMe", json!({})).await["username"], "alice");
+    std::fs::write(&f, b"pas un fichier de secours").unwrap();
+    assert_eq!(check("mot de secours 12", a.app.clone()).await.unwrap_err(), "wrong_password");
+}
+
+/// Libérer la place : les fichiers reçus partent, le message reste, mes envois aussi, et le fichier se redemande.
+#[tokio::test(flavor = "multi_thread")]
+async fn freeing_space_keeps_messages_and_what_i_sent() {
+    let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
+    let dm = befriend(&a, &b).await;
+    for (who, n) in [(&a, 1_500_000usize), (&b, 700_000)] {
+        let f = who.dir.path().join("envoi.bin");
+        std::fs::write(&f, vec![3u8; n]).unwrap();
+        who.call("sendMessage", json!({ "channelId": dm, "content": "voilà", "filePaths": [f.to_str().unwrap()] })).await;
+    }
+    let states = || async { b.messages(&dm).await.iter().map(|m| m["attachments"][0]["state"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>() };
+    until("arrivés", || async { states().await == ["available", "available"] }).await;
+    let u = b.call("getStorage", json!({})).await[0].clone();
+    assert_eq!((u["channelId"].as_str(), u["files"].as_u64(), u["freeFiles"].as_u64()), (Some(dm.as_str()), Some(2), Some(1)));
+    assert!(u["freeBytes"].as_u64().unwrap() >= 1_500_000 && u["bytes"].as_u64().unwrap() >= 2_200_000);
+    let freed = b.call("freeStorage", json!({ "channelId": dm })).await.as_u64().unwrap();
+    assert_eq!(freed, u["freeBytes"].as_u64().unwrap());
+    let sorted = |mut v: Vec<String>| { v.sort(); v };
+    assert_eq!(sorted(states().await), ["available", "waiting_peer"]);
+    assert_eq!(b.texts(&dm).await, ["voilà", "voilà"]);
+    // Ni tout seul, ni après un redémarrage.
+    b.call("lock", json!({})).await;
+    b.call("unlock", json!({ "password": PW })).await;
+    until("revenu", || async { b.user(&a.id).await["status"] == "online" }).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(sorted(states().await), ["available", "waiting_peer"]);
+    let m = b.messages(&dm).await;
+    let id = m.iter().map(|m| &m["attachments"][0]).find(|x| x["state"] == "waiting_peer").unwrap()["id"].clone();
+    b.call("downloadAttachment", json!({ "attachmentId": id })).await;
+    until("redemandé", || async { states().await == ["available", "available"] }).await;
+}
+
+/// Une super réaction arrive comme telle, se retire, et tient après un redémarrage.
+#[tokio::test(flavor = "multi_thread")]
+async fn super_reactions_travel_and_last() {
+    let (a, b) = (Pc::new("alice").await, Pc::new("bob").await);
+    let dm = befriend(&a, &b).await;
+    let m = a.say(&dm, "gagné !").await;
+    until("reçu", || async { b.messages(&dm).await.len() == 1 }).await;
+    let react = |method: &'static str, burst: bool| { let (dm, m) = (dm.clone(), m.clone()); let b = &b; async move { b.call(method, json!({ "channelId": dm, "messageId": m, "emoji": { "unicode": "🔥", "name": "fire" }, "burst": burst })).await } };
+    let seen = || async { let r = a.messages(&dm).await[0]["reactions"][0].clone(); (r["count"].as_u64(), r["superIds"].as_array().map(|v| v.len())) };
+    react("addReaction", false).await;
+    until("ordinaire", || async { seen().await == (Some(1), Some(0)) }).await;
+    react("addReaction", true).await;
+    until("super", || async { seen().await == (Some(1), Some(1)) }).await;
+    a.call("lock", json!({})).await;
+    a.call("unlock", json!({ "password": PW })).await;
+    assert_eq!(seen().await, (Some(1), Some(1)));
+    react("removeReaction", false).await;
+    until("retirée", || async { a.messages(&dm).await[0]["reactions"].as_array().unwrap().is_empty() }).await;
+}

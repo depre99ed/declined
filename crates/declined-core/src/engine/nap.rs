@@ -136,6 +136,9 @@ impl Engine {
                     net.quiet_nodes(QUIET).into_iter().filter(|n| !refused.contains_key(n) && !busy(n)).collect()
                 };
                 for node in ready {
+                    if !self.resting() {
+                        break;
+                    }
                     if !self.nap(&net, node).await {
                         refused.insert(node, Instant::now());
                     }
@@ -149,7 +152,7 @@ impl Engine {
     }
 
     /// Raccroche avec cet appareil, s'il est d'accord.
-    async fn nap(&self, net: &Net, node: NodeId) -> bool {
+    pub(super) async fn nap(&self, net: &Net, node: NodeId) -> bool {
         let Ok(ask) = encode(&PeerRequest::Noise(ASK.to_vec())) else { return false };
         let Ok(r) = net.request(node, &ask).await else { return false };
         if !matches!(decode(&r), Ok(PeerReply::Later)) {
@@ -158,6 +161,16 @@ impl Engine {
         {
             let mut st = self.st.lock().await;
             let now = now_ms();
+            // L'appli est revenue devant, ou un appel commence, pendant qu'on attendait sa réponse. L'autre me croit
+            // déjà au repos : on refait la liaison tout de suite, au lieu de la fermer pour une demi-heure.
+            if !self.resting() || st.voice.mine.is_some() || !st.voice.ringing.is_empty() {
+                let grace = if self.tor() { 40_000 } else { 15_000 };
+                st.naps.insert(node, Nap { mine: true, seek: now, until: now + grace });
+                drop(st);
+                net.hang_up(&node);
+                self.look.notify_one();
+                return true;
+            }
             st.naps.insert(node, Nap { mine: true, seek: now + MINE, until: now + MINE + 60_000 });
             // Je ne saurai pas quand elle quitte un salon vocal : elle me le redira au retour si elle y est encore.
             if let Some(uid) = st.by_node.get(&node).cloned() {

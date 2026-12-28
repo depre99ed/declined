@@ -14,6 +14,7 @@
   import NoisePopout from "./NoisePopout.svelte";
   import ScreenShareModal from "./ScreenShareModal.svelte";
   import SignalBars from "./SignalBars.svelte";
+  import { explain } from "../../call/diagnose";
 
   const server = $derived(call.server);
   const cut = $derived(core.connection === "offline");
@@ -22,7 +23,8 @@
   const others = $derived(call.participants.filter((s) => !core.isMe(s.userId)));
   const alone = $derived(others.length > 0 && others.every((s) => s.directUnavailable));
   const tone = $derived(cut || alone || link?.quality === "bad" ? "bad" : !call.ready || link?.quality === "medium" ? "mid" : "good");
-  const title = $derived(cut ? "Connexion perdue" : !call.ready ? "Connexion…" : alone ? (link?.peers.some((p) => p.relay) ? "Relais injoignable" : "Liaison directe impossible") : call.alone ? { ringing: "Ça sonne…", declined: "Appel refusé", unanswered: "Sans réponse", left: "Appel en attente" }[call.alone] : link?.stalled ? "Reconnexion…" : tone === "bad" ? "Liaison instable" : call.hasVideo ? "Vidéo connectée" : "Voix connectée");
+  const why = $derived(call.trouble ? explain(call.trouble, call.trouble.ids.map((id) => core.displayName(id, server?.id)).join(", "), !!call.camera || !!call.screen) : null);
+  const title = $derived(cut ? "Connexion perdue" : !call.ready ? "Connexion…" : alone ? (link?.peers.some((p) => p.relay) ? "Relais injoignable" : "Liaison directe impossible") : call.alone ? { ringing: "Ça sonne…", declined: "Appel refusé", unanswered: "Sans réponse", left: "Appel en attente" }[call.alone] : link?.stalled ? "Reconnexion…" : why ? why.short : tone === "bad" ? "Liaison instable" : call.hasVideo ? "Vidéo connectée" : "Voix connectée");
   const bars = $derived(cut || alone || link?.stalled ? 1 : !call.ready ? 2 : tone === "bad" ? 2 : tone === "mid" ? 3 : (link?.ping ?? 0) > 80 ? 4 : 5);
   const detail = $derived(link?.ping == null ? "Détails de la liaison" : `${link.ping} ms${link.loss >= 0.005 ? `, ${Math.round(link.loss * 100)} % de pertes` : ""}`);
   const ns = $derived(core.settings?.noiseSuppression !== "off");

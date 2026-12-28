@@ -7,6 +7,8 @@ import { FrameReorder } from "../../src/lib/call/reorder.ts";
 import { VoiceGate } from "../../src/lib/call/gate.ts";
 import { cameraPreset, candidates, fit, ladder, screenPreset, type VideoPreset } from "../../src/lib/call/codecs.ts";
 
+import { Steady, diagnose, explain } from "../../src/lib/call/diagnose.ts";
+import { Reframer } from "../../src/lib/audio/reframe.ts";
 import { oggOpus } from "../../src/lib/audio/ogg.ts";
 import { VOICE_LATENCY, VoiceShift, type VoiceMode } from "../../src/lib/call/worklets/voice.js";
 
@@ -439,4 +441,46 @@ test("message vocal : fichier Ogg bien formé, même avec de gros paquets", () =
   assert.equal(granule, 129 * 960 + 312);
   assert.equal(found.length, 132);
   packets.forEach((p, i) => assert.deepEqual([...found[i + 2]], [...p]));
+});
+
+test("micro lu sans circuit : trames de 20 ms justes, quels que soient les morceaux et la fréquence", () => {
+  for (const [rate, chunk] of [[48_000, 480], [48_000, 441], [44_100, 441], [16_000, 160]] as const) {
+    const out: number[] = [];
+    const levels: number[] = [];
+    const cut = new Reframer(960, 48_000, 0.5, (pcm, rms) => (assert.equal(pcm.length, 960), out.push(...pcm), levels.push(rms)));
+    for (let i = 0; i < rate; i += chunk) cut.push(Float32Array.from({ length: Math.min(chunk, rate - i) }, (_, k) => Math.sin((2 * Math.PI * 440 * (i + k)) / rate)), rate);
+    assert.ok(out.length >= 47_000 && out.length <= 48_000, `${rate} Hz : ${out.length}`);
+    const wrong = out.slice(100).reduce((m, v, i) => Math.max(m, Math.abs(v - 0.5 * Math.sin((2 * Math.PI * 440 * (i + 100)) / 48_000))), 0);
+    assert.ok(wrong < 0.012, `${rate} Hz : écart ${wrong}`);
+    assert.ok(Math.abs(levels[5] - 0.5 / Math.SQRT2) < 0.02);
+  }
+});
+
+test("pourquoi ça coupe : la bonne personne est désignée, et jamais sans preuve", () => {
+  const ok = { userId: "a", rtt: 40, lossOut: 0, lossIn: 0, direct: true, stalled: false, relay: false, tor: false };
+  const p = (userId: string, o = {}) => ({ ...ok, userId, ...o });
+  assert.equal(diagnose([p("a"), p("b")]), null);
+  assert.equal(diagnose([]), null);
+  assert.equal(diagnose([p("a", { tor: true, rtt: 900 }), p("b", { direct: false, stalled: true })]), null, "déjà dit ailleurs");
+  const me = diagnose([p("a", { lossOut: 0.2 }), p("b", { lossOut: 0.15 })])!;
+  assert.deepEqual([me.who, me.what, me.way], ["me", "choppy", "out"]);
+  assert.match(explain(me, "Ana et Bob", true).text, /Ta connexion sature : ta voix arrive hachée chez tout le monde\. Coupe ta caméra/);
+  const them = diagnose([p("a"), p("b", { lossIn: 0.2 }), p("c")])!;
+  assert.deepEqual([them.who, them.ids, them.way], ["them", ["b"], "in"]);
+  assert.match(explain(them, "Bob", false).text, /La connexion de Bob est instable : sa voix t'arrive hachée\. Ça ne vient pas de chez toi/);
+  const pair = diagnose([p("a", { rtt: 500 })])!;
+  assert.deepEqual([pair.who, pair.what], ["pair", "late"]);
+  assert.doesNotMatch(explain(pair, "Ana", false).text, /chez toi|Ta connexion/, "à deux, on n'accuse personne");
+  assert.equal(diagnose([p("a", { stalled: true }), p("b", { stalled: true })])!.what, "gone");
+});
+
+test("pourquoi ça coupe : ni pour un accroc, ni en clignotant", () => {
+  const s = new Steady();
+  const t = { who: "pair", ids: ["a"], what: "choppy", way: "both" } as const;
+  const at = (now: number, on: boolean) => !!s.see(on ? { ...t, ids: ["a"] } : null, now);
+  assert.deepEqual([1, 2, 3].map((n) => at(n, true)), [false, false, false]);
+  assert.equal(at(4, false), false);
+  assert.deepEqual([5, 6, 7, 8, 9].map((n) => at(n, true)), [false, false, false, false, true]);
+  assert.deepEqual([10, 12, 15].map((n) => at(n, false)), [true, true, true]);
+  assert.equal(at(16, false), false);
 });

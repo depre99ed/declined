@@ -3,7 +3,8 @@
   import { core } from "../../state/core.svelte";
   import { call } from "../../call/call.svelte";
   import { vp } from "../../state/viewport.svelte";
-  import { CloudOff, CircleDot, MicOff, X } from "../../icons";
+  import { explain } from "../../call/diagnose";
+  import { CloudOff, CircleDot, MicOff, WifiOff, X } from "../../icons";
 
   // Gardés le temps de l'appel, même si l'écran d'appel se referme et se rouvre.
   const closed = $derived(call.closedNotices);
@@ -44,6 +45,8 @@
     if (plain.length) out.push({ key: `cut:${plain.join()}`, icon: CloudOff, tone: "warn", text: `Connexion directe impossible avec ${names(plain)}, vous ne vous entendez pas.` });
     if (relayed.length) out.push({ key: `relay:${relayed.join()}`, icon: CloudOff, tone: "warn", text: `Le relais ne répond pas avec ${names(relayed)}, vous ne vous entendez pas. L'appel ne passe pas en direct, pour ne montrer aucune adresse IP.` });
     if (slow.length) out.push({ key: `tor:${slow.join()}`, icon: CloudOff, tone: "warn", text: `La liaison avec ${names(slow)} traverse Tor : la voix arrive avec du retard et peut couper.${why}`, open: canOpen });
+    const t = call.trouble;
+    if (t) out.push({ key: `link:${t.who}:${t.ids.join()}`, icon: WifiOff, tone: "warn", text: explain(t, names(t.ids), !!call.camera || !!call.screen).text });
     if (rec.length) out.push({ key: `rec:${rec.join()}`, icon: CircleDot, tone: "rec", text: `Logiciel d'enregistrement détecté chez ${names(rec)}. L'appel peut être enregistré.` });
     return out.filter((n) => !closed.includes(n.key));
   });

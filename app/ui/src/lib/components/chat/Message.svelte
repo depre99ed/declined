@@ -68,14 +68,14 @@
   function authorMenu(e: MouseEvent) {
     ui.openContextMenu(e, userMenuItems(m.authorId, { serverId: ctx.serverId, onMention: () => ctx.composer?.insert(`<@${m.authorId}> `) }), name, { title: name, image: core.avatarUrl(m.authorId, ctx.serverId), round: true });
   }
-  function openPicker(anchor?: HTMLElement) {
+  function openPicker(anchor?: HTMLElement, burst = false) {
     const a = anchor ?? el;
-    if (a) ctx.reactPicker = { messageId: m.id, anchor: a };
+    if (a) ctx.reactPicker = { messageId: m.id, anchor: a, burst };
   }
   function menu(e: MouseEvent) {
     if ((e.target as Element).closest("a, .mention, img.ce")) return;
     ctx.pinnedHover = m.id;
-    ui.openContextMenu(e, messageMenu(m, ctx, () => openPicker()), "Options du message", null);
+    ui.openContextMenu(e, messageMenu(m, ctx, (burst) => openPicker(undefined, burst)), "Options du message", null);
   }
   function jumpReply() {
     if (m.replyTo && !m.replyTo.deleted) nav.jumpTo(m.channelId, m.replyTo.messageId);

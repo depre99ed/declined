@@ -675,6 +675,18 @@ pub enum MessageKind {
     Pin,
 }
 
+/// Place prise par les fichiers d'une conversation. `channel_id` vide : ce qu'on ne nomme pas (conversations cachées…).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageUse {
+    pub channel_id: Id,
+    pub files: u32,
+    pub bytes: u64,
+    /// Reçus d'autres personnes : effaçables d'ici, et redemandables tant que quelqu'un les a.
+    pub free_files: u32,
+    pub free_bytes: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TransferState {
@@ -702,6 +714,9 @@ pub struct Attachment {
     pub progress: f32,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub preview: Option<BlobRef>,
+    /// Téléchargement annulé par la personne : il ne reprendra que si elle le demande.
+    #[serde(default)]
+    pub paused: bool,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub voice: Option<VoiceInfo>,
 }
@@ -741,6 +756,9 @@ pub struct Reaction {
     pub count: u32,
     pub me: bool,
     pub user_ids: Vec<Id>,
+    /// Parmi elles, les super réactions.
+    #[serde(default)]
+    pub super_ids: Vec<Id>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1085,6 +1103,8 @@ pub struct Settings {
     pub udp_port: u16,
     pub mailbox_seconds: u32,
     pub parallel_downloads: u8,
+    /// Pendant un appel qui souffre, les fichiers ralentissent.
+    pub voice_first: bool,
     pub offline_file_max_mb: u32,
     pub rest_in_background: bool,
     pub animations: bool,
@@ -1179,6 +1199,7 @@ impl Default for Settings {
             udp_port: 0,
             mailbox_seconds: 0,
             parallel_downloads: 4,
+            voice_first: true,
             offline_file_max_mb: 1024,
             rest_in_background: true,
             animations: true,

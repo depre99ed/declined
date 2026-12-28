@@ -366,7 +366,7 @@ impl State {
             reactions: m
                 .reactions
                 .iter()
-                .map(|(e, u)| Reaction { emoji: e.clone(), count: u.len() as u32, me: u.contains(&self.me), user_ids: u.iter().cloned().collect() })
+                .map(|(e, u, big)| Reaction { emoji: e.clone(), count: u.len() as u32, me: u.contains(&self.me), user_ids: u.iter().cloned().collect(), super_ids: big.iter().cloned().collect() })
                 .collect(),
             pinned: m.pinned,
             mentions_me: !mine && (m.mentions.contains(&self.me) || m.mention_everyone),

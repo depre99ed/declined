@@ -53,7 +53,10 @@ fn msg_op_id(scope: &Scope, kind: &MsgOpKind, body: &[u8]) -> String {
 /// La suite d'un message : ce qui est hors bornes ou n'a pas de sens ici n'existe pas, le message
 /// reste lisible.
 fn checked_extra(op: &MsgOp, e: PostExtra) -> PostExtra {
-    let MsgOpKind::Post { attachments, call, once, poll, .. } = &op.kind else { return PostExtra::default() };
+    let MsgOpKind::Post { attachments, call, once, poll, .. } = &op.kind else {
+        let burst = matches!(op.kind, MsgOpKind::React { .. }) && e.tags.contains(&crate::channel_log::SUPER);
+        return PostExtra { tags: if burst { vec![crate::channel_log::SUPER] } else { Vec::new() }, ..Default::default() };
+    };
     let mut e = e.valid();
     let card = attachments.is_empty() && call.is_none() && !once && poll.is_none();
     e.capsule = e.capsule.filter(|c| card && c.opens_at <= op.at.saturating_add(CAPSULE_MAX_MS + DAY_MS));

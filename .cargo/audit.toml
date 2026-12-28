@@ -4,4 +4,5 @@ ignore = [
     "RUSTSEC-2026-0387", # crypto-bigint 0.5 : dans Cargo.lock, jamais compilé dans l'appli ni le relais
     "RUSTSEC-2023-0071", # rsa : amené par Tor (arti), qui ne fait que vérifier des signatures ; aucune clé privée RSA ici
     "RUSTSEC-2026-0459", # SQLite < 3.54 : arti impose cette version. Le cas dangereux est refusé avant l'ouverture (store.rs, check_journal)
+    "RUSTSEC-2026-0724", # zbus 5 : bus D-Bus de Linux, absent des versions Windows, Android et du relais
 ]

@@ -20,8 +20,9 @@ use crate::model::*;
 use crate::server_state::{ServerOpKind, MAX_EMOJIS, MAX_SERVER_STICKERS};
 
 pub const MAX_MY_STICKERS: usize = 60;
+const TOO_HEAVY: &str = "Cette image est trop lourde : 20 Mo au plus.";
 /// Fichier choisi, avant réduction.
-const MAX_SOURCE: u64 = 8 << 20;
+const MAX_SOURCE: u64 = 20 << 20;
 const MAX_SOURCE_SIDE: u32 = 4096;
 const MAX_FRAMES: usize = 200;
 /// Images d'animation décodées en tout (pixels) : au-delà, on ne passe pas des minutes dessus.
@@ -56,8 +57,23 @@ pub fn is_sticker(b: &[u8]) -> bool {
 /// Fichier choisi ou collé, réécrit en autocollant.
 pub fn load(src: Result<PathBuf, Vec<u8>>) -> Res<Vec<u8>> {
     let b = match src {
-        Ok(p) if crate::disk::len(&p)? > MAX_SOURCE => return Err("Cette image est trop lourde : 8 Mo au plus.".into()),
-        Ok(p) => crate::disk::read(&p)?,
+        Ok(p) => {
+            let heavy = crate::disk::len(&p)? > MAX_SOURCE;
+            let b = if heavy {
+                let mut head = Vec::new(); // assez pour reconnaître une animation
+                std::io::Read::read_to_end(&mut std::io::Read::take(crate::disk::open(&p)?, 8 << 10), &mut head)?;
+                head
+            } else {
+                crate::disk::read(&p)?
+            };
+            let fits = !heavy && dimensions(&b).is_some_and(|(w, h)| w <= MAX_SOURCE_SIDE && h <= MAX_SOURCE_SIDE);
+            // Photo HEIC ou immense : le téléphone sait la lire. Pas une animation, dont il ne garderait qu'une image.
+            match if fits || images::is_animated(&b) { None } else { crate::disk::picture(&p, 2 * STICKER_SIDE) } {
+                Some(small) => small,
+                None if heavy => return Err(TOO_HEAVY.into()),
+                None => b,
+            }
+        }
         Err(b) => b,
     };
     clean(&b)
@@ -66,9 +82,9 @@ pub fn load(src: Result<PathBuf, Vec<u8>>) -> Res<Vec<u8>> {
 pub fn clean(b: &[u8]) -> Res<Vec<u8>> {
     let unreadable = || Fail::from("Cette image n'est pas lisible.");
     if b.len() as u64 > MAX_SOURCE {
-        return Err("Cette image est trop lourde : 8 Mo au plus.".into());
+        return Err(TOO_HEAVY.into());
     }
-    let mime = images::mime_of(b).filter(|m| matches!(*m, "image/png" | "image/webp" | "image/gif")).ok_or(Fail::from("Un autocollant est une image PNG, WebP, GIF ou APNG."))?;
+    let mime = images::mime_of(b).filter(|m| matches!(*m, "image/jpeg" | "image/png" | "image/webp" | "image/gif")).ok_or(Fail::from("Un autocollant est une image JPEG, PNG, WebP, GIF ou APNG."))?;
     let (w, h) = dimensions(b).ok_or_else(unreadable)?;
     if w == 0 || h == 0 || w > MAX_SOURCE_SIDE || h > MAX_SOURCE_SIDE {
         return Err("Cette image est trop grande.".into());
@@ -81,8 +97,8 @@ pub fn clean(b: &[u8]) -> Res<Vec<u8>> {
         }
         return shrink_animation(b, mime, w, h);
     }
-    // Image fixe : toujours réencodée.
-    let img = image::load_from_memory(&images::strip(b)?).map_err(|_| unreadable())?;
+    // Image fixe : toujours réencodée, donc sans données cachées. Une photo garde le bon sens.
+    let img = images::decode_oriented(b).map_err(|_| unreadable())?;
     for side in [STICKER_SIDE, 256, 192, 128] {
         let small = if img.width() > side || img.height() > side { img.resize(side, side, FilterType::Lanczos3) } else { img.clone() };
         let mut out = Vec::new();
@@ -288,7 +304,7 @@ impl Engine {
 
     /// Le contenu d'une pièce jointe reçue, réécrit, pour la garder parmi mes autocollants.
     pub async fn sticker_attachment(self: &std::sync::Arc<Self>, id: &str) -> Res<Vec<u8>> {
-        let size = self.st.lock().await.file(id).filter(|r| r.complete()).map(|r| r.size).ok_or(Fail::from("Ce fichier n'est pas encore arrivé."))?;
+        let size = self.st.lock().await.ready(id).map(|r| r.size).ok_or(Fail::from("Ce fichier n'est pas encore arrivé."))?;
         if size > STICKER_SIZE {
             return Err("Cette image est trop lourde pour un autocollant.".into());
         }
@@ -327,8 +343,10 @@ mod tests {
             assert_eq!(dimensions(&out), Some((320, 160)));
         }
         let mut jpeg = Vec::new();
-        DynamicImage::ImageRgb8(image::RgbImage::new(10, 10)).write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg).unwrap();
-        assert!(clean(&jpeg).is_err(), "JPEG refusé");
+        DynamicImage::ImageRgb8(image::RgbImage::new(4000, 3000)).write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg).unwrap();
+        let photo = clean(&jpeg).unwrap();
+        assert!(is_sticker(&photo) && images::mime_of(&photo) == Some("image/png"), "une photo de téléphone convient");
+        assert_eq!(dimensions(&photo), Some((320, 240)));
         assert!(clean(b"MZ pas une image").is_err() && clean(&vec![0; 9 << 20]).is_err());
         assert!(clean(&still(5000, 2, ImageFormat::Png)).is_err(), "côté démesuré");
     }

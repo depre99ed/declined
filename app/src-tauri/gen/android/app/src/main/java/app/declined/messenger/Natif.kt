@@ -43,8 +43,8 @@ object Natif {
             "sonnerie_fin" -> fait { Sonnerie.fin(app, a.optString("salon").ifEmpty { null }) }
             "appel" -> fait { Appel.regler(app, a.getBoolean("oui")) }
             "ecran" -> avecFenetre(a) { Ecran.demander(it, a) }
-            "ecran_regler" -> fait { Ecran.regler(app, a) }
-            "ecran_arreter" -> fait { Ecran.arreter(app, false) }
+            "ecran_regler" -> fait { Ecran.regler(a) }
+            "ecran_arreter" -> fait { Ecran.arreter(false) }
             "sorties" -> Son.sorties(app).toString()
             "sortie" -> if (Son.choisir(app, a.getInt("numero"))) "ok" else "non"
             "telephone" -> Autorisations.etat(app).toString()
@@ -57,6 +57,7 @@ object Natif {
             "installer" -> avecFenetre(a) { MiseAJour.installer(it, a.getString("chemin"), a.getInt("id")) }
             "oublier" -> fait { Oubli.tout(app) }
             "oublier_cle" -> fait { Coffre.oublier(); Avis.effacer(app) }
+            "icone" -> Icones.choisir(app, a.getString("nom"))
             "mourir" -> fait { Oubli.mourir() }
             "eveil" -> fait { Oubli.finir(app) }
             "depuis" -> Etat.depuisAllumage(app)
@@ -75,6 +76,9 @@ object Natif {
 
     @JvmStatic
     fun ouvrir(numero: Int, ecrire: Boolean): Int = Documents.ouvrir(numero, ecrire)
+
+    @JvmStatic
+    fun image(numero: Int, cote: Int): ByteArray? = Documents.image(numero, cote)
 
     @JvmStatic
     fun media(octets: ByteArray) = Page.envoyer(octets)

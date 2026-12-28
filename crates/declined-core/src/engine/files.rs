@@ -200,6 +200,111 @@ impl State {
         self.store.get_record("file", id).ok().flatten()
     }
 
+    /// Entier et, à ce qu'on sait, toujours lisible.
+    pub fn ready(&self, id: &str) -> Option<FileRec> {
+        self.file(id).filter(|r| r.complete() && !self.lost.contains_key(id))
+    }
+
+    /// À télécharger maintenant, dans l'ordre : d'abord ce qu'on vient de demander.
+    pub fn next_files(&mut self) -> Vec<String> {
+        self.first_files.retain(|i| self.wanted_files.contains(i));
+        let first = self.first_files.iter().cloned();
+        first.chain(self.wanted_files.iter().filter(|i| !self.first_files.contains(i)).cloned()).collect()
+    }
+
+    /// La source ne se lit plus : ne plus l'annoncer comme disponible. Si elle revient (disque rebranché), ou si
+    /// quelqu'un d'autre l'a, un nouveau téléchargement la retrouve.
+    fn mark_lost(&mut self, id: &str, chunk: u64) {
+        let Some(r) = self.ready(id) else {
+            if let Some(l) = self.lost.get_mut(id) {
+                l.insert(chunk);
+            }
+            return;
+        };
+        tracing::info!("fichier {id} : source illisible");
+        self.lost.insert(id.into(), [chunk].into());
+        self.set_progress(id, TransferState::Failed, 0.0);
+        self.redraw_file(id);
+        if r.path.is_some() {
+            self.toast("warning", format!("« {} » a été déplacé, modifié ou supprimé de ce disque : Declined ne peut plus l'envoyer.", r.name));
+        }
+    }
+
+    /// Place prise ici par conversation. Un original gardé à sa place d'origine ne compte pas.
+    pub fn storage(&self, all: &mut std::collections::BTreeMap<String, StorageUse>) {
+        for (id, r) in self.store.list_records::<FileRec>("file").unwrap_or_default() {
+            let bytes = std::fs::metadata(self.store.blob_path(&id)).map_or(0, |m| m.len());
+            if bytes == 0 {
+                continue;
+            }
+            let named = self.locate(&r.chan).is_some() && !self.is_hidden(&r.chan);
+            let chan = if named { r.chan.clone() } else { String::new() };
+            let u = all.entry(chan.clone()).or_insert_with(|| StorageUse { channel_id: chan, ..Default::default() });
+            u.files += 1;
+            u.bytes += bytes;
+            if named && self.can_free(&r) {
+                u.free_files += 1;
+                u.free_bytes += bytes;
+            }
+        }
+    }
+
+    /// Mes propres envois restent : c'est chez moi que les autres viennent les chercher.
+    fn can_free(&self, r: &FileRec) -> bool {
+        r.author != self.me && r.complete()
+    }
+
+    /// Efface d'ici les fichiers reçus dans cette conversation ; les messages restent. Rend la place gagnée.
+    pub fn free_storage(&mut self, chan: &str) -> u64 {
+        if self.locate(chan).is_none() || self.is_hidden(chan) {
+            return 0;
+        }
+        let mut freed = 0;
+        for (id, r) in self.store.list_records::<FileRec>("file").unwrap_or_default() {
+            if r.chan != chan || !self.can_free(&r) {
+                continue;
+            }
+            let size = std::fs::metadata(self.store.blob_path(&id)).map_or(0, |m| m.len());
+            // Noté avant d'effacer : une coupure entre les deux laisse un fichier en trop, jamais un message menteur.
+            if self.try_save_file(&id, &FileRec { have: 0, hashes: Vec::new(), mailbox: None, ..r }).is_err() {
+                break;
+            }
+            self.lost.remove(&id);
+            self.store.delete_blob(&id);
+            freed += size;
+            self.choose_file(&id, false); // ne revient que si on le redemande
+        }
+        freed
+    }
+
+    /// À télécharger de soi-même, sauf si la personne l'a annulé.
+    fn want_file(&mut self, id: &str) {
+        if !self.paused.contains(id) {
+            self.wanted_files.insert(id.into());
+            self.wake.notify_one();
+        }
+    }
+
+    /// Demandé (`true`) ou annulé par la personne : retenu, même après un redémarrage.
+    pub fn choose_file(&mut self, id: &str, on: bool) {
+        if on {
+            self.paused.remove(id);
+            let _ = self.store.delete_record("paused", id);
+            self.wanted_files.insert(id.into());
+            if !self.first_files.iter().any(|i| i == id) {
+                self.first_files.push_back(id.into());
+            }
+            self.wake.notify_one();
+        } else {
+            self.wanted_files.remove(id);
+            if self.file(id).is_some_and(|r| !r.complete()) {
+                self.paused.insert(id.into());
+                let _ = self.store.put_record("paused", id, &());
+            }
+        }
+        self.redraw_file(id);
+    }
+
     fn save_file(&self, id: &str, r: &FileRec) {
         let _ = self.try_save_file(id, r);
     }
@@ -245,8 +350,7 @@ impl State {
         // Écrit sur un autre de mes appareils : le principal le garde, il le servira à qui ne connaît que lui.
         let to_serve = self.account.is_some() && self.is_main() && author == self.me && a.size <= MAILBOX_FILE_LIMIT;
         if to_serve || a.size <= (self.settings.auto_download_max_mb as u64) << 20 {
-            self.wanted_files.insert(a.id.clone());
-            self.wake.notify_one();
+            self.want_file(&a.id);
         }
     }
 
@@ -260,7 +364,11 @@ impl State {
     pub fn forget_file(&mut self, id: &str) {
         self.wanted_files.remove(id);
         self.progress.remove(id);
+        self.lost.remove(id);
         self.store.delete_blob(id);
+        if self.paused.remove(id) {
+            let _ = self.store.delete_record("paused", id);
+        }
         let _ = self.store.delete_record("file", id);
     }
 
@@ -273,14 +381,12 @@ impl State {
         self.save_file(file, &r);
         // Au-delà de la limite automatique, seulement si on l'a demandé.
         if r.size <= (self.settings.auto_download_max_mb as u64) << 20 {
-            self.wanted_files.insert(file.into());
-            self.wake.notify_one();
+            self.want_file(file);
         }
     }
 
     pub fn view_attachment(&self, a: &AttachmentMeta, chan: &str, msg: &str) -> Attachment {
-        let r = self.file(&a.id);
-        let done = r.as_ref().is_some_and(|r| r.complete());
+        let done = self.ready(&a.id).is_some();
         let (state, progress) = if done {
             (TransferState::Available, 1.0)
         } else {
@@ -294,7 +400,7 @@ impl State {
             a.thumbnail.as_ref().map(|_| BlobRef { id: a.id.clone(), url: format!("{base}/t/{chan}/{msg}/{}", a.id), mime: "image/jpeg".into(), width: a.width, height: a.height })
         };
         let voice = a.voice.as_ref().map(|v| VoiceInfo { duration_ms: v.duration_ms, peaks: v.peaks.clone() });
-        Attachment { id: a.id.clone(), name: a.name.clone(), size: a.size, mime: a.mime.clone(), width: a.width, height: a.height, duration_ms: a.duration_ms, state, progress, preview, voice }
+        Attachment { id: a.id.clone(), name: a.name.clone(), size: a.size, mime: a.mime.clone(), width: a.width, height: a.height, duration_ms: a.duration_ms, state, progress, preview, paused: !done && self.paused.contains(&a.id), voice }
     }
 
     /// Un de mes fichiers, écrit sur un autre appareil, pas encore complet ici.
@@ -307,13 +413,15 @@ impl State {
         self.emit(CoreEvent::TransferProgress { attachment_id: id.into(), progress: p, state });
         if state == TransferState::Available {
             self.progress.remove(id);
-            // L'aperçu devient disponible : le message doit être redessiné.
-            if let Some(r) = self.file(id) {
-                let msg = self.log(&r.chan).messages().find(|m| m.attachments.iter().any(|a| a.id == id)).map(|m| m.id.clone());
-                if let Some(m) = msg {
-                    self.emit_message(&r.chan, &m, false);
-                }
-            }
+            self.redraw_file(id); // l'aperçu devient disponible
+        }
+    }
+
+    fn redraw_file(&mut self, id: &str) {
+        let Some(r) = self.file(id) else { return };
+        let msg = self.log(&r.chan).messages().find(|m| m.attachments.iter().any(|a| a.id == id)).map(|m| m.id.clone());
+        if let Some(m) = msg {
+            self.emit_message(&r.chan, &m, false);
         }
     }
 }
@@ -446,7 +554,7 @@ impl Engine {
             disk::open(&p)?.take(64).read_to_end(&mut head)?;
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let image = images::mime_of(&head).is_some() && size <= 64 << 20;
-            let small = if image { images::preview(&disk::read(&p)?) } else { None };
+            let small = if image { images::preview(&disk::read(&p)?) } else { disk::picture(&p, 640).and_then(|b| images::preview(&b)) };
             let preview = small.map(|b| format!("data:{};base64,{}", images::mime_of(&b).unwrap_or("image/jpeg"), data_encoding::BASE64.encode(&b)));
             Ok(FileInfo { size, mime: images::guess_mime(&name, &head), preview })
         })
@@ -510,14 +618,17 @@ impl Engine {
             tokio::spawn(async move {
                 let Ok(req) = net::read_frame(&mut recv, 4096).await else { return };
                 let Ok(req) = decode::<FileRequest>(&req) else { return };
-                let rec = me.st.lock().await.file(&req.file);
-                let rec = rec.filter(|r| r.complete() && ct_eq(&kdf::mac(&r.key, FILE_ACCESS, req.file.as_bytes()), &req.proof));
+                let rec = me.st.lock().await.ready(&req.file);
+                let rec = rec.filter(|r| ct_eq(&kdf::mac(&r.key, FILE_ACCESS, req.file.as_bytes()), &req.proof));
                 let Some(rec) = rec else {
                     let _ = net::write_frame(&mut send, &encode(&FileReply::NotFound).unwrap_or_default()).await;
                     let _ = send.finish();
                     return;
                 };
-                let pad = me.st.lock().await.settings.disguise_files;
+                let (pad, calm) = {
+                    let st = me.st.lock().await;
+                    (st.settings.disguise_files, st.settings.voice_first.then(|| me.calm.clone()))
+                };
                 let head = encode(&FileReply::Found { chunk_hashes: rec.hashes.clone() }).unwrap_or_default();
                 if net::write_frame(&mut send, &head).await.is_err() {
                     return;
@@ -530,8 +641,8 @@ impl Engine {
                         me.st.lock().await.emit(CoreEvent::TransferProgress { attachment_id: req.file.clone(), progress: i as f32 / n as f32, state: TransferState::Available });
                     }
                     let (dir, id, r) = (me.dir.clone(), req.file.clone(), rec.clone());
-                    let Ok(Ok(b)) = tokio::task::spawn_blocking(move || sealed_chunk(&dir, &id, &r, i)).await else { return };
-                    if send.write_all(&b).await.is_err() {
+                    let Ok(Ok(b)) = tokio::task::spawn_blocking(move || sealed_chunk(&dir, &id, &r, i)).await else { return me.check_source(&req.file, &rec, i).await };
+                    if write_calmly(&mut send, &b, calm.as_deref()).await.is_err() {
                         return;
                     }
                 }
@@ -550,20 +661,36 @@ impl Engine {
 
     /// Télécharge un fichier : d'abord ma boîte aux lettres, puis l'auteur, puis tout membre qui l'a.
     pub async fn download(&self, id: &str) -> Res<()> {
+        let stop = self.cancel.subscribe();
         if !self.downloading.lock().unwrap().insert(id.to_string()) {
             return Ok(());
         }
-        let mut stop = self.cancel.subscribe();
+        if self.st.lock().await.paused.contains(id) {
+            self.st.lock().await.choose_file(id, true); // annulé avant, redemandé maintenant
+        }
+        self.download_held(id, stop).await
+    }
+
+    /// La même, une fois sa place prise dans `downloading`.
+    pub(super) async fn download_held(&self, id: &str, mut stop: tokio::sync::broadcast::Receiver<String>) -> Res<()> {
         let stopped = async {
             while stop.recv().await.is_ok_and(|x| x != id) {}
         };
         // Ce qui est déjà arrivé reste sur le disque : reprendre plus tard repart de là.
         let r = tokio::select! {
-            r = self.download_inner(id) => r,
+            biased;
             _ = stopped => Err("annulé".into()),
+            r = self.download_inner(id) => r,
         };
         self.downloading.lock().unwrap().remove(id);
         let mut st = self.st.lock().await;
+        if st.file(id).is_none() {
+            // Son message a disparu pendant ce temps : ce qui est arrivé depuis aussi.
+            st.wanted_files.remove(id);
+            st.progress.remove(id);
+            st.store.delete_blob(id);
+            return Err("message supprimé".into());
+        }
         match &r {
             Ok(()) => {
                 st.wanted_files.remove(id);
@@ -574,8 +701,12 @@ impl Engine {
                 let p = st.progress.get(id).map(|p| p.1).unwrap_or(0.0);
                 // Mon disque refuse d'écrire : la personne en face n'y peut rien, ne pas dire qu'on l'attend.
                 let mine = e.0 == DISK || e.0 == WRONG;
+                let told = st.progress.get(id).is_some_and(|p| p.0 == TransferState::Failed);
                 st.set_progress(id, if mine { TransferState::Failed } else { TransferState::WaitingPeer }, p);
                 if mine {
+                    self.hold(&format!("file:{id}"), 60); // insister tout de suite n'y changerait rien
+                }
+                if mine && !told {
                     st.toast("error", if e.0 == WRONG { "Un fichier reçu est abîmé ou modifié : il a été refusé." } else { "Un fichier n'a pas pu être enregistré. Vérifie la place libre sur ce disque." });
                 }
             }
@@ -584,36 +715,93 @@ impl Engine {
     }
 
     async fn download_inner(&self, id: &str) -> Res<()> {
-        let (rec, peers) = {
+        let (rec, lost, peers) = {
             let st = self.st.lock().await;
             let r = st.file(id).ok_or(Fail::from("fichier inconnu"))?;
             // Mes autres appareils d'abord : ils sont souvent dans la même maison.
             let own = st.other_nodes().into_iter().map(|n| super::devices::device_addr(&st.me, &n));
             let people = std::iter::once(r.author.clone()).chain(st.audience(&r.chan).into_iter().filter(|u| *u != r.author));
             let peers: Vec<String> = own.chain(people.flat_map(|u| st.queues(&u))).filter(|k| st.is_up(k)).collect();
-            (r, peers)
+            if st.paused.contains(id) {
+                return Err("annulé".into());
+            }
+            (r, st.lost.get(id).cloned(), peers)
         };
         if rec.complete() {
-            return Ok(());
+            // La source est-elle revenue ? Les blocs qui avaient échoué d'abord : relire seulement les bords laisserait
+            // passer un fichier abîmé au milieu.
+            let mut back = true;
+            if let Some(mut bad) = lost {
+                bad.extend([0, chunk_count(rec.size) - 1]);
+                for i in bad {
+                    back = back && self.readable(id, &rec, i).await;
+                }
+            }
+            if back {
+                self.st.lock().await.lost.remove(id);
+                return Ok(());
+            }
         }
+        // Mon disque refuse d'écrire : en demander une copie à quelqu'un d'autre n'y changerait rien.
+        let mut last = Fail::from("Personne n'a ce fichier en ligne pour l'instant.");
         if let Some((blob, _)) = rec.mailbox {
             match self.fetch_from_mailbox(id, &rec, blob).await {
                 Ok(()) => return Ok(()),
-                Err(e) => tracing::debug!("boîte aux lettres : {e}"),
+                Err(e) if e.0 == DISK => return Err(e),
+                Err(e) => {
+                    tracing::debug!("boîte aux lettres : {e}");
+                    if e.0 == WRONG {
+                        last = e;
+                    }
+                }
             }
         }
-        let mut last = Fail::from("Personne n'a ce fichier en ligne pour l'instant.");
         for uid in peers {
             match self.fetch_from_peer(id, &uid).await {
                 Ok(()) => return Ok(()),
+                Err(e) if e.0 == DISK => return Err(e),
+                Err(_) if last.0 == WRONG => {} // la cause la plus utile à dire
                 Err(e) => last = e,
             }
         }
         Err(last)
     }
 
+    /// À l'ouverture : les gros fichiers dont je n'ai gardé que l'adresse sont-ils encore là ?
+    pub(super) async fn check_sources(self: std::sync::Arc<Self>) {
+        let all = self.st.lock().await.store.list_records::<FileRec>("file").unwrap_or_default();
+        let kept: Vec<(String, PathBuf, u64)> = all.into_iter().filter(|(_, r)| r.complete()).filter_map(|(i, r)| Some((i, r.path?, r.size))).collect();
+        if kept.is_empty() {
+            return;
+        }
+        let gone = tokio::task::spawn_blocking(move || kept.into_iter().filter(|(_, p, n)| disk::len(p).ok() != Some(*n)).map(|(i, ..)| i).collect::<Vec<_>>()).await.unwrap_or_default();
+        let mut st = self.st.lock().await;
+        for id in gone {
+            st.mark_lost(&id, 0);
+        }
+    }
+
+    async fn readable(&self, id: &str, rec: &FileRec, i: u64) -> bool {
+        let (dir, id, rec) = (self.dir.clone(), id.to_string(), rec.clone());
+        tokio::task::spawn_blocking(move || sealed_chunk(&dir, &id, &rec, i)).await.is_ok_and(|r| r.is_ok())
+    }
+
+    /// Un bloc ne s'est pas lu. Un antivirus a pu tenir le fichier un instant : on relit avant de conclure.
+    async fn check_source(&self, id: &str, rec: &FileRec, i: u64) {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        if !self.readable(id, rec, i).await {
+            self.st.lock().await.mark_lost(id, i);
+        }
+    }
+
     async fn fetch_from_peer(&self, id: &str, uid: &str) -> Res<()> {
-        let rec = self.st.lock().await.file(id).ok_or(Fail::from("fichier inconnu"))?;
+        let mut rec = {
+            let st = self.st.lock().await;
+            let r = st.file(id).ok_or(Fail::from("fichier inconnu"))?;
+            // Ma source est perdue : une copie entière, chiffrée, la remplacera.
+            if st.lost.contains_key(id) { FileRec { have: 0, hashes: Vec::new(), blank: Vec::new(), path: None, mailbox: None, ..r } } else { r }
+        };
+        rec.have = rec.have.min(chunk_count(rec.size));
         let conn = self.dial(uid, ALPN_FILE).await?;
         let (mut send, mut recv) = conn.open_bi().await.map_err(|e| Fail(e.to_string()))?;
         let req = FileRequest { file: id.into(), from_chunk: rec.have, proof: kdf::mac(&rec.key, FILE_ACCESS, id.as_bytes()) };
@@ -642,10 +830,16 @@ impl Engine {
             }
             rec.hashes = h.clone();
         }
+        let calm = self.st.lock().await.settings.voice_first.then_some(&self.calm);
         let path = blob_path(&self.dir, id);
-        let mut f = tokio::fs::OpenOptions::new().create(true).write(true).truncate(false).open(&path).await?;
-        f.set_len(rec.have * SEALED_CHUNK_SIZE as u64).await?;
-        f.seek(SeekFrom::End(0)).await?;
+        // Une erreur d'ici vient de mon disque, pas de la personne en face : elle ne se présente pas pareil.
+        let disk = |e: std::io::Error| {
+            tracing::error!("fichier : {e}");
+            Fail::from(DISK)
+        };
+        let mut f = tokio::fs::OpenOptions::new().create(true).write(true).truncate(false).open(&path).await.map_err(disk)?;
+        f.set_len(rec.have * SEALED_CHUNK_SIZE as u64).await.map_err(disk)?;
+        f.seek(SeekFrom::End(0)).await.map_err(disk)?;
         let dec = FileDecryptor::new(&rec.key()?, file_id(id)?);
         let mut shown = -1.0f32;
         let mut seen = Vec::new();
@@ -653,27 +847,34 @@ impl Engine {
             let last = rec.have + 1 == n;
             let len = if last { (rec.size - rec.have * CHUNK_SIZE as u64) as usize + 16 } else { SEALED_CHUNK_SIZE };
             let mut b = vec![0u8; len];
-            tokio::time::timeout(std::time::Duration::from_secs(60), src.read_exact(&mut b)).await.map_err(|_| Fail::from("délai dépassé"))??;
+            // Lu moins vite, l'autre envoie moins vite : la place revient à la voix.
+            for piece in b.chunks_mut(super::calm::PIECE) {
+                if let Some(c) = calm {
+                    c.turn().await;
+                }
+                tokio::time::timeout(std::time::Duration::from_secs(60), src.read_exact(piece)).await.map_err(|_| Fail::from("délai dépassé"))??;
+            }
             let h = chunk_hash(&b);
             match &hashes {
-                Some(hs) if !ct_eq(&hs[rec.have as usize], &h) => return Err("Bloc altéré.".into()),
+                Some(hs) if !ct_eq(&hs[rec.have as usize], &h) => return Err(WRONG.into()),
                 _ => {}
             }
             dec.open_chunk(rec.have, &b, last)?;
             seen.push(h);
-            f.write_all(&b).await?;
+            f.write_all(&b).await.map_err(disk)?;
             rec.have += 1;
             let p = rec.have as f32 / n as f32;
             // On note l'avancement de temps en temps : la reprise repart de là.
             if last || p - shown >= 0.02 {
                 shown = p;
-                f.flush().await?;
+                f.flush().await.map_err(disk)?;
                 let mut st = self.st.lock().await;
                 if st.file(id).is_none() {
                     return Err("message supprimé".into());
                 }
                 if hashes.is_some() && !last {
                     st.save_file(id, &rec);
+                    st.lost.remove(id);
                 }
                 if !last {
                     st.set_progress(id, TransferState::Downloading, p);
@@ -686,9 +887,15 @@ impl Engine {
             }
             rec.hashes = seen;
         }
-        f.sync_all().await?;
+        f.sync_all().await.map_err(disk)?;
         // Pas noté : pas reçu. Le relais garde sa copie, et le téléchargement reprendra.
-        self.st.lock().await.try_save_file(id, &rec)
+        let mut st = self.st.lock().await;
+        if st.file(id).is_none_or(|r| r.msg != rec.msg) {
+            return Err("message supprimé".into()); // pendant l'enregistrement : il ne doit pas revenir
+        }
+        st.try_save_file(id, &rec)?;
+        st.lost.remove(id);
+        Ok(())
     }
 
     async fn fetch_from_mailbox(&self, id: &str, rec: &FileRec, blob: [u8; 16]) -> Res<()> {
@@ -698,7 +905,13 @@ impl Engine {
         let mut fresh = rec.clone();
         fresh.have = 0;
         fresh.hashes.clear();
-        self.st.lock().await.try_save_file(id, &fresh)?;
+        {
+            let st = self.st.lock().await;
+            if st.file(id).is_none_or(|r| r.msg != rec.msg) {
+                return Err("message supprimé".into());
+            }
+            st.try_save_file(id, &fresh)?;
+        }
         self.receive_chunks(id, fresh, None, &mut stream).await?;
         let _ = tokio::io::copy(&mut stream, &mut tokio::io::sink()).await;
         let _ = client.ack(mailbox, &[blob]).await;
@@ -706,18 +919,17 @@ impl Engine {
     }
 
     /// Tous les blocs scellés à la suite, pour un dépôt en boîte aux lettres.
-    pub fn sealed_reader(&self, id: &str, rec: FileRec, pad: bool) -> (u64, impl tokio::io::AsyncRead + Unpin + use<>) {
+    pub fn sealed_reader(&self, id: &str, rec: FileRec, pad: bool, calm: Option<std::sync::Arc<super::calm::Calm>>) -> (u64, impl tokio::io::AsyncRead + Unpin + use<>) {
         let n = chunk_count(rec.size);
         let real = rec.size + 16 * n;
         let total = if pad { super::decoy::padme(real) } else { real };
         let (mut w, r) = tokio::io::duplex(2 * SEALED_CHUNK_SIZE);
         let (dir, id) = (self.dir.clone(), id.to_string());
         tokio::spawn(async move {
-            use tokio::io::AsyncWriteExt;
             for i in 0..n {
                 let (d, f, r) = (dir.clone(), id.clone(), rec.clone());
                 let Ok(Ok(b)) = tokio::task::spawn_blocking(move || sealed_chunk(&d, &f, &r, i)).await else { return };
-                if w.write_all(&b).await.is_err() {
+                if write_calmly(&mut w, &b, calm.as_deref()).await.is_err() {
                     return;
                 }
             }
@@ -728,15 +940,24 @@ impl Engine {
 
     /// Enregistre une copie en clair là où l'utilisateur l'a demandé.
     pub async fn save_as(&self, id: &str, to: &str) -> Res<()> {
-        if self.st.lock().await.file(id).is_some_and(|r| !r.complete()) {
+        if self.st.lock().await.ready(id).is_none() {
             self.download(id).await?;
         }
-        let rec = self.st.lock().await.file(id).filter(|r| r.complete()).ok_or(Fail::from("Fichier pas encore reçu."))?;
-        let (dir, id, to) = (self.dir.clone(), id.to_string(), PathBuf::from(to));
+        let rec = self.st.lock().await.ready(id).ok_or(Fail::from("Fichier pas encore reçu."))?;
+        let (dir, name, to, r) = (self.dir.clone(), id.to_string(), PathBuf::from(to), rec.clone());
         self.paths.check(&to)?;
-        tokio::task::spawn_blocking(move || write_copy(&to, chunk_count(rec.size), |i| plain_chunk(&dir, &id, &rec, i)))
+        let bad = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX));
+        let b = bad.clone();
+        let done = tokio::task::spawn_blocking(move || {
+            write_copy(&to, chunk_count(r.size), |i| plain_chunk(&dir, &name, &r, i).inspect_err(|_| b.store(i, std::sync::atomic::Ordering::Relaxed)))
+        })
         .await
-        .map_err(|e| Fail(e.to_string()))?
+        .map_err(|e| Fail(e.to_string()))?;
+        match bad.load(std::sync::atomic::Ordering::Relaxed) {
+            u64::MAX => {}
+            i => self.check_source(id, &rec, i).await,
+        }
+        done
     }
 
     /// Lecture pour l'affichage (protocole `declined://`), avec plages pour les vidéos.
@@ -764,7 +985,7 @@ impl Engine {
             }
             (Some("p"), Some(token)) => self.read_trial(token, range),
             (Some("f"), Some(id)) => {
-                let rec = self.st.blocking_lock().file(id).filter(|r| r.complete()).ok_or(Fail::from("absent"))?;
+                let rec = self.st.blocking_lock().ready(id).ok_or(Fail::from("absent"))?;
                 // Seuls des types sans script sont affichés tels quels.
                 let mime = if SHOWN.contains(&rec.mime.as_str()) { rec.mime.clone() } else { "application/octet-stream".into() };
                 let (start, mut end) = parse_range(range, rec.size);
@@ -777,7 +998,17 @@ impl Engine {
                 let mut data = Vec::new();
                 let mut i = start / CHUNK_SIZE as u64;
                 while i * (CHUNK_SIZE as u64) < end {
-                    let b = plain_chunk(&self.dir, id, &rec, i)?;
+                    let b = match plain_chunk(&self.dir, id, &rec, i) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            std::thread::sleep(std::time::Duration::from_millis(300));
+                            let Ok(b) = plain_chunk(&self.dir, id, &rec, i) else {
+                                self.st.blocking_lock().mark_lost(id, i);
+                                return Err(e);
+                            };
+                            b
+                        }
+                    };
                     let base = i * CHUNK_SIZE as u64;
                     let (a, z) = (start.max(base) - base, end.min(base + b.len() as u64) - base);
                     data.extend_from_slice(&b[a as usize..z as usize]);
@@ -788,6 +1019,18 @@ impl Engine {
             _ => Err("adresse".into()),
         }
     }
+}
+
+/// Envoie par petits morceaux, chacun à son tour si un appel souffre.
+async fn write_calmly(w: &mut (impl tokio::io::AsyncWrite + Unpin), b: &[u8], calm: Option<&super::calm::Calm>) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    for piece in b.chunks(super::calm::PIECE) {
+        if let Some(c) = calm {
+            c.turn().await;
+        }
+        w.write_all(piece).await?;
+    }
+    Ok(())
 }
 
 /// Remplissage au hasard, pour qu'un relais ne le distingue pas des blocs chiffrés.

@@ -134,6 +134,17 @@ impl App {
         String::new()
     }
 
+    /// Des événements se sont perdus : suis-je en appel, et qui sonne (conversation, personne) ?
+    pub async fn calls_now(&self) -> (bool, Vec<(String, String)>) {
+        let (mut on, mut rings) = (false, Vec::new());
+        for e in self.engines() {
+            let st = e.st.lock().await;
+            on |= st.voice.mine.is_some();
+            rings.extend(st.voice.ringing.iter().map(|(dm, uid)| (dm.clone(), uid.clone())));
+        }
+        (on, rings)
+    }
+
     /// Quelqu'un attend-il encore une réponse dans cette conversation ?
     pub async fn still_ringing(&self, dm: &str) -> bool {
         for e in self.engines() {

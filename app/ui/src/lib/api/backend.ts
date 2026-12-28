@@ -21,6 +21,12 @@ export interface Backend {
   setAskPassword(a: { ask: boolean; password: string }): Promise<void>;
   changePassword(a: { current: string; next: string }): Promise<void>;
   exportBackup(a: { path: string; backupPassword: string; includeMessages: boolean }): Promise<void>;
+  /** Ouvre un fichier de secours en mémoire pour vérifier qu'il marche. Rien n'est changé ni écrit. */
+  checkBackup(a: { path: string; backupPassword: string }): Promise<T.BackupCheck>;
+  /** Place prise par les fichiers, conversation par conversation. */
+  getStorage(): Promise<T.StorageUse[]>;
+  /** Efface d'ici les fichiers reçus dans une conversation. Rend les octets libérés. */
+  freeStorage(a: { channelId: T.Id }): Promise<number>;
   importBackup(a: { path: string; backupPassword: string; newPassword: string }): Promise<T.Me>;
   // Même compte sur plusieurs appareils
   listDevices(): Promise<T.DeviceView[]>;
@@ -220,7 +226,7 @@ export interface Backend {
   closeOnce(a: { channelId: T.Id; messageId: T.Id }): Promise<void>;
   editMessage(a: { channelId: T.Id; messageId: T.Id; content: string }): Promise<T.Message>;
   deleteMessage(a: { channelId: T.Id; messageId: T.Id }): Promise<void>;
-  addReaction(a: { channelId: T.Id; messageId: T.Id; emoji: T.EmojiRef }): Promise<void>;
+  addReaction(a: { channelId: T.Id; messageId: T.Id; emoji: T.EmojiRef; burst?: boolean }): Promise<void>;
   removeReaction(a: { channelId: T.Id; messageId: T.Id; emoji: T.EmojiRef }): Promise<void>;
   pinMessage(a: { channelId: T.Id; messageId: T.Id }): Promise<void>;
   unpinMessage(a: { channelId: T.Id; messageId: T.Id }): Promise<void>;
@@ -311,6 +317,8 @@ export interface Backend {
   overlayAvatar(a: { url: string }): Promise<void>;
   /** Rendre la mémoire que le moteur d'affichage garde en réserve (l'appli n'est pas devant). */
   rest(a: { on: boolean }): Promise<void>;
+  /** Icône de l'appli : la change si `name` est donné, et rend celle qui est choisie. */
+  appIcon(a: { name?: string }): Promise<string>;
   copyText(a: { text: string; guard: boolean }): Promise<void>;
   // Téléphone (coque Android ; `null`, `[]` ou refus sur PC)
   phoneState(): Promise<T.PhoneState | null>;

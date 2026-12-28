@@ -153,6 +153,11 @@ pub fn open_url(url: &str) -> Result<(), String> {
     pont::ask("ouvrir_lien", serde_json::json!({ "url": url })).filter(|r| r == "ok").map(drop).ok_or("Aucun navigateur n'a pu ouvrir ce lien.".into())
 }
 
+/// Icône de l'écran d'accueil : la change si `name` n'est pas vide, et rend celle qui est choisie.
+pub fn ask_icon(name: &str) -> Option<String> {
+    pont::ask("icone", serde_json::json!({ "nom": name }))
+}
+
 pub fn clear_notifications(_: &tauri::AppHandle) {
     pont::ask("effacer_notifications", serde_json::json!({}));
 }

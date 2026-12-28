@@ -76,7 +76,7 @@ await i.form({ id, title, components })      ouvre un formulaire (pas depuis un 
 await i.fail("raison")                       refus visible de cette personne seule
 await i.remove(id)                           efface une réponse privée
 await i.next(messageId, { id, time })        attend le clic suivant de cette personne sur ce message : une nouvelle interaction, ou null
-Réponds en moins de 15 secondes, ou appelle wait() : tu as alors 15 minutes, et plusieurs réponses possibles. Ne rien répondre est permis. Une erreur dans un handler ne fait pas tomber le bot.
+Réponds en moins de 15 secondes, ou appelle wait() : tu as alors 15 minutes, et plusieurs réponses possibles. Ne rien répondre est permis. Une erreur dans un handler ne fait pas tomber le bot, et la personne lit un message d'erreur. Après wait(), tu dois répondre.
 
 === 5. MESSAGE ===
 Un texte, ou { content, embeds, components, files, mentionEveryone, silent }
@@ -101,8 +101,8 @@ champ : input(id, { multiline, min, max, required, placeholder, value }) (min et
 Réception : bot.form("id" ou /^avis:/, (i) => …). i.values.<id> : texte (input, radio, color), booléen (checkbox), tableau de textes (checkboxes, upload, menus).
 
 === 7. ÉVÉNEMENTS : bot.on("nom", (e) => …) ===
-ready {me, servers}
-message : { id, channelId, authorId, content, attachments, createdAt } ; messageUpdate (pareil) ; messageDelete {channelId, messageId}
+ready {me, servers} : au tout premier lancement servers est vide, le serveur arrive juste après par serverJoin. Ne conclus jamais d'une liste vide que l'ajout a échoué.
+message : { id, channelId, serverId (null en privé), parentChannelId (salon du fil, sinon null), authorId, authorIsBot, webhook (null si une personne), content, attachments:[{id,name,size,mime}], createdAt } ; messageUpdate (pareil) ; messageDelete {channelId, messageId}
 reactionAdd, reactionRemove {channelId, messageId, userId, emoji:{name, unicode}}
 pollVoteAdd, pollVoteRemove {channelId, messageId, userId, choice, label}
 memberJoin {serverId, member} ; memberLeave {serverId, userId} ; memberUpdate {serverId, member, before}
@@ -111,7 +111,7 @@ channelCreate, channelUpdate, channelDelete {serverId, channel, before} ; roleCr
 eventCreate, eventUpdate, eventDelete {serverId, event, before} ; eventJoin, eventQuit {serverId, eventId, userId}
 serverJoin, serverUpdate (le serveur) ; serverLeave {serverId} ; threadUpdate (le fil) ; threadDelete {threadId, channelId} ; messagePin, messageUnpin {channelId, messageId}
 voiceJoin, voiceUpdate {channelId, userId, state:{selfMute, selfDeaf, video, streaming}} ; voiceLeave {channelId, userId}   (si le vocal est permis au bot)
-audioEnd {channelId, finished} ; typing {channelId, userId} (en privé ou dans un salon ouvert au bot) ; error (une erreur, e.message)
+audioEnd {id, channelId, finished} (id : celui rendu par play) ; typing {channelId, userId} (en privé ou dans un salon ouvert au bot) ; error (une erreur, e.message)
 bot.me.userId ; bot.servers : Map id → { id, name, ownerId, channels:[{id,name,kind,categoryId,topic}], categories:[{id,name}], members:[{userId,nickname,roleIds}], roles:[{id,name,color,position,permissions}], events:[{id,name,text,channelId,place,startsAt,endsAt,goingIds}] }. Le rôle dont l'id est celui du serveur est « tout le monde ».
 
 === 8. ACTIONS (toutes asynchrones) ===
@@ -128,7 +128,7 @@ Minuteries, gardées après un redémarrage :
   bot.timer("rappel", (data) => …)                             à déclarer avant start : ce que fait la minuterie
   await bot.later("rappel:" + identifiantUnique, ms ou Date, data)   la pose ; plusieurs à la fois grâce à ce qui suit « : »
   await bot.cancelTimer("rappel:…")
-Vocal (le bot y entre tout seul) : await bot.play(channelId, "musique.mp3", { volume: 0.5 }) (rend { durationMs }) ; await bot.playToEnd(channelId, fichier) ; bot.pause() ; bot.resume() ; bot.stopAudio() ; bot.leaveVoice(). Vidéo, comme un partage d'écran : await bot.playVideo(channelId, "film.mp4", { volume, height: 720 }) ; pause, reprise et arrêt pareils. Un seul morceau à la fois : pour une liste, enchaîne playToEnd. Fichiers du PC de l'hébergeur seulement, jamais une adresse. Il faut ffmpeg, sauf pour de l'Ogg Opus.
+Vocal (le bot y entre tout seul) : await bot.play(channelId, "musique.mp3", { volume: 0.5 }) (rend { id, durationMs }) ; await bot.playToEnd(channelId, fichier) (attend la fin de ce morceau ; faux s'il a été arrêté ou remplacé) ; await bot.playing() (rend { id, positionMs, durationMs, paused }, ou null) ; bot.pause() ; bot.resume() ; bot.stopAudio() ; bot.leaveVoice(). Vidéo, comme un partage d'écran : await bot.playVideo(channelId, "film.mp4", { volume, height: 720 }) ; pause, reprise et arrêt pareils. Un seul morceau à la fois : pour une liste, enchaîne playToEnd. Fichiers du PC de l'hébergeur seulement, jamais une adresse. Il faut ffmpeg, sauf pour de l'Ogg Opus.
 
 Tout le reste : await bot.call("méthode", { paramètres })
 getMe {} ; getUser { userId } ; listServers {} ; setProfile { displayName, bio, avatarPath } ; setStatus { status:"online"|"idle"|"dnd" } ; setActivity { customStatus:{ text } }
@@ -153,7 +153,7 @@ await i.reply("texte", embeds=[…], components=[…], files=[…], ephemeral=Tr
 await bot.send(channel_id, "texte", embeds=[…]) ; bot.edit ; bot.remove ; bot.remove_many ; bot.react ; bot.direct ; bot.poll(channel_id, "question", ["a","b"], multi=False, duration_hours=24) ; bot.close_poll(channel_id, message_id) ; bot.add_role ; bot.remove_role ; bot.unreact(channel_id, message_id, "👍", user_id) ; bot.event(server_id, "nom", datetime_début, datetime_fin, text="…", channel_id=… ou place="…") ; bot.wait_for("événement", lambda e: …, time=900) ; bot.wait_component(message_id, user_id=…, id=…) ; bot.wait_form("id", user_id=…)
 Les durées sont en SECONDES : @bot.every("id", 3600) ; @bot.timer("rappel") ; await bot.later("rappel:42", seconds=60, data={…}) ou at=datetime ; bot.cancel_timer. Le handler reçoit data.
 await bot.store.get("clé", valeur_par_défaut) ; .set ; .delete ; .keys()
-await bot.play(channel_id, "musique.mp3", volume=0.5) ; bot.play_to_end ; bot.play_video(channel_id, "film.mp4", height=720) ; bot.pause ; bot.resume ; bot.stop_audio ; bot.leave_voice
+await bot.play(channel_id, "musique.mp3", volume=0.5) ; bot.play_to_end ; bot.playing() ; bot.play_video(channel_id, "film.mp4", height=720) ; bot.pause ; bot.resume ; bot.stop_audio ; bot.leave_voice
 Les messages, événements et bot.servers sont des dict avec les noms de la section 7 : e["member"]["userId"]. Les champs gardent ces noms dans les dict et dans bot.call("méthode", serverId=…, userId=…). Raccourcis : row(…), button(id, label, style, emoji="👍"), select(id, […], placeholder="…"), container(a, b, color="#…"), field("Libellé", champ, "description"), input(id, multiline=True), embed("Titre", "texte", color="#…").
 
 === 11. EXEMPLE COMPLET (JavaScript) ===

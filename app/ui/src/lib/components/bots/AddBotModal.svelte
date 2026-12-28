@@ -71,6 +71,7 @@
         {/if}
         <Notice tone="warning">La personne qui fait tourner ce bot pourra lire tout ce qui s'écrit dans ces salons. Un bandeau le dit à tout le monde.</Notice>
       {/if}
+      <Notice>Avant de l'ajouter, vérifie que tous les membres ont Declined 1.3.0 ou plus : une version plus ancienne lui envoie encore tous ses messages.</Notice>
     </div>
   {/if}
   {#snippet footer()}

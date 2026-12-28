@@ -4,6 +4,7 @@
   import { core } from "../../state/core.svelte";
   import { tooltip } from "../../actions/tooltip";
   import { MessageCircle, X } from "../../icons";
+  import BotReaders from "../bots/BotReaders.svelte";
   import MessageList from "../chat/MessageList.svelte";
   import Composer from "../chat/Composer.svelte";
   import TimeoutNotice from "../chat/TimeoutNotice.svelte";
@@ -24,6 +25,7 @@
     <span class="grow"></span>
     <button type="button" class="b" aria-label="Fermer la discussion" use:tooltip={{ text: "Fermer", side: "bottom" }} onclick={onclose}><X size={20} /></button>
   </header>
+  <BotReaders {server} channelId={id} />
   <MessageList />
   <div class="tslot"><TypingIndicator channelId={id} serverId={server.id} /></div>
   {#if excluded}<TimeoutNotice until={excluded} />{:else if !core.canIn(id, "SEND_MESSAGES")}<NoWriteNotice />{:else}<Composer placeholder="Envoyer un message dans {channel.name}" />{/if}

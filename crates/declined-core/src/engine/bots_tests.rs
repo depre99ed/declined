@@ -23,6 +23,47 @@ const COMMANDS: &str = r#"[
   { "kind": "message", "name": "Traduire" }
 ]"#;
 
+/// Le message privé d'un bot de mon serveur arrive avec les autres, pas dans les demandes. Le bloquer marche toujours.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_private_message_from_a_bot_of_my_server_is_not_a_request() {
+    let t = bench(json!(["SEND_MESSAGES"])).await;
+    let dm = t.bot.call("openDm", json!({ "userId": t.b.id })).await["id"].as_str().unwrap().to_string();
+    t.bot.say(&dm, "bienvenue").await;
+    until("reçu", || async { t.b.texts(&dm).await.iter().any(|x| x == "bienvenue") }).await;
+    let find = |l: Value| l.as_array().unwrap().iter().find(|d| d["id"] == dm.as_str()).cloned().unwrap();
+    assert_eq!(find(t.b.call("listDms", json!({})).await)["isRequest"], false);
+    // Une demande restée d'une version d'avant se range au message suivant.
+    t.b.app.engine().unwrap().st.lock().await.dms.get_mut(&dm).unwrap().request = true;
+    t.bot.say(&dm, "encore").await;
+    until("rangé", || async { find(t.b.call("listDms", json!({})).await)["isRequest"] == false }).await;
+    t.b.call("blockUser", json!({ "userId": t.bot.id })).await;
+    t.bot.say(&dm, "coucou").await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!t.b.texts(&dm).await.iter().any(|x| x == "coucou"));
+}
+
+/// Un nouveau morceau remplace l'ancien : chaque fin dit de quel morceau elle parle.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_end_names_its_own_track() {
+    let t = bench(json!(["SEND_MESSAGES", "CONNECT", "SPEAK"])).await;
+    let voice = super::tests::text_channel(&t.a.call("listServers", json!({})).await[0], "voice");
+    let file = t.bot.dir.path().join("air.ogg");
+    std::fs::write(&file, ogg(40)).unwrap();
+    set(&t, json!({ "voice": true })).await;
+    until("accord connu", || async { t.bot.call("listServers", json!({})).await[0]["bots"][0]["voice"] == true }).await;
+    t.bot.call("joinVoice", json!({ "channelId": voice })).await;
+    let mut ids = Vec::new();
+    for _ in 0..4 {
+        ids.push(t.bot.call("botPlay", json!({ "channelId": voice, "path": file.to_string_lossy() })).await["id"].clone());
+    }
+    let ends = || t.bot.seen(|e| e["type"] == "bot.audioEnd");
+    until("quatre fins", || async { ends().len() == 4 }).await;
+    for (n, id) in ids.iter().enumerate() {
+        let e = ends().into_iter().find(|e| e["id"] == *id).expect("une fin par morceau");
+        assert_eq!(e["finished"], n == 3, "seul le dernier va au bout");
+    }
+}
+
 async fn robot() -> Pc {
     let bot = Pc::new("robot").await;
     bot.app.serve_bot().await.unwrap();

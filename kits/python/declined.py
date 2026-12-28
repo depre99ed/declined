@@ -45,6 +45,7 @@ class Interaction:
 
     def __init__(self, bot, data):
         self.bot, self.data, self.answered = bot, data, False
+        self.waiting = False  # « réfléchit… » affiché, et rien de plus pour l'instant
         self.id, self.type = data["id"], data["type"]
         self.user_id, self.channel_id, self.server_id = data["userId"], data["channelId"], data.get("serverId")
         self.command, self.path = data.get("command"), data.get("path") or []
@@ -55,17 +56,25 @@ class Interaction:
         self.form_id, self.ephemeral = data.get("formId"), data.get("ephemeral", False)
 
     async def _answer(self, **answer):
-        self.answered = True
         files = answer.pop("filePaths", None)
-        return await self.bot.call("respond", interactionId=self.id, answer=answer, **({"filePaths": files} if files else {}))
+        return await self._sent("respond", answer["type"] == "wait", answer=answer, **({"filePaths": files} if files else {}))
+
+    async def _sent(self, method, waiting=False, **params):
+        """Une réponse refusée (trop longue, mal écrite) n'en est pas une : la personne doit en recevoir une autre."""
+        before = (self.answered, self.waiting)
+        self.answered, self.waiting = True, waiting
+        try:
+            return await self.bot.call(method, interactionId=self.id, **params)
+        except BaseException:
+            self.answered, self.waiting = before
+            raise
 
     async def reply(self, content=None, ephemeral=False, **more):
         """Répond dans le salon. ephemeral=True : visible de cette personne seule. Rend le message."""
         body = _body(content, more)
         if ephemeral:
             return {"id": await self._answer(type="message", **body), "ephemeral": True}
-        self.answered = True
-        return await self.bot.call("sendMessage", channelId=self.channel_id, interactionId=self.id, **body)
+        return await self._sent("sendMessage", channelId=self.channel_id, **body)
 
     async def wait(self):
         """« … réfléchit » : si la réponse demande plus de quelques secondes."""
@@ -134,6 +143,7 @@ class Bot:
         self._command, self._suggest, self._component, self._form = {}, {}, [], []
         self._waiting, self._next, self._process, self._tasks = {}, 1, None, set()
         self._hooks, self._timers, self.store = [], {}, Store(self)
+        self._ends = {}  # morceaux finis il y a peu : id → allé au bout
 
     # ---------- déclarer ----------
     def command(self, name, description="", options=None, permissions=None, dm=True, suggest=None, cooldown=0):
@@ -316,9 +326,15 @@ class Bot:
 
     async def play_to_end(self, channel_id, file, volume=1.0):
         """Joue jusqu'au bout. False si le morceau a été arrêté."""
-        await self.play(channel_id, file, volume)
-        e = await self.wait_for("audioEnd", lambda d: d["channelId"] == channel_id, 4 * 3600)
-        return bool(e and e["finished"])
+        me = (await self.play(channel_id, file, volume))["id"]
+        # Un son très court peut déjà être fini.
+        if me not in self._ends:
+            await self.wait_for("audioEnd", lambda d: d["id"] == me, 4 * 3600)
+        return self._ends.pop(me, False)
+
+    async def playing(self):
+        """Ce qui joue : id, channelId, positionMs, durationMs, paused. None si rien ne joue."""
+        return await self.call("audio", action="state")
 
     async def pause(self):
         return await self.call("audio", action="pause")
@@ -360,6 +376,10 @@ class Bot:
             self.servers[d["id"]] = d
         elif event == "serverLeave":
             self.servers.pop(d["serverId"], None)
+        elif event == "audioEnd":
+            self._ends[d["id"]] = d["finished"]
+            for old in list(self._ends)[:-50]:
+                del self._ends[old]
         elif event in ("memberJoin", "memberUpdate", "memberLeave") and (s := self.servers.get(d["serverId"])):
             who = d["userId"] if event == "memberLeave" else d["member"]["userId"]
             s["members"] = [m for m in s["members"] if m["userId"] != who] + ([] if event == "memberLeave" else [d["member"]])
@@ -405,7 +425,7 @@ class Bot:
                 await (i.suggest([]) if i.type == "autocomplete" else i.done() if f else i.fail("Ce bot ne sait plus répondre à ça."))
         except Exception as e:  # noqa: BLE001
             await self._trouble(e)
-            if not i.answered:
+            if not i.answered or i.waiting:
                 try:
                     await i.fail("Le bot a rencontré une erreur.")
                 except DeclinedError:

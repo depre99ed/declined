@@ -1199,6 +1199,10 @@ impl State {
             DeliveryState::Delivered => 2,
             DeliveryState::Read => 3,
         };
+        // Accusé en retard, pour un salon supprimé entre-temps : ne pas lui refaire un journal.
+        if !self.chans.contains_key(chan) && self.locate(chan).is_none() {
+            return;
+        }
         let old = self.delivered.get(msg).copied().unwrap_or(DeliveryState::Sending);
         if rank(new) > rank(old) {
             self.delivered.insert(msg.into(), new);

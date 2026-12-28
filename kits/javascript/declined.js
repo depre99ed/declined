@@ -31,17 +31,28 @@ class Interaction {
     this.options ??= {};
     this.values ??= [];
     this.answered = false;
+    /** « réfléchit… » affiché, et rien de plus pour l'instant. */
+    this.waiting = false;
   }
   #answer({ filePaths, ...answer }) {
-    this.answered = true;
-    return this.bot.call("respond", { interactionId: this.id, answer, ...(filePaths ? { filePaths } : {}) });
+    return this.#sent("respond", { answer, ...(filePaths ? { filePaths } : {}) }, answer.type === "wait");
+  }
+  /** Une réponse refusée (trop longue, mal écrite) n'en est pas une : la personne doit en recevoir une autre. */
+  async #sent(method, params, waiting = false) {
+    const before = [this.answered, this.waiting];
+    [this.answered, this.waiting] = [true, waiting];
+    try {
+      return await this.bot.call(method, { interactionId: this.id, ...params });
+    } catch (e) {
+      [this.answered, this.waiting] = before;
+      throw e;
+    }
   }
   /** Répond dans le salon. `{ ephemeral: true }` : visible de cette personne seule. Rend le message. */
   async reply(m) {
     const { ephemeral, ...rest } = body(m);
     if (ephemeral) return { id: await this.#answer({ type: "message", ...rest }), ephemeral: true };
-    this.answered = true;
-    return this.bot.call("sendMessage", { channelId: this.channelId, interactionId: this.id, ...rest });
+    return this.#sent("sendMessage", { channelId: this.channelId, ...rest });
   }
   /** « … réfléchit » : à appeler si la réponse demande plus de quelques secondes. */
   wait() {
@@ -86,6 +97,8 @@ class Bot extends EventEmitter {
   #handlers = { command: new Map(), autocomplete: new Map(), component: [], form: [] };
   #waiting = new Map();
   #hooks = new Set();
+  /** Morceaux finis il y a peu : id → allé au bout. */
+  #ends = new Map();
   #timers = new Map();
   #next = 1;
   #child = null;
@@ -268,8 +281,16 @@ class Bot extends EventEmitter {
   }
   /** Joue jusqu'au bout. Rend `false` si le morceau a été arrêté. */
   async playToEnd(channelId, file, options) {
-    await this.play(channelId, file, options);
-    return (await this.waitFor("audioEnd", (e) => e.channelId === channelId, { time: 4 * 3600_000 }))?.finished ?? false;
+    const { id } = await this.play(channelId, file, options);
+    // Un son très court peut déjà être fini.
+    if (!this.#ends.has(id)) await this.waitFor("audioEnd", (e) => e.id === id, { time: 4 * 3600_000 });
+    const done = this.#ends.get(id) ?? false;
+    this.#ends.delete(id);
+    return done;
+  }
+  /** Ce qui joue : { id, channelId, positionMs, durationMs, paused }. `null` si rien ne joue. */
+  playing() {
+    return this.call("audio", { action: "state" });
   }
   pause() {
     return this.call("audio", { action: "pause" });
@@ -331,6 +352,10 @@ class Bot extends EventEmitter {
     }
     if (event === "serverJoin" || event === "serverUpdate") this.servers.set(data.id, data);
     if (event === "serverLeave") this.servers.delete(data.serverId);
+    if (event === "audioEnd") {
+      this.#ends.set(data.id, data.finished);
+      if (this.#ends.size > 50) this.#ends.delete(this.#ends.keys().next().value);
+    }
     const s = this.servers.get(data?.serverId);
     if (s && (event === "memberJoin" || event === "memberUpdate")) s.members = [...s.members.filter((m) => m.userId !== data.member.userId), data.member];
     if (s && event === "memberLeave") s.members = s.members.filter((m) => m.userId !== data.userId);
@@ -374,7 +399,7 @@ class Bot extends EventEmitter {
       if (!i.answered) await (i.type === "autocomplete" ? i.suggest([]) : f ? i.done() : i.fail("Ce bot ne sait plus répondre à ça."));
     } catch (e) {
       this.#trouble(e);
-      if (!i.answered) await i.fail("Le bot a rencontré une erreur.").catch(() => {});
+      if (!i.answered || i.waiting) await i.fail("Le bot a rencontré une erreur.").catch(() => {});
     }
   }
 

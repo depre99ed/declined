@@ -56,8 +56,12 @@ async def ecrire(_):
     for serveur, qui in list(entrees):
         await crediter(serveur, qui)
     for cle in list(sales):
-        sales.discard(cle)
-        await bot.store.set(cle, fiches[cle])
+        sales.discard(cle)  # avant d'écrire : ce qui change pendant l'écriture repart au tour suivant
+        try:
+            await bot.store.set(cle, fiches[cle])
+        except BaseException:
+            sales.add(cle)  # pas enregistrée : on réessaiera
+            raise
     await tableau()
 
 
@@ -82,8 +86,8 @@ def est_bot(serveur, qui):
 
 @bot.on("message")
 async def message(m):
-    serveur, qui = serveur_de(m["channelId"]), m["authorId"]
-    if not serveur or m.get("webhook") or est_bot(serveur, qui):
+    serveur, qui = m["serverId"], m["authorId"]
+    if not serveur or m.get("webhook") or m["authorIsBot"]:
         return
     xp = 0
     if time.time() - dernier.get((serveur, qui), 0) >= PAUSE:

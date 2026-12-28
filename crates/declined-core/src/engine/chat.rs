@@ -519,7 +519,8 @@ impl State {
                     d.open = true;
                     if first && !mine {
                         let friend = self.contacts.get(&author).is_some_and(|c| c.rec.rel == Relationship::Friend);
-                        self.dms.get_mut(&scope.space).expect("présent").request = !friend;
+                        let bot = self.is_bot(&author);
+                        self.dms.get_mut(&scope.space).expect("présent").request = !friend && !bot;
                     }
                     self.save_dm(&scope.space);
                 }
@@ -945,7 +946,13 @@ impl State {
         if scope.chan != id && !self.dms.contains_key(&id) {
             return Err("conversation inconnue".into());
         }
-        if self.dms.contains_key(&id) {
+        // Un bot d'un de mes serveurs n'est pas un inconnu : un administrateur l'y a mis, et je peux le bloquer.
+        let bot = self.is_bot(from);
+        if let Some(d) = self.dms.get_mut(&id) {
+            if bot && std::mem::take(&mut d.request) {
+                self.save_dm(&id);
+                self.emit_space(&id);
+            }
             return Ok(());
         }
         let friend = self.contacts.get(from).is_some_and(|c| c.rec.rel == Relationship::Friend);
@@ -956,7 +963,7 @@ impl State {
                 _ => {}
             }
         }
-        self.dms.insert(id.clone(), DmRec { peer: from.into(), open: false, request: !friend, ephemeral: None });
+        self.dms.insert(id.clone(), DmRec { peer: from.into(), open: false, request: !friend && !bot, ephemeral: None });
         self.save_dm(&id);
         self.chans.entry(id.clone()).or_insert_with(|| ChanRec { space: id.clone(), ..Default::default() });
         self.keep(from);

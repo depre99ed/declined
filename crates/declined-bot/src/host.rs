@@ -301,7 +301,10 @@ impl Host {
                     }
                     Err(_) => return,
                 };
-                for e in seen.translate(ev) {
+                for mut e in seen.translate(ev) {
+                    if e.0.starts_with("message") && e.1["authorId"].is_string() {
+                        place(&app, &mut e.1).await;
+                    }
                     if tx.send(e).is_err() {
                         return;
                     }
@@ -310,6 +313,18 @@ impl Host {
         });
         out
     }
+}
+
+/// Où ce message a été écrit, et par qui : le programme n'a pas à le retrouver.
+async fn place(app: &App, m: &mut Value) {
+    let Ok(e) = app.engine() else { return };
+    let st = e.st.lock().await;
+    let (chan, author) = (m["channelId"].as_str().unwrap_or(""), m["authorId"].as_str().unwrap_or(""));
+    let at = st.locate(chan).filter(|(space, _)| space.starts_with('s'));
+    let bot = st.is_bot(author);
+    m["parentChannelId"] = json!(at.as_ref().filter(|(_, parent)| parent != chan).map(|a| &a.1));
+    m["serverId"] = json!(at.map(|a| a.0));
+    m["authorIsBot"] = json!(bot);
 }
 
 /// Dernier état connu, pour dire ce qui a changé plutôt que de tout renvoyer.
@@ -406,7 +421,7 @@ impl Seen {
             CoreEvent::TransferProgress { attachment_id, state, .. } if json!(state) == "available" => vec![("attachment", json!({ "attachmentId": attachment_id }))],
             CoreEvent::Typing { channel_id, user_id, until } if user_id != self.me => vec![("typing", json!({ "channelId": channel_id, "userId": user_id, "until": until }))],
             CoreEvent::VoiceUpdated { channel_id, states } => self.voice(channel_id, json!(states)),
-            CoreEvent::BotAudioEnd { channel_id, finished } => vec![("audioEnd", json!({ "channelId": channel_id, "finished": finished }))],
+            CoreEvent::BotAudioEnd { id, channel_id, finished } => vec![("audioEnd", json!({ "id": id, "channelId": channel_id, "finished": finished }))],
             CoreEvent::UserUpdated { user } => {
                 let u = json!(user);
                 let now = json!({ "userId": u["userId"], "displayName": u["displayName"], "status": u["status"], "avatar": u["avatar"]["id"] });

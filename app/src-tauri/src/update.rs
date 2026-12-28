@@ -208,26 +208,61 @@ pub fn clean() {
 }
 
 async fn download(http: &reqwest::Client, m: &Manifest, dir: &Path, progress: impl Fn(f64)) -> Result<PathBuf, String> {
-    let cut = |_| "Téléchargement interrompu. Réessaie dans un instant.".to_string();
+    let r = fetch_file(http, m, dir, progress).await;
+    if r.is_err() {
+        let _ = tokio::fs::remove_file(dir.join("installeur.part")).await;
+    }
+    r
+}
+
+async fn fetch_file(http: &reqwest::Client, m: &Manifest, dir: &Path, progress: impl Fn(f64)) -> Result<PathBuf, String> {
+    const TRIES: u32 = 5;
+    let cut = "Téléchargement interrompu. Réessaie dans un instant.";
     let disk = |e: std::io::Error| format!("Écriture impossible : {e}");
-    let mut r = http.get(&m.url).send().await.map_err(cut)?.error_for_status().map_err(cut)?;
     tokio::fs::create_dir_all(dir).await.map_err(disk)?;
     let part = dir.join("installeur.part");
     let mut f = tokio::fs::File::create(&part).await.map_err(disk)?;
     let (mut h, mut got) = (BuildHasher::new(), 0u64);
-    while let Some(c) = r.chunk().await.map_err(cut)? {
-        got += c.len() as u64;
-        if got > m.size {
-            break;
+    // Une coupure (Wi-Fi, Tor) ne fait pas tout recommencer : on reprend là où on en était. Le tout est vérifié à la fin.
+    let (mut fails, mut rounds) = (0, 0);
+    'whole: while got < m.size {
+        if fails > 0 {
+            if fails >= TRIES || rounds > 60 {
+                return Err(cut.into());
+            }
+            tokio::time::sleep(if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(1 << fails.min(3)) }).await;
         }
-        h.update(&c);
-        f.write_all(&c).await.map_err(disk)?;
-        progress(got as f64 / m.size as f64);
+        (fails, rounds) = (fails + 1, rounds + 1);
+        let mut ask = http.get(&m.url);
+        if got > 0 {
+            ask = ask.header(reqwest::header::RANGE, format!("bytes={got}-"));
+        }
+        let Ok(mut r) = ask.send().await else { continue };
+        if !r.status().is_success() {
+            if r.status().is_client_error() {
+                return Err(cut.into());
+            }
+            continue;
+        }
+        if got > 0 && r.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+            // Ce serveur ne sait pas reprendre : depuis le début.
+            f = tokio::fs::File::create(&part).await.map_err(disk)?;
+            (h, got) = (BuildHasher::new(), 0);
+        }
+        while let Ok(Some(c)) = r.chunk().await {
+            got += c.len() as u64;
+            if got > m.size {
+                break 'whole;
+            }
+            h.update(&c);
+            f.write_all(&c).await.map_err(disk)?;
+            progress(got as f64 / m.size as f64);
+            fails = 1; // ça avance : seules des coupures sans rien recevoir épuisent les essais
+        }
     }
     f.sync_all().await.map_err(disk)?;
     drop(f);
     if got != m.size || Some(h.finalize()) != hash_of(m) {
-        let _ = tokio::fs::remove_file(&part).await;
         return Err("Le fichier reçu n'est pas celui qui a été signé : refusé.".into());
     }
     let exe = dir.join(if cfg!(target_os = "android") { "Declined.apk" } else { "Declined-installeur.exe" });
@@ -341,6 +376,36 @@ mod tests {
             assert!(download(&http, &m, &d, |_| {}).await.is_err(), "{file}");
             assert!(!d.join("installeur.part").exists());
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Coupé trois fois en route : le fichier arrive quand même, entier, sans tout reprendre.
+    #[tokio::test]
+    async fn a_cut_download_resumes_where_it_stopped() {
+        let exe: Arc<Vec<u8>> = Arc::new((0..400_000u32).map(|i| (i * 7 % 251) as u8).collect());
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/x.exe", l.local_addr().unwrap());
+        let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (body, count) = (exe.clone(), sent.clone());
+        tokio::spawn(async move {
+            for n in 0.. {
+                let Ok((mut s, _)) = l.accept().await else { return };
+                let mut b = [0; 2048];
+                let k = s.read(&mut b).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&b[..k]).to_lowercase();
+                let from: usize = head.split("range: bytes=").nth(1).and_then(|r| r.split('-').next()?.parse().ok()).unwrap_or(0);
+                let status = if from > 0 { "206 Partial Content" } else { "200 OK" };
+                let _ = s.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len() - from).as_bytes()).await;
+                let end = if n < 3 { (from + 100_000).min(body.len()) } else { body.len() };
+                count.fetch_add(end - from, Ordering::Relaxed);
+                let _ = s.write_all(&body[from..end]).await;
+            }
+        });
+        let m = Manifest { version: "9.0.0".into(), url: base, size: exe.len() as u64, hash: hex(&release::hash_build(&exe)), notes: String::new(), signature: String::new(), android: None };
+        let d = std::env::temp_dir().join(format!("declined-test-reprise-{}", std::process::id()));
+        let got = download(&builder().build().unwrap(), &m, &d, |_| {}).await.unwrap();
+        assert_eq!(std::fs::read(&got).unwrap(), *exe);
+        assert!(sent.load(Ordering::Relaxed) < exe.len() * 3 / 2, "presque rien n'est envoyé deux fois");
         let _ = std::fs::remove_dir_all(&d);
     }
 

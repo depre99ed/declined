@@ -1598,7 +1598,9 @@ impl App {
                 return ok(st.view_server(&sid).and_then(|s| s.sounds.into_iter().find(|x| x.id == id)));
             }
             "joinVoice" | "startDmCall" | "acceptCall" => {
+                let chan = get::<String>(&a, if method == "joinVoice" { "channelId" } else { "dmId" }).unwrap_or_default();
                 e.st.lock().await.bot_may_join(&get::<String>(&a, "channelId").unwrap_or_default())?;
+                e.gather(&chan).await?;
                 e.open_route().await?
             }
             _ => {}

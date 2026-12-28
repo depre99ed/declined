@@ -3,6 +3,7 @@
   zone de saisie, panneau de droite (membres / profil / fil / recherche), glisser-déposer de fichiers.
 -->
 <script lang="ts">
+  import BotReaders from "../bots/BotReaders.svelte";
   import type { Channel, DmChannel, Server } from "../../api/types";
   import { core, errorText } from "../../state/core.svelte";
   import { nav } from "../../state/nav.svelte";
@@ -11,7 +12,7 @@
   import ChatBar from "../mobile/ChatBar.svelte";
   import { call } from "../../call/call.svelte";
   import { droppedFiles } from "../../util/drop";
-  import { Upload, TriangleAlert, CircleDot, ShieldAlert, Ban, Bot } from "../../icons";
+  import { Upload, TriangleAlert, CircleDot, ShieldAlert, Ban } from "../../icons";
   import ChatHeader from "./ChatHeader.svelte";
   import DmCallPanel from "../call/DmCallPanel.svelte";
   import MessageList from "./MessageList.svelte";
@@ -92,8 +93,6 @@
         (err) => ui.toast("error", errorText(err)),
       );
   }
-  /** Bots qui reçoivent tout ce qui s'écrit ici, choisis par un administrateur. */
-  const readers = $derived((server?.bots ?? []).filter((b) => b.readingIds.includes(thread?.parentChannelId ?? channelId)));
 </script>
 
 {#if vp.mobile}
@@ -121,12 +120,7 @@
         <span><strong>{other.displayName}</strong> utilise une version non officielle de Declined : l'effacement de tes messages et la protection contre les captures ne sont pas garantis chez cette personne.</span>
       </div>
     {/if}
-    {#if readers.length}
-      <div class="notice bot" role="note">
-        <Bot size={16} />
-        <span>{readers.length > 1 ? "Des bots lisent" : "Un bot lit"} tous les messages de ce salon : <strong>{readers.map((b) => core.displayName(b.userId, server?.id)).join(", ")}</strong>.</span>
-      </div>
-    {/if}
+    <BotReaders {server} channelId={thread?.parentChannelId ?? channelId} />
     {#if other?.recordingDetected}
       <div class="notice rec" role="note">
         <CircleDot size={16} />
@@ -202,10 +196,6 @@
 </div>
 
 <style>
-  .notice.bot {
-    border-color: var(--line-input);
-    color: var(--text-muted);
-  }
   .content {
     flex: 1;
     min-height: 0;

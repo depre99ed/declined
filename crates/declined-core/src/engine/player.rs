@@ -56,6 +56,8 @@ fn image(v: &Video, b: &[u8], n: u64) -> Vec<u8> {
 pub struct Track {
     /// Type de trame : la voix, ou le son d'un partage (seulement à ceux qui regardent).
     kind: u8,
+    /// Distingue deux morceaux du même salon : la fin du premier n'est pas celle du second.
+    id: String,
     packets: Vec<Vec<u8>>,
     stereo: bool,
     chan: String,
@@ -67,7 +69,7 @@ pub struct Track {
 impl Track {
     fn view(&self) -> Value {
         let ms = |n: usize| n * FRAME.as_millis() as usize;
-        json!({ "channelId": self.chan, "positionMs": ms(self.at.load(Relaxed)), "durationMs": ms(self.packets.len()), "paused": self.paused.load(Relaxed) })
+        json!({ "id": self.id, "channelId": self.chan, "positionMs": ms(self.at.load(Relaxed)), "durationMs": ms(self.packets.len()), "paused": self.paused.load(Relaxed) })
     }
 
     /// Même forme que lib/call/frame.ts : en-tête, charge, une copie du paquet précédent, et toujours la même taille.
@@ -117,7 +119,7 @@ impl Engine {
         if video.is_some() {
             self.st.lock().await.voice_set(|p| p.streaming = true)?;
         }
-        let t = Arc::new(Track { kind, packets, stereo, chan: chan.into(), at: AtomicUsize::new(0), paused: AtomicBool::new(false), stopped: AtomicBool::new(false) });
+        let t = Arc::new(Track { kind, id: hex::encode(rand::random::<[u8; 8]>()), packets, stereo, chan: chan.into(), at: AtomicUsize::new(0), paused: AtomicBool::new(false), stopped: AtomicBool::new(false) });
         if let Some(old) = self.player.lock().unwrap().replace(t.clone()) {
             old.stopped.store(true, Relaxed);
         }
@@ -193,7 +195,7 @@ impl Engine {
         if video.is_some() && last {
             let _ = self.st.lock().await.voice_set(|p| p.streaming = false);
         }
-        let _ = self.events.send(CoreEvent::BotAudioEnd { channel_id: t.chan.clone(), finished });
+        let _ = self.events.send(CoreEvent::BotAudioEnd { id: t.id.clone(), channel_id: t.chan.clone(), finished });
     }
 
     /// « pause », « resume », « stop » ou « state ». Rend ce qui joue, ou rien.

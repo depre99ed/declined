@@ -104,7 +104,8 @@ export interface Events {
   voiceJoin: { channelId: Id; userId: Id; state: VoiceState };
   voiceUpdate: { channelId: Id; userId: Id; state: VoiceState; before: VoiceState };
   voiceLeave: { channelId: Id; userId: Id };
-  audioEnd: { channelId: Id; finished: boolean };
+  /** `id` : celui que `play` a rendu. */
+  audioEnd: { id: Id; channelId: Id; finished: boolean };
   timer: { id: string; data: any; at: number };
   typing: { channelId: Id; userId: Id; until: number };
   attachment: { attachmentId: Id };
@@ -113,6 +114,8 @@ export interface Events {
   error: Error;
   stop: number | null;
 }
+
+export interface Playing { id: Id; channelId: Id; positionMs: number; durationMs: number; paused: boolean }
 
 export class DeclinedError extends Error {}
 
@@ -187,9 +190,11 @@ export class Bot extends EventEmitter {
   timer(id: string, f: (data: any, timer: { id: string; at: number }) => unknown): this;
   later(id: string, when: number | Date, data?: unknown): Promise<Timer>;
   cancelTimer(id: string): Promise<boolean>;
-  play(channelId: Id, file: string, options?: { volume?: number }): Promise<{ channelId: Id; positionMs: number; durationMs: number; paused: boolean }>;
-  playVideo(channelId: Id, file: string, options?: { volume?: number; height?: number }): Promise<{ channelId: Id; positionMs: number; durationMs: number; paused: boolean }>;
+  play(channelId: Id, file: string, options?: { volume?: number }): Promise<Playing>;
+  playVideo(channelId: Id, file: string, options?: { volume?: number; height?: number }): Promise<Playing>;
   playToEnd(channelId: Id, file: string, options?: { volume?: number }): Promise<boolean>;
+  /** Ce qui joue, ou `null`. */
+  playing(): Promise<Playing | null>;
   pause(): Promise<unknown>;
   resume(): Promise<unknown>;
   stopAudio(): Promise<unknown>;

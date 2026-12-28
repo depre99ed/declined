@@ -106,6 +106,8 @@ pub enum OwnMsg {
     Gift(String),
     /// Où me laisser ce qui m'est destiné quand je suis éteint. `n` ne fait que croître.
     Mailbox { n: u64, addr: Option<MailboxAddress> },
+    /// Qui est avec moi dans l'appel que je tiens sur cet appareil : pour le reprendre ailleurs sans perdre personne.
+    Room { chan: String, people: Vec<String> },
 }
 
 #[cfg(test)]

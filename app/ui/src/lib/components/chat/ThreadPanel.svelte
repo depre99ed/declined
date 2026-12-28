@@ -7,6 +7,7 @@
   import { tooltip } from "../../actions/tooltip";
   import { MessagesSquare, X, Ellipsis, PanelRight, ArrowLeft } from "../../icons";
   import ConfirmModal from "../ui/ConfirmModal.svelte";
+  import BotReaders from "../bots/BotReaders.svelte";
   import MessageList from "./MessageList.svelte";
   import Composer from "./Composer.svelte";
   import TimeoutNotice from "./TimeoutNotice.svelte";
@@ -68,6 +69,7 @@
     {#if !full}<button type="button" class="b" aria-label="Fermer le fil" use:tooltip={{ text: "Fermer", side: "bottom" }} onclick={() => (nav.openThread = null)}><X size={20} /></button>{/if}
   </header>
   {#if live}
+    <BotReaders {server} channelId={live.parentChannelId} />
     <MessageList />
     <div class="tslot"><TypingIndicator channelId={threadId} serverId={server?.id ?? null} {slowmode} {cooldown} /></div>
     {#if excluded}

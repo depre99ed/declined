@@ -1483,7 +1483,7 @@ pub enum CoreEvent {
     VoiceMoved { channel_id: Id, to_channel_id: Id, by_user_id: Id },
     /// Pour le programme d'un bot seulement : le son qu'il joue est fini, ou arrêté.
     #[serde(rename = "bot.audioEnd", rename_all = "camelCase")]
-    BotAudioEnd { channel_id: Id, finished: bool },
+    BotAudioEnd { id: Id, channel_id: Id, finished: bool },
     /// Pour la coque seulement : notification Windows.
     #[serde(rename = "notify", rename_all = "camelCase")]
     Notify { title: String, body: String, channel_id: Id },

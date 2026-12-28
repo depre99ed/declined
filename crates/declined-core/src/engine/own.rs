@@ -674,6 +674,7 @@ impl State {
         }
         if let Some((scope, msg)) = self.own_voice_state() {
             self.tell(&node, &OwnMsg::Voice { scope, msg }, false);
+            self.tell_room();
         }
         self.emit(CoreEvent::DevicesChanged);
     }
@@ -849,6 +850,10 @@ impl State {
             }
             OwnMsg::Voice { scope, msg } => {
                 self.on_own_voice(via, scope, msg);
+                Ok(())
+            }
+            OwnMsg::Room { chan, people } => {
+                self.voice.elsewhere = Some((via, chan, people.into_iter().take(500).collect()));
                 Ok(())
             }
             OwnMsg::CallTaken { chan } => {

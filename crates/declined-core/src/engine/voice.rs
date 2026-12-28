@@ -78,6 +78,8 @@ pub struct Voice {
     pub rooms: BTreeMap<String, BTreeMap<Uid, Peer>>,
     pub mine: Option<Mine>,
     pub ringing: BTreeMap<String, Uid>,
+    /// Appel que tient un autre de mes appareils, et les gens qui y sont, d'après lui.
+    pub elsewhere: Option<([u8; 32], String, BTreeSet<Uid>)>,
     pub hub: Arc<Mutex<Hub>>,
     /// Préparé pour l'appel que je vais rejoindre, puis utilisé.
     pub next: Option<Route>,
@@ -147,7 +149,29 @@ impl State {
         self.emit_voice(&chan);
         if let Some((scope, msg)) = self.own_voice_state() {
             self.tell_all(&OwnMsg::Voice { scope, msg }, false);
+            self.tell_room();
         }
+    }
+
+    /// Dit à mes autres appareils qui est avec moi, pour qu'ils sachent qui retrouver avant de prendre la suite.
+    pub(super) fn tell_room(&mut self) {
+        if self.account.is_none() {
+            return;
+        }
+        let Some(m) = &self.voice.mine else { return };
+        let msg = OwnMsg::Room { chan: m.chan.clone(), people: self.call_peers() };
+        self.tell_all(&msg, false);
+    }
+
+    /// Reprendre ici l'appel tenu ailleurs : ceux que je ne pourrais pas encore entendre depuis cet appareil. `None` :
+    /// je n'y suis sur aucun autre. Zéro personne en tout : l'autre appareil ne l'a pas (encore) dit.
+    fn not_here_yet(&self, chan: &str) -> Option<(Vec<Uid>, usize)> {
+        let room = self.voice.rooms.get(chan)?;
+        let there = room.get(&self.me).filter(|p| p.node != *self.device.node_id())?;
+        let Some((_, _, people)) = self.voice.elsewhere.as_ref().filter(|(n, c, _)| c == chan && *n == there.node) else { return Some((vec![String::new()], 0)) };
+        let humans: Vec<&Uid> = people.iter().filter(|u| !self.is_bot(u)).collect();
+        let missing = humans.iter().filter(|u| !room.contains_key(**u) || !self.reaches(u)).map(|u| u.to_string()).collect();
+        Some((missing, humans.len()))
     }
 
     fn send_key(&mut self, to: &[Uid]) {
@@ -537,6 +561,7 @@ impl State {
                     let peers = self.call_peers();
                     self.send_key(&peers);
                     self.film_welcome(from);
+                    self.tell_room();
                     if !self.recorders.is_empty() {
                         self.send_presence(from);
                     }
@@ -590,6 +615,7 @@ impl State {
                 c.close(0u32.into(), b"");
             }
             self.extra_peer_left(uid);
+            self.tell_room();
             // Départ : clé toute neuve, que la personne partie ne peut pas calculer.
             if let Some(m) = &mut self.voice.mine {
                 m.key = CallKey::generate(m.key.generation().wrapping_add(1));
@@ -638,7 +664,9 @@ impl State {
                     }
                     None => {}
                 }
+                let room = self.voice.elsewhere.take().filter(|e| e.0 == via && e.1 == scope.chan);
                 self.own_voice_gone(&via);
+                self.voice.elsewhere = room;
                 self.voice.rooms.entry(chan.into()).or_default().insert(self.me.clone(), Peer { joined_at, mute, deaf, video, streaming, server_mute: false, via: relay, node: via });
                 self.stop_ringing(chan);
                 self.emit_voice(chan);
@@ -650,6 +678,7 @@ impl State {
 
     pub(super) fn own_voice_gone(&mut self, node: &[u8; 32]) {
         let me = self.me.clone();
+        self.voice.elsewhere.take_if(|e| e.0 == *node);
         let rooms: Vec<String> = self.voice.rooms.iter().filter(|(_, r)| r.get(&me).is_some_and(|p| p.node == *node)).map(|(c, _)| c.clone()).collect();
         for c in rooms {
             if let Some(r) = self.voice.rooms.get_mut(&c) {
@@ -760,6 +789,30 @@ const MAIN_ONLY: &str = "Cette personne a une version de Declined qui ne connaî
 const NO_RELAY: &str = "Pour cacher ton adresse IP pendant un appel, il faut un relais. Ajoute-en un dans Paramètres, Relais et réseau.";
 
 impl Engine {
+    /// Avant de continuer ici un appel tenu sur un autre de mes appareils : attend d'être relié à ceux qui y sont.
+    /// L'autre raccroche dès que j'arrive ; entrer trop tôt, c'était se retrouver seul.
+    pub async fn gather(self: &Arc<Self>, chan: &str) -> Res<()> {
+        let start = Instant::now();
+        let limit = Duration::from_secs(if self.tor() { 30 } else { 12 });
+        loop {
+            let missing = self.st.lock().await.not_here_yet(chan);
+            let Some((missing, all)) = missing.filter(|(m, _)| !m.is_empty()) else { return Ok(()) };
+            if start.elapsed() > if all == 0 { Duration::from_millis(1500) } else { limit } {
+                if missing.len() < all || all == 0 {
+                    return Ok(()); // le plus gros est là, les autres suivront
+                }
+                let st = self.st.lock().await;
+                let who = if all == 1 { st.name_of(&missing[0]) } else { "les autres".into() };
+                return Err(Fail(format!("Cet appareil n'arrive pas encore à joindre {who}. L'appel continue sur ton autre appareil : réessaie dans un instant.")));
+            }
+            if start.elapsed().as_millis() % 3000 < 100 {
+                let known = self.st.lock().await.recipients(chan);
+                self.look_for(&known);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
     /// Avant de rejoindre un appel : si je cache mon adresse, prépare le chemin par un relais.
     pub async fn open_route(self: &Arc<Self>) -> Res<()> {
         let tor = self.tor_proxy.is_some();

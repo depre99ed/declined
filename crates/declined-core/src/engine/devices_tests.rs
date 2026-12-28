@@ -1258,3 +1258,62 @@ async fn a_read_once_message_stays_read() {
     })
     .await;
 }
+
+/// Alice et Bob dans un salon vocal de serveur, et le téléphone d'Alice à côté.
+async fn in_a_voice_channel(old_friend: bool) -> (Pc, Pc, Pc, String) {
+    let (pc, bob) = (Pc::new("alice").await, Pc::new("bob").await);
+    if old_friend {
+        bob.state(|st| st.as_1_0_6 = true).await;
+    }
+    befriend(&pc, &bob).await;
+    let phone = link(&pc, "Pixel").await;
+    if !old_friend {
+        settled(&pc, &phone, &bob).await;
+    }
+    let s = pc.call("createServer", json!({ "name": "S", "template": "gaming" })).await;
+    let chan = super::tests::text_channel(&s, "voice");
+    super::tests::join(&pc, &bob, s["id"].as_str().unwrap()).await;
+    until("le serveur est partout", || async { phone.state(|st| st.recipients(&chan).contains(&bob.id)).await && bob.state(|st| st.recipients(&chan).contains(&pc.id)).await }).await;
+    for p in [&pc, &bob] {
+        p.call("joinVoice", json!({ "channelId": chan })).await;
+    }
+    until("à deux", || async { pc.state(|st| st.voice.rooms[&chan].len() == 2).await }).await;
+    until("vu du téléphone", || async { phone.state(|st| st.voice.rooms.get(&chan).is_some_and(|r| r.contains_key(&pc.id))).await }).await;
+    (pc, phone, bob, chan)
+}
+
+/// « Continuer ici » dès l'ouverture de l'appli : la liaison avec l'ami n'est pas encore refaite, et pourtant les deux
+/// se retrouvent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_just_opened_takes_over_the_call_with_everyone_in_it() {
+    let (pc, phone, bob, chan) = in_a_voice_channel(false).await;
+    let node = phone.node().await;
+    for turn in 0..3 {
+        phone.lock().await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        phone.unlock().await;
+        until("vu du téléphone", || async { phone.state(|st| st.voice.rooms.get(&chan).is_some_and(|r| r.contains_key(&pc.id))).await }).await;
+        eprintln!("tour {turn} : {} dans le salon vu du téléphone", phone.state(|st| st.voice.rooms[&chan].len()).await);
+        let t = Instant::now();
+        phone.call("joinVoice", json!({ "channelId": chan })).await;
+        assert_eq!(phone.state(|st| st.voice.rooms[&chan].len()).await, 2, "Bob est là dès l'arrivée");
+        until("le téléphone vu de Bob", || async { bob.state(|st| st.voice.rooms.get(&chan).is_some_and(|r| r.get(&pc.id).is_some_and(|p| p.node == node))).await }).await;
+        until("reliés", || async { phone.app.engine().unwrap().hub.lock().unwrap().peers.get(&bob.id).is_some_and(|p| p.conn.is_some()) }).await;
+        eprintln!("tour {turn} : ensemble en {:.1} s", t.elapsed().as_secs_f32());
+        until("le PC a quitté", || async { pc.state(|st| st.voice.mine.is_none()).await }).await;
+        pc.call("joinVoice", json!({ "channelId": chan })).await;
+        until("le PC a repris", || async { phone.state(|st| st.voice.mine.is_none()).await && pc.state(|st| st.voice.rooms[&chan].len() == 2).await }).await;
+    }
+}
+
+/// L'ami a une version qui ne connaît pas ce téléphone : l'appel reste sur le PC, au lieu de continuer tout seul.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_is_not_moved_where_nobody_could_hear_it() {
+    let (pc, phone, bob, chan) = in_a_voice_channel(true).await;
+    until("le PC l'a dit", || async { phone.state(|st| st.voice.elsewhere.as_ref().is_some_and(|e| e.2.contains(&bob.id))).await }).await;
+    let e = phone.try_call("joinVoice", json!({ "channelId": chan })).await.unwrap_err();
+    assert!(e.contains("L'appel continue sur ton autre appareil"), "{e}");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(phone.state(|st| st.voice.mine.is_none()).await);
+    assert!(pc.state(|st| st.voice.mine.is_some() && st.voice.rooms[&chan].len() == 2).await && bob.state(|st| st.voice.rooms[&chan].len() == 2).await);
+}

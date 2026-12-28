@@ -188,7 +188,7 @@ Un administrateur peut aussi réserver une commande à des rôles ou à des salo
 | `i.fail("…")` | `await i.fail("…")` | refus, visible de cette personne seule |
 | `i.remove(id)` | `await i.remove(id)` | efface une réponse privée |
 
-Réponds dans les **15 secondes**, ou appelle `wait()`. Tu peux ensuite répondre plusieurs fois, pendant un quart d'heure. Si ta fonction ne répond rien, le kit clôt la demande pour toi ; si elle plante, la personne lit « Le bot a rencontré une erreur » et le bot continue.
+Réponds dans les **15 secondes**, ou appelle `wait()`. Tu peux ensuite répondre plusieurs fois, pendant un quart d'heure. Si ta fonction ne répond rien, le kit clôt la demande pour toi ; si elle plante, même après `wait()`, la personne lit « Le bot a rencontré une erreur » et le bot continue. Après `wait()`, c'est à toi de répondre : une tâche lancée à part peut le faire plus tard.
 
 Champs utiles : `i.userId`, `i.channelId`, `i.serverId` (vide en privé), `i.permissions`, `i.options`, `i.values`. En Python : `i.user_id`, `i.channel_id`, `i.server_id`.
 
@@ -284,6 +284,8 @@ bot.command("effacer", "Efface ma fiche", async (i) => {
 
 Aussi : `bot.waitComponent(message, { userId, id, time })`, `bot.waitForm(id, { userId, time })`, `bot.waitFor("message", (m) => …, { time })`. En Python : `i.next(id, time=60)`, `bot.wait_component`, `bot.wait_form`, `bot.wait_for`, en secondes. Une attente ne survit pas à un redémarrage : pour un bouton qui reste des jours, déclare un `bot.component`.
 
+Un clic ou un formulaire ne va qu'à **une seule** attente, la première qui correspond, et passe alors avant ton `bot.component`. Précise donc toujours le message et la personne.
+
 ## Mémoire
 
 `bot.store` garde des valeurs JSON dans le coffre **chiffré** du bot. Pas de base de données, pas de fichier à protéger.
@@ -299,7 +301,9 @@ Deux clics au même instant sont traités en même temps : si tu lis une valeur,
 
 ## Minuteries
 
-Elles sont gardées sur le disque. Une échéance passée pendant que le bot était arrêté est rattrapée une fois, à son retour.
+Elles sont gardées sur le disque. Une échéance passée pendant que le bot était arrêté est rattrapée une fois, à son retour. Mille au plus.
+
+Une minuterie part **au plus une fois** : si le bot s'arrête juste après l'échéance, ou si ton message ne part pas, elle ne revient pas. Pour un rappel qui compte, range-le dans `bot.store`, et ne l'efface qu'une fois le message envoyé.
 
 ```js
 bot.every("menage", 24 * 3600_000, async () => { /* une fois par jour */ });
@@ -332,7 +336,8 @@ Ils s'affichent en haut des salons. Chacun dit s'il vient, et son appli le prév
 
 ```js
 await bot.play(salon, "musique.mp3", { volume: 0.5 });   // entre dans le salon au besoin
-await bot.playToEnd(salon, "suivant.mp3");               // attend la fin
+for (const f of ["un.mp3", "deux.mp3"]) await bot.playToEnd(salon, f);   // une liste : chacun attend la fin du précédent
+const p = await bot.playing();                           // { id, positionMs, durationMs, paused }, ou null
 await bot.pause(); await bot.resume(); await bot.stopAudio(); await bot.leaveVoice();
 ```
 
@@ -355,8 +360,8 @@ Chacun choisit de la regarder. Elle ne part que vers ceux qui la regardent, et l
 
 | Nom | Contenu |
 |---|---|
-| `ready` | `me`, `servers` |
-| `message` | un message qui t'est adressé (ou d'un salon ouvert au bot, ou privé) |
+| `ready` | `me`, `servers`. **Au tout premier lancement, `servers` est vide** : le bot n'est pas encore entré. Son serveur arrive juste après, par `serverJoin` |
+| `message` | un message qui t'est adressé (ou d'un salon ouvert au bot, ou privé), avec `serverId` (vide en privé), `parentChannelId` (le salon, si c'est un fil), `authorIsBot` et `webhook` |
 | `messageUpdate`, `messageDelete` | le message ; `channelId`, `messageId` |
 | `reactionAdd`, `reactionRemove` | sur tes messages : `messageId`, `userId`, `emoji` |
 | `pollVoteAdd`, `pollVoteRemove` | sur tes sondages : `messageId`, `userId`, `choice`, `label` |
@@ -365,7 +370,7 @@ Chacun choisit de la regarder. Elle ne part que vers ceux qui la regardent, et l
 | `channelCreate`, `channelUpdate`, `channelDelete` | `serverId`, `channel` ; `before` |
 | `roleCreate`, `roleUpdate`, `roleDelete` | `serverId`, `role` ; `before` |
 | `voiceJoin`, `voiceUpdate`, `voiceLeave` | `channelId`, `userId`, `state` (si le vocal lui est permis) |
-| `audioEnd` | `channelId`, `finished` (faux si le morceau a été arrêté) |
+| `audioEnd` | `id` (celui que `play` a rendu), `channelId`, `finished` (faux si le morceau a été arrêté ou remplacé) |
 | `timer` | `id`, `data`, `at` |
 | `typing` | `channelId`, `userId` (en privé ou dans un salon ouvert au bot) |
 | `eventCreate`, `eventUpdate`, `eventDelete` | `serverId`, `event` ; `before` |

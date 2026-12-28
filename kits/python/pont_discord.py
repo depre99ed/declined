@@ -1303,7 +1303,7 @@ class Pont:
     async def ev_audioEnd(self, d):
         for v in list(self.etat.voice_clients):
             if isinstance(v, Vocal) and v.texte == d["channelId"]:
-                v._fini(d["finished"])
+                v._fin_de(d["id"], d["finished"])
 
     async def ev_error(self, d):
         log.warning("declined-bot : %s", d["message"])
@@ -2788,6 +2788,7 @@ class Vocal(discord.VoiceProtocol):
         if source.is_opus():
             raise discord.ClientException("Avec le pont, donne une source PCM (FFmpegPCMAudio), pas Opus.")
         self.source, self._apres, self._joue, self._pause = source, after, True, False
+        self._id, self._fins = None, {}  # morceau en cours, et fins arrivées avant de connaître son numéro
         self.pont.lancer(self._jouer())
 
     async def _jouer(self):
@@ -2795,7 +2796,9 @@ class Vocal(discord.VoiceProtocol):
         try:
             await asyncio.to_thread(self._preparer, f)
             if self._joue:
-                await self.pont.appel("play", channelId=self.texte, path=str(f))
+                self._id = (await self.pont.appel("play", channelId=self.texte, path=str(f)))["id"]
+                if self._id in self._fins:
+                    self._fini(self._fins[self._id])
         except Exception as e:  # noqa: BLE001 : rendue à `after`, comme discord.py
             self._fini(False, e)
         finally:
@@ -2810,6 +2813,13 @@ class Vocal(discord.VoiceProtocol):
                 if not self._joue or not (b := self.source.read()):
                     break
                 w.writeframes(b)
+
+    def _fin_de(self, id, entier):
+        """La fin d'un morceau remplacé n'est pas celle du suivant."""
+        if self._joue and self._id == id:
+            self._fini(entier)
+        elif self._joue:
+            self._fins[id] = entier
 
     def _fini(self, entier, erreur=None):
         if not self._joue:

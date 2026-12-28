@@ -399,6 +399,9 @@ pub struct State {
     pub joining: HashMap<String, Uid>,
     /// Images d'un aperçu d'invitation (la personne n'est pas encore un contact).
     pub preview_assets: HashSet<AssetHash>,
+    pub bots: super::bots::Bots,
+    /// Photos des webhooks vus dans mes MP et groupes (« conversation/personne »).
+    pub hook_faces: HashMap<String, Vec<AssetHash>>,
     /// (conversation, personne) → tout ce qu'elle y a daté d'avant ceci a été effacé.
     pub wiped: HashMap<(String, Uid), i64>,
     /// Des lignes effacées traînent encore dans les fichiers de la base.
@@ -1234,7 +1237,8 @@ impl State {
     }
 
     fn read_log(&self, chan: &str) -> Res<ChannelLog> {
-        let space = self.chans.get(chan).map(|r| r.space.clone()).ok_or(Fail::from("conversation inconnue"))?;
+        // Pas de fiche : un salon que je vois et où rien ne m'est encore arrivé (un bot, surtout). Il est vide.
+        let space = self.chans.get(chan).map(|r| r.space.clone()).or_else(|| Some(self.locate(chan)?.0)).ok_or(Fail::from("conversation inconnue"))?;
         let scope = Scope { space, chan: chan.into() };
         let mut ops = Vec::new();
         for row in self.store.load_channel_ops(chan)? {

@@ -2,11 +2,13 @@
 import type { DmChannel } from "../../api/types";
 import { core } from "../../state/core.svelte";
 import { ui } from "../../state/ui.svelte";
+import { vp } from "../../state/viewport.svelte";
+import DmWebhooksModal from "../webhooks/DmWebhooksModal.svelte";
 import { avatarOf, initials } from "../../util/avatar";
 import { copyId, userMenuItems } from "../../menus";
 import { hideMenu } from "../../privacy/actions";
 import { openWipe } from "../../wipe";
-import { Check, Eraser, IdCard, LogOut, Pencil } from "../../icons";
+import { Check, Eraser, IdCard, LinkIcon, LogOut, Pencil } from "../../icons";
 import ConfirmModal from "../ui/ConfirmModal.svelte";
 import EditGroupModal from "./EditGroupModal.svelte";
 
@@ -22,6 +24,7 @@ export function dmMenu(e: MouseEvent, dm: DmChannel) {
         { label: "Marquer comme lu", icon: Check, disabled: !dm.unread, onclick: () => core.backend.markRead({ channelId: dm.id, messageId: "" }) },
         { kind: "separator" },
         { label: "Modifier le groupe", icon: Pencil, onclick: () => ui.openModal(EditGroupModal, { dmId: dm.id }) },
+        ...(vp.mobile ? [] : [{ label: "Webhooks", icon: LinkIcon, onclick: () => ui.openModal(DmWebhooksModal, { dm }) }]),
         ...hideMenu(dm.id, title, dm.hidden),
         { label: "Effacer mes messages ici", icon: Eraser, danger: true, onclick: () => openWipe(dm.id, `le groupe ${title}`) },
         {

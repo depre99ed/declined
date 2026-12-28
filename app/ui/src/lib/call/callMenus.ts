@@ -58,6 +58,8 @@ export function participantMenu(s: T.VoiceState, serverId?: T.Id | null, stream 
     items.push({ kind: "separator" });
     if (mute)
       items.push({ label: "Couper le micro pour tous", danger: true, checked: s.serverMute, onclick: () => void core.backend.serverMuteMember({ channelId: s.channelId, userId: s.userId, muted: !s.serverMute }).catch(fail) });
+    const others = move ? (core.server(serverId)?.channels ?? []).filter((c) => c.kind === "voice" && c.id !== s.channelId) : [];
+    if (others.length) items.push({ label: "Déplacer vers", submenu: others.map((c) => ({ label: c.name, onclick: () => void core.backend.moveMember({ channelId: s.channelId, userId: s.userId, toChannelId: c.id }).catch(fail) })) });
     if (move) items.push({ label: "Déconnecter du salon", danger: true, onclick: () => void core.backend.disconnectMember({ channelId: s.channelId, userId: s.userId }).catch(fail) });
   }
   return [...items, { kind: "separator" }, ...base];

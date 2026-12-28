@@ -100,6 +100,10 @@ impl Pc {
         self.events.lock().unwrap().clear();
     }
 
+    pub(super) fn seen(&self, f: impl Fn(&Value) -> bool) -> Vec<Value> {
+        self.events.lock().unwrap().iter().filter(|e| f(e)).cloned().collect()
+    }
+
     pub(super) fn saw(&self, f: impl Fn(&Value) -> bool) -> bool {
         self.events.lock().unwrap().iter().any(f)
     }
@@ -128,7 +132,7 @@ pub(super) async fn befriend(a: &Pc, b: &Pc) -> String {
     a.call("openDm", json!({ "userId": b.id })).await["id"].as_str().unwrap().into()
 }
 
-async fn join(owner: &Pc, who: &Pc, server: &str) {
+pub(super) async fn join(owner: &Pc, who: &Pc, server: &str) {
     let inv = owner.call("createServerInvite", json!({ "serverId": server, "maxUses": 1, "expiresInSeconds": 600 })).await;
     let p = who.call("previewInvite", json!({ "code": inv["code"] })).await;
     assert_eq!(p["server"]["id"], server);
@@ -136,7 +140,7 @@ async fn join(owner: &Pc, who: &Pc, server: &str) {
     assert_eq!(s["id"], server);
 }
 
-fn text_channel(s: &Value, kind: &str) -> String {
+pub(super) fn text_channel(s: &Value, kind: &str) -> String {
     s["channels"].as_array().unwrap().iter().find(|c| c["kind"] == kind).unwrap()["id"].as_str().unwrap().into()
 }
 

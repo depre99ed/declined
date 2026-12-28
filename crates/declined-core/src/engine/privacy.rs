@@ -360,6 +360,7 @@ impl State {
         let hx = hex::encode(h);
         profile_assets(&self.profile).contains(h)
             || self.store.get_record::<(String, String)>("decoration", &hx).ok().flatten().is_some()
+            || self.is_hook_face(h)
             || self.contacts.values().any(|c| profile_assets(&c.card.profile).contains(h))
             || self.spaces.values().any(|s| s.log.state().blobs().any(|b| *b == hx))
     }

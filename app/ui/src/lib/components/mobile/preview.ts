@@ -4,7 +4,7 @@ import { core } from "../../state/core.svelte";
 import { plainText } from "../../util/markdown";
 
 export function lastLine(m: Message): string {
-  const who = core.isMe(m.authorId) ? "Toi" : core.displayName(m.authorId);
+  const who = m.webhook ? m.webhook.name : core.isMe(m.authorId) ? "Toi" : core.displayName(m.authorId);
   if (m.kind === "call") return m.callInfo?.missed ? "Appel manqué" : m.callInfo?.durationMs == null ? "Appel en cours" : "Appel terminé";
   if (m.kind === "pin") return `${who} a épinglé un message`;
   if (m.kind !== "default") return `${who} ${m.content}`;

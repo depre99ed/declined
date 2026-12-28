@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use declined_proto::extra::{self, ChannelExtra, EmojiExtra, ForumTag, RoleExtra, ServerProfile};
+use declined_proto::extra::{self, BotOp, ChannelExtra, EmojiExtra, Event, EventOp, ForumTag, HookOp, MemberMore, RoleExtra, ServerExtra, ServerProfile};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::child;
@@ -188,6 +188,7 @@ pub struct ChannelState {
     pub tags: Vec<ForumTag>,
     /// Plus petit numéro jamais donné à une étiquette : un numéro retiré ne ressert pas.
     pub next_tag: u8,
+    pub created_by: UserId,
 }
 
 impl ChannelState {
@@ -210,6 +211,33 @@ pub struct MemberState {
     pub joined_at: i64,
     /// Profil choisi pour ce serveur seulement.
     pub profile: Option<MemberProfile>,
+    /// Commandes annoncées, si c'est un bot (JSON, relu par `rich::commands`).
+    pub commands: Option<String>,
+    /// Rendez-vous où cette personne compte venir.
+    pub going: BTreeSet<ObjId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EventState {
+    pub id: ObjId,
+    pub event: Event,
+    pub by: UserId,
+}
+
+/// Membre déclaré bot par quelqu'un qui gère le serveur.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BotState {
+    /// Personne qui l'a ajouté.
+    pub owner: UserId,
+    /// Salons qu'il lit en entier.
+    pub read: BTreeSet<ObjId>,
+    /// Sait qui est en vocal, et peut y jouer du son.
+    pub voice: bool,
+    pub rules: Vec<extra::BotRule>,
+    /// Lit aussi les salons qu'il crée ; lit tout ce qu'il voit.
+    pub own: bool,
+    pub all: bool,
+    pub added_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -248,6 +276,21 @@ pub struct SoundState {
     pub volume: u8,
     pub created_by: UserId,
     pub created_at: i64,
+}
+
+/// Webhook déclaré. Retiré, il reste connu : ses anciens messages gardent leur nom.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HookState {
+    pub id: ObjId,
+    pub channel: ObjId,
+    pub name: String,
+    pub avatar: Option<String>,
+    /// Peut prévenir tout le monde (si la personne qui le porte en a le droit).
+    pub everyone: bool,
+    /// Compte qui signe et envoie ses messages : il n'a jamais plus de droits que lui.
+    pub owner: UserId,
+    pub created_at: i64,
+    pub removed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -303,7 +346,18 @@ pub struct ServerState {
     /// Exclusions temporaires. Partir puis revenir n'en efface aucune.
     pub timeouts: BTreeMap<UserId, Vec<TimeoutState>>,
     pub sounds: BTreeMap<ObjId, SoundState>,
+    pub hooks: BTreeMap<ObjId, HookState>,
+    pub bots: BTreeMap<UserId, BotState>,
+    pub events: BTreeMap<ObjId, EventState>,
 }
+
+/// Webhooks en service, puis connus en tout (retirés compris).
+pub const MAX_HOOKS: usize = 30;
+const HOOKS_KEPT: usize = 300;
+pub const MAX_BOTS: usize = 10;
+pub const MAX_EVENTS: usize = 100;
+/// Un rendez-vous sans fin annoncée est passé trois heures après son début.
+pub const EVENT_LENGTH: i64 = 3 * 3_600_000;
 
 pub const MAX_NAME: usize = 100;
 pub const MAX_TOPIC: usize = 1024;
@@ -911,6 +965,109 @@ fn privileged(op: &ServerOp) -> bool {
 // ---------------------------------------------------------------- permissions
 
 impl ServerState {
+    fn apply_hook(&mut self, h: HookOp, op: &ServerOp) {
+        let fits = |st: &Self, channel: &str, name: &str| extra::hook_name_ok(name) && st.channels.get(channel).is_some_and(|c| c.kind == ChannelKind::Text && !c.forum);
+        match h {
+            HookOp::Create { channel, name, avatar, everyone, carrier } => {
+                let id = child('w', &op.id);
+                let owner = match carrier {
+                    None => op.author.clone(),
+                    Some(b) if self.bots.contains_key(&b) => b,
+                    Some(_) => return,
+                };
+                if !fits(self, &channel, &name) || self.live_hooks().count() >= MAX_HOOKS || self.hooks.len() >= HOOKS_KEPT {
+                    return;
+                }
+                self.hooks.insert(id.clone(), HookState { id, channel, name: name.trim().into(), avatar: avatar.map(hex::encode), everyone, owner, created_at: op.at, removed: false });
+            }
+            HookOp::Update { id, channel, name, avatar, everyone } => {
+                if !fits(self, &channel, &name) {
+                    return;
+                }
+                if let Some(w) = self.hooks.get_mut(&id).filter(|w| !w.removed) {
+                    (w.channel, w.name, w.avatar, w.everyone) = (channel, name.trim().into(), avatar.map(hex::encode), everyone);
+                }
+            }
+            HookOp::Remove { id } => {
+                if let Some(w) = self.hooks.get_mut(&id) {
+                    w.removed = true;
+                }
+            }
+        }
+    }
+
+    /// Un bot le reste : redevenir un membre ordinaire lui rendrait tout ce qu'on ne lui envoie pas.
+    /// Déclaré juste avant d'entrer : personne ne le prend un instant pour un membre ordinaire.
+    fn apply_bot(&mut self, b: BotOp, op: &ServerOp) {
+        let BotOp::Put { user, read, voice, rules, own, all } = b;
+        if !crate::ids::valid_uid(&user) || user == self.owner || self.bots.len() >= MAX_BOTS && !self.bots.contains_key(&user) {
+            return;
+        }
+        let read = read.into_iter().filter(|c| self.channels.contains_key(c)).take(MAX_CHANNELS).collect();
+        self.bots.entry(user.clone()).or_insert_with(|| BotState { owner: op.author.clone(), read: BTreeSet::new(), voice: false, rules: Vec::new(), own: false, all: false, added_at: op.at });
+        if let Some(b) = self.bots.get_mut(&user) {
+            let short = |l: &Vec<String>| l.len() <= 25 && l.iter().all(|i| i.len() <= 40);
+            b.rules = rules.into_iter().filter(|r| r.command.chars().count() <= 32 && short(&r.roles) && short(&r.channels)).take(130).collect();
+            (b.read, b.voice, b.own, b.all) = (read, voice, own, all);
+        }
+    }
+
+    /// Rendez-vous : à qui gère le serveur ou ses salons. Tout le reste est ignoré.
+    fn apply_event(&mut self, e: EventOp, op: &ServerOp) {
+        let a = op.author.as_str();
+        if !self.has(a, Permission::ManageServer) && !self.has(a, Permission::ManageChannels) {
+            return;
+        }
+        let fits = |st: &Self, e: &Event| {
+            let line = |s: &str, max: usize| s.chars().count() <= max && crate::ids::clean_text(&s.replace('\n', " "));
+            !e.name.trim().is_empty() && line(&e.name, 100) && line(&e.text, 1000) && line(&e.place, 100) && e.start > 0 && e.end.is_none_or(|x| x > e.start) && e.channel.as_ref().is_none_or(|c| st.channels.contains_key(c))
+        };
+        match e {
+            EventOp::Create(event) if fits(self, &event) => {
+                self.events.retain(|_, x| x.event.end.unwrap_or(x.event.start + EVENT_LENGTH) > op.at - 7 * 86_400_000);
+                if self.events.len() < MAX_EVENTS {
+                    let id = child('v', &op.id);
+                    self.events.insert(id.clone(), EventState { id, event, by: a.into() });
+                }
+            }
+            EventOp::Update { id, event } if fits(self, &event) => {
+                if let Some(x) = self.events.get_mut(&id) {
+                    x.event = event;
+                }
+            }
+            EventOp::Remove { id } => drop(self.events.remove(&id)),
+            _ => {}
+        }
+    }
+
+    pub fn is_bot(&self, user: &str) -> bool {
+        self.bots.contains_key(user)
+    }
+
+    /// Cette personne peut-elle se servir ici de cette commande ? Qui gère le serveur le peut toujours.
+    pub fn may_use(&self, bot: &str, command: &str, user: &str, channel: &str) -> bool {
+        let Some(b) = self.bots.get(bot) else { return false };
+        let roles = self.members.get(user).map(|m| &m.roles);
+        self.has(user, Permission::ManageServer)
+            || b.rules.iter().filter(|r| r.command.is_empty() || r.command == command).all(|r| {
+                !r.off && (r.roles.is_empty() || roles.is_some_and(|m| r.roles.iter().any(|x| m.contains(x)))) && (r.channels.is_empty() || r.channels.iter().any(|c| c == channel))
+            })
+    }
+
+    /// Ce bot lit-il ce salon en entier ?
+    pub fn bot_reads(&self, user: &str, channel: &str) -> bool {
+        self.bots.get(user).is_some_and(|b| b.all || b.read.contains(channel) || b.own && self.channels.get(channel).is_some_and(|c| c.created_by == user))
+    }
+
+    pub fn live_hooks(&self) -> impl Iterator<Item = &HookState> {
+        self.hooks.values().filter(|w| !w.removed)
+    }
+
+    /// Le webhook dont se réclame un message, s'il existe et s'il est bien porté par cet auteur.
+    pub fn hook_of(&self, id: &str, author: &str) -> Option<&HookState> {
+        self.hooks.get(id).filter(|w| w.owner == author)
+    }
+
     pub fn is_member(&self, user: &str) -> bool {
         self.members.contains_key(user)
     }
@@ -1022,7 +1179,7 @@ impl ServerState {
     /// Images et sons dont ce serveur a besoin.
     pub fn blobs(&self) -> impl Iterator<Item = &String> {
         let profiles = self.members.values().filter_map(|m| m.profile.as_ref()).flat_map(|p| p.avatar.iter().chain(&p.banner));
-        self.icon_blob.iter().chain(&self.banner_blob).chain(self.emojis.values().map(|e| &e.blob)).chain(self.sounds.values().map(|s| &s.blob)).chain(profiles)
+        self.icon_blob.iter().chain(&self.banner_blob).chain(self.emojis.values().map(|e| &e.blob)).chain(self.sounds.values().map(|s| &s.blob)).chain(self.hooks.values().filter_map(|w| w.avatar.as_ref())).chain(profiles)
     }
 
     /// Membres qui peuvent lire un salon : ce sont eux qui reçoivent les clés de ce salon.
@@ -1089,7 +1246,7 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
         st.name = name.trim().into();
         st.owner = a.into();
         st.everyone_permissions = Permission::everyone_defaults();
-        st.members.insert(a.into(), MemberState { user: a.into(), nickname: None, roles: BTreeSet::new(), joined_at: op.at, profile: None });
+        st.members.insert(a.into(), MemberState { user: a.into(), nickname: None, roles: BTreeSet::new(), joined_at: op.at, profile: None, commands: None, going: BTreeSet::new() });
         return Ok(());
     }
     if let CreateGroup { name, members } = &op.kind {
@@ -1105,12 +1262,12 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
         st.everyone_permissions = Permission::everyone_defaults()
             | perms_from_slice(&[Permission::ManageServer, Permission::ManageChannels, Permission::PinMessages]);
         for u in std::iter::once(a).chain(members.iter().map(String::as_str)) {
-            st.members.insert(u.into(), MemberState { user: u.into(), nickname: None, roles: BTreeSet::new(), joined_at: op.at, profile: None });
+            st.members.insert(u.into(), MemberState { user: u.into(), nickname: None, roles: BTreeSet::new(), joined_at: op.at, profile: None, commands: None, going: BTreeSet::new() });
         }
         let id = st.id.clone();
         st.channels.insert(id.clone(), ChannelState {
             id, name: String::new(), topic: String::new(), kind: ChannelKind::Text, category_id: None, position: 0,
-            private: false, ephemeral_seconds: None, slowmode_seconds: 0, user_limit: 0, overwrites: Vec::new(), forum: false, tags: Vec::new(), next_tag: 0,
+            private: false, ephemeral_seconds: None, slowmode_seconds: 0, user_limit: 0, overwrites: Vec::new(), forum: false, tags: Vec::new(), next_tag: 0, created_by: a.into(),
         });
         return Ok(());
     }
@@ -1161,6 +1318,16 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
                 need(st, a, Permission::AllowUnofficialClients)?;
                 st.allow_unofficial_clients = *u;
             }
+            // Ce qui n'est pas valable est ignoré, jamais refusé : une version plus ancienne, qui ne lit pas
+            // cette suite, doit juger l'opération de la même façon.
+            if let Some(x) = extra::read::<ServerExtra>(&op.extra).filter(|_| !st.is_group) {
+                if let Some(h) = x.hook {
+                    st.apply_hook(h, op);
+                }
+                if let Some(b) = x.bot {
+                    st.apply_bot(b, op);
+                }
+            }
         }
         TransferOwnership { to } => {
             if !trust && a != st.owner {
@@ -1175,7 +1342,7 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
                 }
                 // Expulsée « en même temps » par quelqu'un de moins haut placé : la cession gagne.
                 st.bans.remove(to);
-                st.members.insert(to.clone(), MemberState { user: to.clone(), nickname: None, roles: BTreeSet::new(), joined_at: op.at, profile: None });
+                st.members.insert(to.clone(), MemberState { user: to.clone(), nickname: None, roles: BTreeSet::new(), joined_at: op.at, profile: None, commands: None, going: BTreeSet::new() });
             }
             st.owner = to.clone();
         }
@@ -1366,6 +1533,7 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
                     forum: forum.is_some(),
                     tags: Vec::new(),
                     next_tag: 0,
+                    created_by: a.into(),
                 };
             if let Some(x) = forum {
                 channel.set_tags(x.tags);
@@ -1491,7 +1659,7 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
             if !invite_code_hash.is_empty() && !st.used_invites.insert(format!("{invite_code_hash}:{user}")) {
                 return Err(OpError::Invalid("invitation déjà utilisée"));
             }
-            st.members.insert(user.clone(), MemberState { user: user.clone(), nickname: None, roles: BTreeSet::new(), joined_at: op.at, profile: None });
+            st.members.insert(user.clone(), MemberState { user: user.clone(), nickname: None, roles: BTreeSet::new(), joined_at: op.at, profile: None, commands: None, going: BTreeSet::new() });
         }
         Leave => {
             if a == st.owner {
@@ -1545,8 +1713,16 @@ fn apply(st: &mut ServerState, op: &ServerOp, j: Option<&Judged>, trust: bool) -
             let m = st.members.get_mut(user).ok_or(OpError::NotMember)?;
             m.nickname = nickname.clone().filter(|n| !n.trim().is_empty());
             // Personne ne choisit le profil d'un autre : un modérateur ne change que le pseudo.
-            if let Some(p) = extra::read::<ServerProfile>(&op.extra).filter(|_| own) {
-                m.profile = member_profile(p);
+            if let Ok((p, rest)) = postcard::take_from_bytes::<ServerProfile>(&op.extra) {
+                if own {
+                    let more = extra::read::<MemberMore>(rest).unwrap_or_default();
+                    m.profile = member_profile(p);
+                    m.commands = more.commands.filter(|c| crate::rich::commands(c).is_some());
+                    m.going = more.going.into_iter().filter(|e| crate::ids::valid(e, "v")).take(MAX_EVENTS).collect();
+                    if let Some(e) = more.event {
+                        st.apply_event(e, op);
+                    }
+                }
             }
         }
         Kick { user, .. } => {
@@ -1701,6 +1877,61 @@ mod tests {
             put(log, n + 2 + i as u8, "alice", K::SetMemberRoles { user: (*w).into(), roles: vec![id.clone()] }).unwrap();
         }
         id
+    }
+
+    fn hook(log: &mut ServerLog, n: u8, author: &str, h: HookOp) -> Result<String, OpError> {
+        let mut o = op(log, n, author, K::UpdateServer { name: None, description: None, icon_blob: None, banner_blob: None, allow_unofficial_clients: None });
+        o.extra = extra::tail(&ServerExtra { hook: Some(h), ..Default::default() });
+        log.check(&o)?;
+        log.extend(vec![o.clone()]);
+        Ok(child('w', &o.id))
+    }
+
+    #[test]
+    fn webhooks_need_the_right_and_never_change_what_older_versions_compute() {
+        let mut log = base();
+        let text = child('c', &put(&mut log, 10, "alice", K::CreateChannel { name: "clips".into(), kind: ChannelKind::Text, category_id: None, private: false }).unwrap());
+        let voice = child('c', &put(&mut log, 11, "alice", K::CreateChannel { name: "Vocal".into(), kind: ChannelKind::Voice, category_id: None, private: false }).unwrap());
+        let new = |c: &str, n: &str| HookOp::Create { channel: c.into(), name: n.into(), avatar: Some([7; 32]), everyone: false, carrier: None };
+        assert_eq!(hook(&mut log, 12, "bob", new(&text, "Pirate")), Err(OpError::Missing(Permission::ManageServer)));
+        let id = hook(&mut log, 13, "alice", new(&text, "Rewind")).unwrap();
+        // Hors bornes : l'opération passe (une version plus ancienne la juge pareil), sans rien créer.
+        for (n, c, name) in [(14, voice.as_str(), "x"), (15, "cinconnu", "x"), (16, text.as_str(), "  "), (17, text.as_str(), "a\u{202e}b")] {
+            let bad = hook(&mut log, n, "alice", new(c, name)).unwrap();
+            assert!(!log.state().hooks.contains_key(&bad), "{name:?}");
+        }
+        let st = log.state();
+        assert_eq!(st.live_hooks().map(|w| (w.name.as_str(), w.owner.as_str())).collect::<Vec<_>>(), [("Rewind", "alice")]);
+        assert!(st.blobs().any(|b| *b == hex::encode([7; 32])), "la photo est gardée");
+        assert!(st.hook_of(&id, "alice").is_some() && st.hook_of(&id, "bob").is_none(), "porté par une seule personne");
+
+        // Un autre administrateur le modifie et le retire, sans en devenir le porteur.
+        role(&mut log, 20, Permission::everyone_defaults() | Permission::ManageServer.bit(), &["bob"]);
+        hook(&mut log, 30, "bob", HookOp::Update { id: id.clone(), channel: text.clone(), name: "Clips".into(), avatar: None, everyone: true }).unwrap();
+        let w = &log.state().hooks[&id];
+        assert_eq!((w.name.as_str(), w.owner.as_str(), w.everyone, w.avatar.is_none()), ("Clips", "alice", true, true));
+        hook(&mut log, 31, "bob", HookOp::Remove { id: id.clone() }).unwrap();
+        assert_eq!(log.state().live_hooks().count(), 0);
+        assert!(log.state().hook_of(&id, "alice").is_some(), "les anciens messages gardent leur nom");
+        hook(&mut log, 32, "alice", HookOp::Update { id: id.clone(), channel: text, name: "Retour".into(), avatar: None, everyone: false }).unwrap();
+        assert!(log.state().hooks[&id].removed, "un webhook retiré ne revient pas");
+
+        // Le même journal lu par une version qui ne connaît pas la suite : tout le reste est identique.
+        let mut old = ServerLog::new("S");
+        old.extend(log.ops().iter().cloned().map(|mut o| { o.extra.clear(); o }).collect());
+        let (mut a, b) = (log.state().clone(), old.state().clone());
+        a.hooks.clear();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_server_has_a_bounded_number_of_webhooks() {
+        let mut log = base();
+        let c = child('c', &put(&mut log, 10, "alice", K::CreateChannel { name: "clips".into(), kind: ChannelKind::Text, category_id: None, private: false }).unwrap());
+        for n in 0..MAX_HOOKS as u8 + 5 {
+            hook(&mut log, 20 + n, "alice", HookOp::Create { channel: c.clone(), name: "x".into(), avatar: None, everyone: false, carrier: None }).unwrap();
+        }
+        assert_eq!(log.state().live_hooks().count(), MAX_HOOKS);
     }
 
     #[test]

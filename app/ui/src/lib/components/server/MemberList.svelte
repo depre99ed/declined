@@ -11,6 +11,7 @@
   import { userMenuItems } from "../../menus";
   import { Crown } from "../../icons";
   import Avatar from "../ui/Avatar.svelte";
+  import BotTag from "../user/BotTag.svelte";
   import SecurityBadges from "../user/SecurityBadges.svelte";
   import TimeoutMark from "../user/TimeoutMark.svelte";
   import EmojiGlyph from "../chat/EmojiGlyph.svelte";
@@ -43,6 +44,7 @@
               <span class="name">
                 <span class="ellipsis"><StyledName name={core.displayName(m.userId, server.id)} decor={persona ? undefined : styleOf(m.userId)} {color} color2={core.roleColor2(server.id, m.userId)} /></span>
                 {#if server.ownerId === m.userId}<span class="crown" use:tooltip={"Propriétaire du serveur"}><Crown size={14} /></span>{/if}
+                <BotTag userId={m.userId} serverId={server.id} />
                 {#if u}<SecurityBadges user={u} size={14} />{/if}
                 <TimeoutMark serverId={server.id} userId={m.userId} />
               </span>

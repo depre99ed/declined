@@ -6,6 +6,7 @@
   import { ui } from "../../state/ui.svelte";
   import { tooltip } from "../../actions/tooltip";
   import { MessagesSquare, X, Ellipsis, PanelRight, ArrowLeft } from "../../icons";
+  import ConfirmModal from "../ui/ConfirmModal.svelte";
   import MessageList from "./MessageList.svelte";
   import Composer from "./Composer.svelte";
   import TimeoutNotice from "./TimeoutNotice.svelte";
@@ -27,6 +28,15 @@
   const canManage = $derived(!!live && !excluded && (core.isMe(live.ownerId) || ctx.can("MANAGE_THREADS")));
   const joined = $derived(live?.memberIds.some((id) => core.isMe(id)));
 
+  const remove = () =>
+    ui.openModal(ConfirmModal, {
+      title: `Supprimer « ${live?.name} »`,
+      text: "Le fil et tous ses messages disparaissent chez tout le monde. Cette action est définitive.",
+      confirm: "Supprimer le fil",
+      danger: true,
+      onconfirm: () => core.backend.deleteThread({ threadId }),
+    });
+
   function menu(e: MouseEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     ui.contextMenu = {
@@ -36,6 +46,7 @@
       items: [
         joined ? { label: "Quitter le fil", onclick: () => core.backend.leaveThread({ threadId }) } : { label: "Rejoindre le fil", onclick: () => core.backend.joinThread({ threadId }) },
         ...(canManage ? [{ label: live?.archived ? "Désarchiver le fil" : "Archiver le fil", onclick: () => core.backend.updateThread({ threadId, archived: !live?.archived }) }] : []),
+        ...(canManage && !full ? [{ label: "Supprimer le fil", danger: true, onclick: remove }] : []),
         { kind: "separator" },
         { label: "Copier l'identifiant du fil", onclick: () => copyId(threadId) },
       ],

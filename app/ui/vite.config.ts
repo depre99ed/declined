@@ -7,7 +7,8 @@ export default defineConfig({
   plugins: [svelte()],
   css: { postcss: { plugins: [hoverOnly()] } },
   clearScreen: false,
-  server: { port: 5173, strictPort: true },
+  // `docs` : le prompt pour une IA est lu dans la documentation.
+  server: { port: 5173, strictPort: true, fs: { allow: [".", "../../docs"] } },
   build: {
     target: "es2022",
     cssCodeSplit: false,

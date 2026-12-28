@@ -78,6 +78,21 @@ const ALL: PrivacyGroup[] = [
           { value: 500, label: "Jusqu'à 500 Mo" },
         ],
       },
+      {
+        key: "autoVideoMaxMb",
+        label: "Vidéos de tes amis",
+        text: "Une vidéo envoyée par un ami peut arriver toute seule jusqu'à cette taille, jamais sur les données mobiles.",
+        cost: "Pour une vidéo plus lourde, il faut appuyer sur Télécharger.",
+        control: [
+          { value: 0, label: "Comme les autres fichiers" },
+          { value: 10, label: "Jusqu'à 10 Mo" },
+          { value: 50, label: "Jusqu'à 50 Mo" },
+          { value: 100, label: "Jusqu'à 100 Mo" },
+          { value: 200, label: "Jusqu'à 200 Mo" },
+          { value: 500, label: "Jusqu'à 500 Mo" },
+          { value: 1000, label: "Jusqu'à 1 Go" },
+        ],
+      },
     ],
   },
   {

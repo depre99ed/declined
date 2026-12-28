@@ -20,7 +20,7 @@ pub fn preset(name: &str) -> Res<Value> {
             "sendTyping": true, "sendReadReceipts": true, "sharePresence": true, "decoyEnabled": true, "decoyLevel": 1,
             "delayMessages": false, "disguiseFiles": false, "constantCallRate": false, "relayCalls": false, "voiceChange": "off",
             "torEnabled": false, "hideTor": false, "myMessagesExpire": null, "leaseDays": 30, "autoLockMinutes": 30,
-            "lockWithWindows": false, "allowMessageRequests": "everyone", "autoDownloadMaxMb": 100,
+            "lockWithWindows": false, "allowMessageRequests": "everyone", "autoDownloadMaxMb": 100, "autoVideoMaxMb": 200,
             "showMessagePreviewInNotifications": true, "discreetNotifications": false, "clipboardGuard": true,
             "remoteControlAlert": false, "wipeAfterErrors": false
         }),
@@ -28,7 +28,7 @@ pub fn preset(name: &str) -> Res<Value> {
             "sendTyping": true, "sendReadReceipts": true, "sharePresence": true, "decoyEnabled": true, "decoyLevel": 3,
             "delayMessages": false, "disguiseFiles": true, "constantCallRate": true, "relayCalls": false, "voiceChange": "off",
             "torEnabled": false, "hideTor": true, "myMessagesExpire": null, "leaseDays": 30, "autoLockMinutes": 10,
-            "lockWithWindows": true, "allowMessageRequests": "friends_of_friends", "autoDownloadMaxMb": 25,
+            "lockWithWindows": true, "allowMessageRequests": "friends_of_friends", "autoDownloadMaxMb": 25, "autoVideoMaxMb": 200,
             "showMessagePreviewInNotifications": false, "discreetNotifications": false, "clipboardGuard": true,
             "remoteControlAlert": true, "wipeAfterErrors": false
         }),
@@ -36,7 +36,7 @@ pub fn preset(name: &str) -> Res<Value> {
             "sendTyping": false, "sendReadReceipts": false, "sharePresence": false, "decoyEnabled": true, "decoyLevel": 5,
             "delayMessages": true, "disguiseFiles": true, "constantCallRate": true, "relayCalls": true, "voiceChange": "off",
             "torEnabled": true, "hideTor": true, "myMessagesExpire": 86400, "leaseDays": 7, "autoLockMinutes": 5,
-            "lockWithWindows": true, "allowMessageRequests": "nobody", "autoDownloadMaxMb": 10,
+            "lockWithWindows": true, "allowMessageRequests": "nobody", "autoDownloadMaxMb": 10, "autoVideoMaxMb": 10,
             "showMessagePreviewInNotifications": false, "discreetNotifications": true, "clipboardGuard": true,
             "remoteControlAlert": true, "wipeAfterErrors": true
         }),

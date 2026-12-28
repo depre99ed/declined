@@ -40,6 +40,17 @@
   </Row>
 </Section>
 
+{#if !vp.mobile}
+  <Section id="webhooks" title="Webhooks sur ce PC" text="Un logiciel de ce PC peut poster dans un salon par une adresse locale. Rien n'est ouvert sur Internet. Le mode fantôme ferme la réception.">
+    <Row label="Recevoir les webhooks" text="S'allume tout seul quand tu copies l'adresse d'un webhook.">
+      {#snippet control()}<Toggle label="Recevoir les webhooks" checked={s.webhooksLocal} onchange={(v) => core.setSettings({ webhooksLocal: v })} />{/snippet}
+    </Row>
+    <Row label="Port de l'adresse" text="À changer seulement si un autre logiciel l'utilise déjà. Les adresses déjà copiées sont alors à recopier.">
+      {#snippet control()}<NumberField label="Port de l'adresse" value={s.webhookPort} min={1024} max={65535} onchange={(v) => core.setSettings({ webhookPort: v })} />{/snippet}
+    </Row>
+  </Section>
+{/if}
+
 <Section id="son" title="Son des appels" text="En automatique, l'appli s'adapte à la connexion de chacun plusieurs fois par seconde. Un choix fixe peut couper le son sur une connexion faible.">
   <Row label="La voix avant les fichiers" text="Quand un appel coupe ou prend du retard, les fichiers ralentissent d'eux-mêmes, puis reprennent. La vidéo, elle, laisse toujours sa place à la voix.">
     {#snippet control()}<Toggle label="La voix avant les fichiers" checked={s.voiceFirst} onchange={(v) => core.setSettings({ voiceFirst: v })} />{/snippet}

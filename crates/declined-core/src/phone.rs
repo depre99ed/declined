@@ -95,6 +95,16 @@ impl App {
         }
     }
 
+    /// La connexion est-elle comptée (données mobiles) ? Dit par le téléphone. Quand elle ne l'est plus, les vidéos
+    /// d'amis laissées de côté arrivent.
+    pub async fn set_metered(&self, on: bool) {
+        if crate::engine::files::METERED.swap(on, std::sync::atomic::Ordering::Relaxed) && !on {
+            for e in self.engines() {
+                e.st.lock().await.want_auto_files();
+            }
+        }
+    }
+
     /// Autre réseau (Wi-Fi, mobile, avion) : les liaisons se refont tout de suite, sans attendre leur mort.
     pub async fn network_changed(&self) {
         for e in self.engines() {

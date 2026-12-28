@@ -354,6 +354,11 @@ export interface Server {
   members: Member[];
   emojis: CustomEmoji[];
   sounds: ServerSound[];
+  /** Vide pour qui ne gère pas le serveur. */
+  webhooks: Webhook[];
+  bots: ServerBot[];
+  /** À venir ou en cours, du plus proche au plus lointain. */
+  events: ServerEvent[];
   stickers: ServerSticker[];
   /** Les admins peuvent autoriser les versions non officielles. Faux par défaut. */
   allowUnofficialClients: boolean;
@@ -365,6 +370,19 @@ export interface Server {
   separateIdentity: boolean; // j'y suis sous une autre identité
   muted: boolean; // préférence locale : ni non-lus ni notifications
   mutedUntil: Millis | null;
+}
+
+export interface ServerEvent {
+  id: Id;
+  name: string;
+  text: string;
+  /** Salon du serveur ; `null` : ailleurs, dit par `place`. */
+  channelId: Id | null;
+  place: string;
+  startsAt: Millis;
+  endsAt: Millis | null;
+  byUserId: Id;
+  goingIds: Id[];
 }
 
 export interface Thread {
@@ -451,6 +469,8 @@ export interface Attachment {
   state: "available" | "downloading" | "uploading" | "waiting_peer" | "failed";
   progress: number; // 0..1
   preview?: BlobRef; // vignette ou fichier lisible directement
+  /** Attend qu'on le demande : trop lourd pour venir tout seul. */
+  held?: boolean;
   paused?: boolean; // téléchargement annulé : ne reprend que sur demande
   voice?: VoiceInfo; // message vocal
 }
@@ -512,6 +532,156 @@ export interface CallInfo {
   missed: boolean;
 }
 
+// ---------- Bots (docs/BOTS.md) ----------
+export interface ServerBot {
+  userId: Id;
+  /** Personne qui l'a ajouté. */
+  ownerId: Id;
+  /** Salons qu'il lit en entier. Ailleurs, il ne reçoit que ce qui lui est adressé. */
+  readChannelIds: Id[];
+  /** Sait qui est en vocal et peut y jouer du son. Il n'entend jamais rien : personne ne lui donne la clé de l'appel. */
+  voice: boolean;
+  /** Tous ceux qu'il lit vraiment, toutes règles comprises. */
+  readingIds: Id[];
+  /** Lit aussi les salons qu'il crée ; lit tout ce qu'il voit, même les salons à venir. */
+  readOwn: boolean;
+  readAll: boolean;
+  rules: BotRule[];
+  addedAt: Millis;
+  commands: BotCommand[];
+}
+/** Qui peut se servir d'une commande, et où. `command` vide : toutes. Listes vides : pas de limite. */
+export interface BotRule {
+  command: string;
+  off: boolean;
+  roleIds: Id[];
+  channelIds: Id[];
+}
+/** Une chose que j'ai envoyée à un bot, notée sur cet appareil seulement. */
+export interface BotTrace {
+  at: Millis;
+  kind: "command" | "component" | "form" | "message";
+  text: string;
+  channelId: Id;
+}
+export interface BotCommand {
+  kind: "slash" | "user" | "message";
+  name: string;
+  description: string;
+  options?: BotOption[];
+  permissions?: Permission[];
+  dm: boolean;
+  /** Secondes entre deux usages par une même personne. */
+  cooldown?: number;
+}
+export interface BotOption {
+  type: "subcommand" | "group" | "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "mentionable" | "attachment";
+  name: string;
+  description: string;
+  required: boolean;
+  choices?: { name: string; value: string | number }[];
+  autocomplete: boolean;
+  min?: number;
+  max?: number;
+  minLength?: number;
+  maxLength?: number;
+  channelKinds?: ("text" | "voice" | "forum" | "category")[];
+  /** « image », « video », « audio », ou une extension comme « .pdf ». */
+  fileTypes?: string[];
+  options?: BotOption[];
+}
+export interface Rich {
+  embeds?: RichEmbed[];
+  components?: RichPart[];
+  reply?: { user: Id; command: string };
+  /** Le texte du message n'est qu'un secours pour les versions plus anciennes : ne pas l'afficher. */
+  fallback?: boolean;
+}
+export interface RichEmbed {
+  title?: string;
+  url?: string;
+  description?: string;
+  color?: string;
+  author?: { name: string; url?: string };
+  fields?: { name: string; value: string; inline: boolean }[];
+  footer?: string;
+  image?: string;
+  thumbnail?: string;
+  timestamp?: Millis;
+}
+export interface RichChoice {
+  label: string;
+  value: string;
+  description?: string;
+  emoji?: string;
+  default: boolean;
+}
+export interface RichMedia {
+  media: string;
+  description?: string;
+  spoiler: boolean;
+}
+export type SelectKind = "select" | "userSelect" | "roleSelect" | "mentionableSelect" | "channelSelect";
+export interface RichSelect {
+  type: SelectKind;
+  id: string;
+  options?: RichChoice[];
+  placeholder?: string;
+  min: number;
+  max: number;
+  values?: string[];
+  disabled: boolean;
+}
+export type RichPart =
+  | { type: "row"; components: RichPart[] }
+  | { type: "button"; style: "primary" | "secondary" | "success" | "danger" | "link"; label?: string; emoji?: string; id?: string; url?: string; disabled: boolean }
+  | { type: "menu"; items: { id: string; label: string; emoji?: string; danger: boolean }[] }
+  | { type: "text"; content: string }
+  | { type: "section"; texts: string[]; accessory: RichPart }
+  | ({ type: "thumbnail" | "file" } & RichMedia)
+  | { type: "gallery"; items: RichMedia[] }
+  | { type: "separator"; line: boolean; large: boolean }
+  | { type: "container"; color?: string; spoiler: boolean; components: RichPart[] }
+  | { type: "collapsible"; label: string; open: boolean; components: RichPart[] }
+  | RichSelect
+  | { type: "label"; label: string; description?: string; component: RichPart }
+  | { type: "input"; id: string; multiline: boolean; min: number; max: number; required: boolean; value?: string; placeholder?: string }
+  | { type: "radio"; id: string; options: RichChoice[]; required: boolean }
+  | { type: "checkboxes"; id: string; options: RichChoice[]; min: number; max: number }
+  | { type: "checkbox"; id: string; checked: boolean }
+  | { type: "upload"; id: string; max: number; required: boolean }
+  | { type: "color"; id: string; value?: string };
+export interface BotForm {
+  id: string;
+  title: string;
+  components: RichPart[];
+}
+export type BotAnswer =
+  | ({ type: "message"; id: Id; content: string; attachments?: Attachment[] } & Rich)
+  | { type: "form"; id: Id; form: BotForm }
+  | { type: "choices"; choices: { name: string; value: string | number }[] }
+  | { type: "wait" }
+  | { type: "done"; messageId?: Id }
+  | { type: "delete"; id: Id }
+  | { type: "address"; url: string }
+  | { type: "error"; message: string };
+
+/** Où vit un webhook : un serveur, ou un MP ou un groupe. */
+export type WebhookPlace = { serverId: Id; dmId?: undefined } | { dmId: Id; serverId?: undefined };
+
+/** Un logiciel qui poste dans un salon, avec un nom et une photo à lui (docs/WEBHOOKS-ET-BOTS.md). */
+export interface Webhook {
+  id: Id;
+  channelId: Id;
+  name: string;
+  avatar?: BlobRef;
+  /** Peut prévenir tout le monde, si la personne qui le porte en a le droit. */
+  everyone: boolean;
+  /** Compte qui signe et envoie ses messages. */
+  ownerId: Id;
+  createdAt: Millis;
+}
+
 export interface Message {
   id: Id;
   channelId: Id; // salon, MP ou fil
@@ -540,6 +710,12 @@ export interface Message {
   capsule?: CapsuleView;
   /** Contenu d'une capsule : identifiant de sa carte. */
   opens?: Id;
+  /** Posté par un webhook, porté par `authorId`. Vérifié par le cœur. */
+  webhook?: { id: Id; name: string; avatar?: BlobRef };
+  /** Encarts et composants d'un bot ou d'un webhook. Vérifiés par le cœur (`rich.rs`). */
+  rich?: Rich;
+  /** Envoyé sans avertir personne. */
+  silent?: boolean;
 }
 
 export interface CapsuleView {
@@ -706,6 +882,7 @@ export interface Settings {
   openPort: boolean;
   /** Téléchargement automatique des fichiers reçus jusqu'à cette taille (Mo). Défaut 25. */
   autoDownloadMaxMb: number;
+  autoVideoMaxMb: number; // vidéo d'un ami, hors données mobiles
   // Voix et vidéo
   inputDeviceId: string | null;
   outputDeviceId: string | null;
@@ -740,6 +917,8 @@ export interface Settings {
   udpPort: number;
   mailboxSeconds: number;
   parallelDownloads: number;
+  webhooksLocal: boolean; // un logiciel de ce PC peut poster par une adresse locale
+  webhookPort: number;
   voiceFirst: boolean; // pendant un appel qui souffre, les fichiers ralentissent
   offlineFileMaxMb: number;
   restInBackground: boolean;
@@ -922,6 +1101,7 @@ export type CoreEvent =
   | { type: "server.updated"; server: Server }
   | { type: "server.removed"; serverId: Id }
   | { type: "thread.updated"; thread: Thread }
+  | { type: "thread.removed"; threadId: Id; parentChannelId: Id }
   | { type: "message.created"; message: Message }
   | { type: "message.updated"; message: Message }
   | { type: "message.deleted"; channelId: Id; messageId: Id }
@@ -930,6 +1110,7 @@ export type CoreEvent =
   | { type: "call.updated"; call: CallSession | null }
   | { type: "call.incoming"; dmId: Id; fromUserId: Id } // fromUserId vide : ça ne sonne plus
   | { type: "voice.whisperStopped"; userId: Id } // la personne à qui je chuchotais est partie : micro coupé
+  | { type: "voice.moved"; channelId: Id; toChannelId: Id; byUserId: Id } // la modération me déplace : j'y entre
   | { type: "voice.sound"; channelId: Id; userId: Id; soundId: Id; sound?: HeardSound } // quelqu'un (ou moi) joue un son dans mon appel
   | { type: "transfer.progress"; attachmentId: Id; progress: number; state: Attachment["state"] }
   | { type: "security.updated"; status: SecurityStatus }
@@ -937,6 +1118,7 @@ export type CoreEvent =
   | { type: "devices.changed" } // mes appareils : ajouté, retiré, connecté…
   | { type: "device.link"; link: LinkState | null } // ajout d'un appareil en cours, ici ou sur l'autre
   | { type: "settings.changed" } // réglages communs changés sur un autre de mes appareils
+  | { type: "bot.answer"; interactionId: Id; channelId: Id; botId: Id; answer: BotAnswer }
   | ({ type: "tor.status" } & TorStatus)
   | { type: "toast"; level: "info" | "warning" | "error"; text: string }
   | { type: "connection"; state: ConnectionState };

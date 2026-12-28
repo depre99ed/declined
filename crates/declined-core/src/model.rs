@@ -559,6 +559,10 @@ pub struct Server {
     pub emojis: Vec<CustomEmoji>,
     pub stickers: Vec<ServerSticker>,
     pub sounds: Vec<ServerSound>,
+    /// Vide pour qui ne gère pas le serveur.
+    pub webhooks: Vec<Webhook>,
+    pub bots: Vec<BotView>,
+    pub events: Vec<EventView>,
     pub allow_unofficial_clients: bool,
     pub hidden: bool,
     /// J'y suis sous une identité à part.
@@ -717,6 +721,9 @@ pub struct Attachment {
     /// Téléchargement annulé par la personne : il ne reprendra que si elle le demande.
     #[serde(default)]
     pub paused: bool,
+    /// Trop lourd pour venir tout seul : attend qu'on le demande.
+    #[serde(default)]
+    pub held: bool,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub voice: Option<VoiceInfo>,
 }
@@ -816,6 +823,98 @@ pub struct Message {
     /// Contenu d'une capsule : identifiant de sa carte.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub opens: Option<Id>,
+    /// Posté par un webhook, porté par l'auteur du message.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub webhook: Option<WebhookTag>,
+    /// Encarts et composants d'un bot ou d'un webhook (`rich::Rich`), déjà contrôlés.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub rich: Option<serde_json::Value>,
+    /// Envoyé sans avertir personne.
+    #[serde(default)]
+    pub silent: bool,
+}
+
+/// Qui peut se servir d'une commande, et où (`declined_proto::extra::BotRule`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotRuleView {
+    pub command: String,
+    #[serde(default)]
+    pub off: bool,
+    #[serde(default)]
+    pub role_ids: Vec<Id>,
+    #[serde(default)]
+    pub channel_ids: Vec<Id>,
+}
+
+/// Une chose que j'ai envoyée à un bot, notée chez moi seulement.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotTrace {
+    pub at: Millis,
+    /// « command », « component », « form », « message »…
+    pub kind: String,
+    pub text: String,
+    pub channel_id: Id,
+}
+
+/// Rendez-vous d'un serveur.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventView {
+    pub id: Id,
+    pub name: String,
+    pub text: String,
+    pub channel_id: Option<Id>,
+    pub place: String,
+    pub starts_at: Millis,
+    pub ends_at: Option<Millis>,
+    pub by_user_id: Id,
+    pub going_ids: Vec<Id>,
+}
+
+/// Bot d'un serveur.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotView {
+    pub user_id: Id,
+    /// Personne qui l'a ajouté.
+    pub owner_id: Id,
+    /// Salons qu'il lit en entier.
+    pub read_channel_ids: Vec<Id>,
+    /// Tous ceux qu'il lit vraiment, toutes règles comprises.
+    pub reading_ids: Vec<Id>,
+    /// Sait qui est en vocal et peut y jouer du son, sans rien entendre.
+    pub voice: bool,
+    /// Lit aussi les salons qu'il crée ; lit tout ce qu'il voit, même les salons à venir.
+    pub read_own: bool,
+    pub read_all: bool,
+    pub rules: Vec<BotRuleView>,
+    pub added_at: Millis,
+    pub commands: Vec<crate::rich::Command>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebhookTag {
+    pub id: Id,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub avatar: Option<BlobRef>,
+}
+
+/// Un webhook, tel que le voient les personnes qui gèrent le serveur.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Webhook {
+    pub id: Id,
+    pub channel_id: Id,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub avatar: Option<BlobRef>,
+    pub everyone: bool,
+    pub owner_id: Id,
+    pub created_at: Millis,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1037,6 +1136,8 @@ pub struct Settings {
     pub auto_update: bool,
     pub relays: Vec<RelayConfig>,
     pub auto_download_max_mb: u32,
+    /// Vidéo d'un ami, hors données mobiles.
+    pub auto_video_max_mb: u32,
     pub input_device_id: Option<String>,
     pub output_device_id: Option<String>,
     pub video_device_id: Option<String>,
@@ -1105,6 +1206,9 @@ pub struct Settings {
     pub parallel_downloads: u8,
     /// Pendant un appel qui souffre, les fichiers ralentissent.
     pub voice_first: bool,
+    /// Un logiciel de ce PC peut poster par une adresse locale (webhooks).
+    pub webhooks_local: bool,
+    pub webhook_port: u16,
     pub offline_file_max_mb: u32,
     pub rest_in_background: bool,
     pub animations: bool,
@@ -1147,6 +1251,7 @@ impl Default for Settings {
             auto_update: true,
             relays: Vec::new(),
             auto_download_max_mb: 25,
+            auto_video_max_mb: 200,
             input_device_id: None,
             output_device_id: None,
             video_device_id: None,
@@ -1200,6 +1305,8 @@ impl Default for Settings {
             mailbox_seconds: 0,
             parallel_downloads: 4,
             voice_first: true,
+            webhooks_local: false,
+            webhook_port: 47_321,
             offline_file_max_mb: 1024,
             rest_in_background: true,
             animations: true,
@@ -1323,6 +1430,8 @@ pub enum CoreEvent {
     ServerRemoved { server_id: Id },
     #[serde(rename = "thread.updated")]
     ThreadUpdated { thread: Thread },
+    #[serde(rename = "thread.removed", rename_all = "camelCase")]
+    ThreadRemoved { thread_id: Id, parent_channel_id: Id },
     #[serde(rename = "message.created")]
     MessageCreated { message: Message },
     #[serde(rename = "message.updated")]
@@ -1363,6 +1472,18 @@ pub enum CoreEvent {
     /// Des réglages communs ont été changés sur un autre de mes appareils.
     #[serde(rename = "settings.changed")]
     SettingsChanged,
+    /// Un bot répond à une de mes demandes. `answer` est déjà contrôlé (`engine::bots::check_answer`).
+    #[serde(rename = "bot.answer", rename_all = "camelCase")]
+    BotAnswer { interaction_id: String, channel_id: Id, bot_id: Id, answer: serde_json::Value },
+    /// Pour le programme d'un bot seulement : une demande vérifiée.
+    #[serde(rename = "bot.interaction")]
+    BotInteraction { interaction: serde_json::Value },
+    /// La modération me déplace vers cet autre salon vocal : l'interface y entre.
+    #[serde(rename = "voice.moved", rename_all = "camelCase")]
+    VoiceMoved { channel_id: Id, to_channel_id: Id, by_user_id: Id },
+    /// Pour le programme d'un bot seulement : le son qu'il joue est fini, ou arrêté.
+    #[serde(rename = "bot.audioEnd", rename_all = "camelCase")]
+    BotAudioEnd { channel_id: Id, finished: bool },
     /// Pour la coque seulement : notification Windows.
     #[serde(rename = "notify", rename_all = "camelCase")]
     Notify { title: String, body: String, channel_id: Id },

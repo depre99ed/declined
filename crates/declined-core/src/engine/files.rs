@@ -32,6 +32,8 @@ pub(crate) const SHOWN: [&str; 14] = [
     "audio/webm", "audio/x-wav",
 ];
 const FILE_ACCESS: &str = "file-access";
+/// Connexion comptée (données mobiles). Sur téléphone, supposée comptée tant que le système n'a rien dit.
+pub static METERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(cfg!(target_os = "android"));
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct FileRec {
@@ -110,8 +112,160 @@ fn plain_chunk(dir: &Path, id: &str, r: &FileRec, i: u64) -> Res<Vec<u8>> {
     Ok(FileDecryptor::new(&r.key()?, file_id(id)?).open_chunk(i, &s, last)?)
 }
 
+/// Fichier reçu de l'extérieur, le temps de le recevoir en entier : jamais en clair sur le disque, jamais entier
+/// en mémoire. Sa clé n'existe qu'ici : interrompu ou oublié, il est illisible. Effacé dès qu'il ne sert plus.
+pub struct Incoming {
+    path: PathBuf,
+    key: FileKey,
+    id: [u8; 16],
+    out: Option<std::fs::File>,
+    /// Dernier bloc, pas encore écrit : lui seul sait s'il est le dernier.
+    tail: Vec<u8>,
+    size: u64,
+    blocks: u64,
+}
+
+pub const INCOMING: &str = "arrivee-";
+
+impl Incoming {
+    pub fn new(dir: &Path) -> Res<Incoming> {
+        let id: [u8; 16] = declined_crypto::random_id();
+        let path = dir.join(format!("{INCOMING}{}", hex::encode(id)));
+        let out = Some(std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?);
+        Ok(Incoming { path, key: FileKey::generate(), id, out, tail: Vec::new(), size: 0, blocks: 0 })
+    }
+
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    pub fn write(&mut self, mut data: &[u8]) -> Res<()> {
+        while !data.is_empty() {
+            if self.tail.len() == CHUNK_SIZE {
+                self.flush(false)?;
+            }
+            let n = data.len().min(CHUNK_SIZE - self.tail.len());
+            self.tail.extend_from_slice(&data[..n]);
+            self.size += n as u64;
+            data = &data[n..];
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self, last: bool) -> Res<()> {
+        let s = FileEncryptor::new(&self.key, self.id).seal_chunk(self.blocks, &self.tail, last)?;
+        self.out.as_mut().ok_or(Fail::from("fichier fermé"))?.write_all(&s)?;
+        self.blocks += 1;
+        self.tail.clear();
+        Ok(())
+    }
+
+    /// Tout est arrivé.
+    pub fn finish(&mut self) -> Res<()> {
+        self.flush(true)?;
+        self.out = None;
+        Ok(())
+    }
+
+    fn reader(&self) -> Res<IncomingReader<'_>> {
+        Ok(IncomingReader { of: self, file: std::fs::File::open(&self.path)?, at: 0, block: None })
+    }
+}
+
+impl Drop for Incoming {
+    fn drop(&mut self) {
+        self.out = None;
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+struct IncomingReader<'a> {
+    of: &'a Incoming,
+    file: std::fs::File,
+    at: u64,
+    block: Option<(u64, Vec<u8>)>,
+}
+
+impl Read for IncomingReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.at >= self.of.size || buf.is_empty() {
+            return Ok(0);
+        }
+        let (i, skip) = (self.at / CHUNK_SIZE as u64, (self.at % CHUNK_SIZE as u64) as usize);
+        if self.block.as_ref().is_none_or(|(n, _)| *n != i) {
+            let mut s = Vec::with_capacity(SEALED_CHUNK_SIZE);
+            self.file.seek(SeekFrom::Start(i * SEALED_CHUNK_SIZE as u64))?;
+            Read::by_ref(&mut self.file).take(SEALED_CHUNK_SIZE as u64).read_to_end(&mut s)?;
+            let b = FileDecryptor::new(&self.of.key, self.of.id).open_chunk(i, &s, i + 1 == self.of.blocks).map_err(std::io::Error::other)?;
+            self.block = Some((i, b));
+        }
+        let b = &self.block.as_ref().expect("lu").1[skip..];
+        let n = b.len().min(buf.len());
+        buf[..n].copy_from_slice(&b[..n]);
+        self.at += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for IncomingReader<'_> {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        let at = match to {
+            SeekFrom::Start(n) => Some(n),
+            SeekFrom::End(d) => self.of.size.checked_add_signed(d),
+            SeekFrom::Current(d) => self.at.checked_add_signed(d),
+        };
+        self.at = at.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        Ok(self.at)
+    }
+}
+
+trait ReadSeek: Read + Seek {}
+impl<T: Read + Seek> ReadSeek for T {}
+
+/// D'où vient un fichier à envoyer.
+enum Source<'a> {
+    Path(PathBuf),
+    Incoming(&'a Incoming),
+}
+
+impl Source<'_> {
+    fn len(&self) -> Res<u64> {
+        match self {
+            Source::Path(p) => Ok(disk::len(p)?),
+            Source::Incoming(i) => Ok(i.size),
+        }
+    }
+    fn open(&self) -> Res<Box<dyn ReadSeek + '_>> {
+        Ok(match self {
+            Source::Path(p) => Box::new(disk::open(p)?),
+            Source::Incoming(i) => Box::new(i.reader()?),
+        })
+    }
+    fn read(&self) -> Res<Vec<u8>> {
+        match self {
+            Source::Path(p) => Ok(disk::read(p)?),
+            Source::Incoming(i) => {
+                let mut b = Vec::with_capacity(i.size as usize);
+                i.reader()?.read_to_end(&mut b)?;
+                Ok(b)
+            }
+        }
+    }
+    /// L'original à relire plus tard, au lieu d'en garder une copie chiffrée.
+    fn original(&self) -> Option<PathBuf> {
+        match self {
+            Source::Path(p) if !disk::is_lent(p) => Some(p.clone()),
+            _ => None,
+        }
+    }
+}
+
 /// Chiffre un fichier choisi par l'utilisateur. `bytes` : contenu déjà en mémoire (collé).
 fn seal_file(dir: &Path, me: &str, name: &str, src: Result<PathBuf, Vec<u8>>, progress: impl Fn(f32), copy_limit: u64) -> Res<(String, FileRec, AttachmentMeta)> {
+    seal_source(dir, me, name, src.map(Source::Path), progress, copy_limit)
+}
+
+fn seal_source(dir: &Path, me: &str, name: &str, src: Result<Source<'_>, Vec<u8>>, progress: impl Fn(f32), copy_limit: u64) -> Res<(String, FileRec, AttachmentMeta)> {
     let key = FileKey::generate();
     let id = id_for(me, key.expose());
     let mut dims = None;
@@ -119,12 +273,12 @@ fn seal_file(dir: &Path, me: &str, name: &str, src: Result<PathBuf, Vec<u8>>, pr
     // Une image passe en mémoire : on en retire les données cachées et on fait la vignette.
     let src = match src {
         Ok(p) => {
-            let len = disk::len(&p)?;
-            disk::open(&p)?.take(64).read_to_end(&mut head)?;
+            let len = p.len()?;
+            p.open()?.take(64).read_to_end(&mut head)?;
             if images::mime_of(&head).is_none() {
                 Ok((p, len))
             } else if len <= MAX_IMAGE {
-                Err(disk::read(&p)?)
+                Err(p.read()?)
             } else {
                 // Envoyée telle quelle, elle dirait peut-être où et quand elle a été prise.
                 return Err("Cette image est trop lourde pour en retirer le lieu et la date (256 Mo au plus). Réduis-la, ou mets-la dans un fichier ZIP si ces informations peuvent partir.".into());
@@ -147,16 +301,16 @@ fn seal_file(dir: &Path, me: &str, name: &str, src: Result<PathBuf, Vec<u8>>, pr
     };
     // Vidéo de téléphone : le lieu et les dates sont effacés à la lecture, bloc par bloc.
     let blank = match &src {
-        Ok((p, len)) if head.get(4..8) == Some(b"ftyp") => images::mp4_private_ranges(&mut disk::open(p)?, *len)?,
+        Ok((p, len)) if head.get(4..8) == Some(b"ftyp") => images::mp4_private_ranges(&mut p.open()?, *len)?,
         Err(b) if head.get(4..8) == Some(b"ftyp") => images::mp4_private_ranges(&mut std::io::Cursor::new(b), b.len() as u64)?,
         _ => Vec::new(),
     };
     let (size, path) = match &src {
-        Ok((p, len)) => (*len, (*len > copy_limit && !disk::is_lent(p)).then(|| p.clone())),
+        Ok((p, len)) => (*len, if *len > copy_limit { p.original() } else { None }),
         Err(b) => (b.len() as u64, None),
     };
-    let mut reader: Box<dyn Read> = match &src {
-        Ok((p, _)) => Box::new(disk::open(p)?),
+    let mut reader: Box<dyn Read + '_> = match &src {
+        Ok((p, _)) => Box::new(p.open()?),
         Err(b) => Box::new(b.as_slice()),
     };
     let enc = FileEncryptor::new(&key, file_id(&id)?);
@@ -278,6 +432,26 @@ impl State {
     }
 
     /// À télécharger de soi-même, sauf si la personne l'a annulé.
+    /// Ce fichier vient-il tout seul ? Jusqu'à la limite générale ; et, plus haut, pour la vidéo d'un ami, si la
+    /// connexion n'est pas comptée (données mobiles).
+    pub fn auto_takes(&self, r: &FileRec) -> bool {
+        let under = |mb: u32| r.size <= (mb as u64) << 20;
+        under(self.settings.auto_download_max_mb)
+            || under(self.settings.auto_video_max_mb)
+                && r.mime.starts_with("video/")
+                && !METERED.load(std::sync::atomic::Ordering::Relaxed)
+                && (r.author == self.me || self.contacts.get(&r.author).is_some_and(|c| c.rec.rel == Relationship::Friend))
+    }
+
+    /// Les fichiers qui viennent tout seuls et manquent encore (ouverture, retour du Wi-Fi).
+    pub fn want_auto_files(&mut self) {
+        for (id, r) in self.store.list_records::<FileRec>("file").unwrap_or_default() {
+            if !r.complete() && self.auto_takes(&r) {
+                self.want_file(&id);
+            }
+        }
+    }
+
     fn want_file(&mut self, id: &str) {
         if !self.paused.contains(id) {
             self.wanted_files.insert(id.into());
@@ -349,7 +523,7 @@ impl State {
         self.save_file(&a.id, &r);
         // Écrit sur un autre de mes appareils : le principal le garde, il le servira à qui ne connaît que lui.
         let to_serve = self.account.is_some() && self.is_main() && author == self.me && a.size <= MAILBOX_FILE_LIMIT;
-        if to_serve || a.size <= (self.settings.auto_download_max_mb as u64) << 20 {
+        if to_serve || self.auto_takes(&r) {
             self.want_file(&a.id);
         }
     }
@@ -380,7 +554,7 @@ impl State {
         r.mailbox = Some((blob, size));
         self.save_file(file, &r);
         // Au-delà de la limite automatique, seulement si on l'a demandé.
-        if r.size <= (self.settings.auto_download_max_mb as u64) << 20 {
+        if self.auto_takes(&r) {
             self.want_file(file);
         }
     }
@@ -400,7 +574,7 @@ impl State {
             a.thumbnail.as_ref().map(|_| BlobRef { id: a.id.clone(), url: format!("{base}/t/{chan}/{msg}/{}", a.id), mime: "image/jpeg".into(), width: a.width, height: a.height })
         };
         let voice = a.voice.as_ref().map(|v| VoiceInfo { duration_ms: v.duration_ms, peaks: v.peaks.clone() });
-        Attachment { id: a.id.clone(), name: a.name.clone(), size: a.size, mime: a.mime.clone(), width: a.width, height: a.height, duration_ms: a.duration_ms, state, progress, preview, paused: !done && self.paused.contains(&a.id), voice }
+        Attachment { id: a.id.clone(), name: a.name.clone(), size: a.size, mime: a.mime.clone(), width: a.width, height: a.height, duration_ms: a.duration_ms, state, progress, preview, paused: !done && self.paused.contains(&a.id), held: !done && !self.wanted_files.contains(&a.id), voice }
     }
 
     /// Un de mes fichiers, écrit sur un autre appareil, pas encore complet ici.
@@ -479,6 +653,13 @@ impl Engine {
     /// Prépare une pièce jointe à partir d'un chemin (ou d'un contenu collé, `staged:…`).
     pub async fn prepare_file(&self, path: &str) -> Res<(String, FileRec, AttachmentMeta)> {
         self.prepare(path, COPY_LIMIT).await
+    }
+
+    /// Fichier reçu par un webhook, arrivé en entier.
+    pub async fn prepare_incoming(&self, name: String, file: Incoming) -> Res<(String, FileRec, AttachmentMeta)> {
+        let dir = self.dir.clone();
+        let me = self.st.lock().await.me.clone();
+        tokio::task::spawn_blocking(move || seal_source(&dir, &me, &name, Ok(Source::Incoming(&file)), |_| {}, u64::MAX)).await.map_err(|e| Fail(e.to_string()))?
     }
 
     /// Pour une capsule : la copie chiffrée est gardée quelle que soit la taille, l'original peut

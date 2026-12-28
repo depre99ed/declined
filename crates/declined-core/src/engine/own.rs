@@ -1116,9 +1116,11 @@ impl State {
                     return Err("message d'un autre".into());
                 }
                 track = mine.last().filter(|o| o.id.starts_with('m')).map(|o| (scope.chan.clone(), o.id.clone()));
+                // Avant de les appliquer : une suppression ferait oublier à quel bot le message était adressé.
+                let bots: Vec<Uid> = mine.iter().flat_map(|o| self.recipients_of(&scope.chan, o)).collect();
                 self.take_own_ops(scope, ops);
                 // Membres d'aujourd'hui : l'autre appareil a pu manquer un départ.
-                allowed = Some(self.recipients(&scope.chan).into_iter().collect());
+                allowed = Some(self.recipients(&scope.chan).into_iter().chain(bots).collect());
             }
             AppPayload::ServerOps { server, ops } => {
                 let me = self.me.clone();

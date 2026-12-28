@@ -75,6 +75,8 @@ pub struct App {
     pub can_hide_tor: AtomicBool,
     pub sealer: Mutex<Option<Sealer>>,
     pub(crate) personas: Arc<RwLock<Vec<Arc<Persona>>>>,
+    /// Réception des webhooks, si elle est ouverte : (port demandé, port réel, tâche).
+    hooks: tokio::sync::Mutex<Option<(u16, u16, tokio::task::JoinHandle<()>)>>,
     pub(crate) persona_gate: tokio::sync::Mutex<()>,
     /// Événements des identités séparées, déjà traduits.
     pub(crate) raw: broadcast::Sender<Value>,
@@ -155,6 +157,7 @@ impl App {
             can_hide_tor: AtomicBool::new(false),
             sealer: Mutex::new(None),
             personas: Arc::default(),
+            hooks: tokio::sync::Mutex::new(None),
             persona_gate: tokio::sync::Mutex::new(()),
             raw: broadcast::channel(4096).0,
             sink: Mutex::new(None),
@@ -361,8 +364,39 @@ impl App {
         *self.engine.write().unwrap() = Some(eng.clone());
         self.open_personas(&eng, &vault).await?;
         self.watch_erase(&eng).await;
+        // Port déjà pris : le compte s'ouvre quand même, et la page des webhooks le dit.
+        let _ = self.sync_hooks().await;
         self.emit_phase();
         Ok(())
+    }
+
+    /// Ouvre ou ferme la réception des webhooks selon les réglages. Rend le port, si elle est ouverte. Verrouillée,
+    /// l'appli répond « verrouillé » : aucun compte n'est plus là pour écrire.
+    async fn sync_hooks(&self) -> Res<Option<u16>> {
+        let want = {
+            let e = self.engine()?;
+            let st = e.st.lock().await;
+            (st.settings.webhooks_local && !st.settings.ghost_mode).then_some(st.settings.webhook_port)
+        };
+        let mut open = self.hooks.lock().await;
+        if let Some((asked, real, task)) = open.as_ref() {
+            if Some(*asked) == want && !task.is_finished() {
+                return Ok(Some(*real));
+            }
+        }
+        if let Some((_, _, task)) = open.take() {
+            task.abort();
+            let _ = task.await; // le port est rendu avant d'être redemandé
+        }
+        let Some(port) = want else { return Ok(None) };
+        let (main, apart) = (self.engine.clone(), self.personas.clone());
+        let engines: crate::hook_http::Engines = Arc::new(move || {
+            let Some(e) = main.read().unwrap().clone() else { return Vec::new() };
+            std::iter::once(e).chain(apart.read().unwrap().iter().map(|p| p.engine.clone())).collect()
+        });
+        let (real, task) = crate::hook_http::listen(port, engines).await.map_err(|_| Fail(format!("Le port {port} est déjà pris sur ce PC. Choisis-en un autre.")))?;
+        *open = Some((port, real, task));
+        Ok(Some(real))
     }
 
     /// Appareil retiré, ou panique depuis un autre de mes appareils : tout disparaît d'ici, sans rien demander.
@@ -1337,6 +1371,147 @@ impl App {
                 })?;
                 return ok(st.view_server(&id));
             }
+            // Dans un MP ou un groupe (« dmId »), un webhook n'est connu que de moi.
+            "createWebhook" | "updateWebhook" if a["dmId"].is_string() => {
+                let dm: String = get(&a, "dmId")?;
+                let new = self.icon(&e, &a, "avatarPath", 256, 256).await?;
+                let mut st = e.st.lock().await;
+                let id = get::<Option<String>>(&a, "webhookId")?;
+                if id.is_some() != (method == "updateWebhook") {
+                    return Err("webhook".into());
+                }
+                let old = || st.own_hooks(&dm).into_iter().find(|w| Some(&w.id) == id.as_ref())?.avatar.and_then(|h| hex::decode(h).ok()?.try_into().ok());
+                let avatar = new.unwrap_or_else(old);
+                let id = st.save_own_hook(&dm, id, &get::<String>(&a, "name")?, avatar)?;
+                return Ok(json!({ "id": id }));
+            }
+            // ---- bots, côté personne
+            "createBotInvite" => {
+                let node = e.net().node_id();
+                let mut st = e.st.lock().await;
+                if !st.is_main() {
+                    return Err(MAIN_ONLY.into());
+                }
+                return ok(st.invite_bot(node, &get::<String>(&a, "serverId")?, get(&a, "permissions")?, get(&a, "readChannelIds").unwrap_or_default(), get(&a, "voice").unwrap_or(false), get(&a, "readOwn").unwrap_or(false), get(&a, "readAll").unwrap_or(false))?);
+            }
+            "setBot" => {
+                let sid: String = get(&a, "serverId")?;
+                let mut st = e.st.lock().await;
+                st.set_bot(&sid, &get::<String>(&a, "userId")?, get(&a, "readChannelIds")?, get(&a, "voice")?, get(&a, "rules")?, get(&a, "readOwn")?, get(&a, "readAll")?)?;
+                return ok(st.view_server(&sid));
+            }
+            "askBot" => {
+                let (chan, bot, data): (String, String, Value) = (get(&a, "channelId")?, get(&a, "botId")?, get(&a, "data")?);
+                let files = self.seal_files(&e, &chan, get(&a, "filePaths").unwrap_or_default()).await?;
+                // « $0 », « $1 »… : les fichiers joints, désignés par leur rang avant d'être chiffrés.
+                let data = numbered(data, &files);
+                let r = e.st.lock().await.ask_bot(&chan, &bot, data, &files);
+                if r.is_err() {
+                    let mut st = e.st.lock().await;
+                    files.iter().for_each(|f| st.forget_file(&f.id));
+                }
+                return ok(r?);
+            }
+            // ---- bots, côté programme (crates/declined-bot)
+            "getBotTraces" => return ok(e.st.lock().await.bot_traces(&get::<String>(&a, "botId")?)),
+            "botSetCommands" | "botAnswer" | "botSend" | "botEdit" | "botPlay" | "botAudio" | "botStore" if !e.st.lock().await.bots.serving => return Err("Réservé au programme d'un bot.".into()),
+            "botSetCommands" => {
+                let l = serde_json::from_value(a.get("commands").cloned().unwrap_or_default()).map_err(|x| Fail(format!("Commandes mal écrites : {x}")))?;
+                e.st.lock().await.set_commands(l)?;
+                return Ok(Value::Null);
+            }
+            "botAnswer" => {
+                let id: String = get(&a, "interactionId")?;
+                let paths: Vec<String> = get(&a, "filePaths").unwrap_or_default();
+                let mut answer = a.get("answer").cloned().unwrap_or_default();
+                let mut files = Vec::new();
+                if !paths.is_empty() {
+                    if answer["type"] != "message" {
+                        return Err("Seul un message porte des fichiers.".into());
+                    }
+                    let chan = e.st.lock().await.bots.asked_in(&id).ok_or(Fail::from("Cette demande a expiré (15 minutes)."))?;
+                    files = self.seal_files(&e, &chan, paths).await?;
+                    answer["files"] = json!(true);
+                }
+                let mut st = e.st.lock().await;
+                let r = st.answer_act(&id, answer, &files);
+                if r.is_err() {
+                    files.iter().for_each(|f| st.forget_file(&f.id));
+                }
+                return ok(r?);
+            }
+            // Son joué dans un salon vocal, depuis un fichier Ogg Opus.
+            "botPlay" => return ok(e.play(&get::<String>(&a, "channelId")?, &get::<String>(&a, "path")?).await?),
+            "botAudio" => return ok(e.audio(&get::<String>(&a, "action")?)?),
+            // Petite mémoire du programme, rangée dans le coffre chiffré du bot.
+            "botStore" => return ok(e.st.lock().await.bot_store(&get::<String>(&a, "key")?, a.get("value").cloned())?),
+            "botSend" => {
+                let chan: String = get(&a, "channelId")?;
+                let draft = serde_json::from_value(a.clone()).map_err(|x| Fail(format!("Message mal écrit : {x}")))?;
+                let files = self.seal_files(&e, &chan, get(&a, "filePaths").unwrap_or_default()).await?;
+                let act: Option<String> = get(&a, "interactionId")?;
+                let mut st = e.st.lock().await;
+                let r = st.send_as_bot(&chan, draft, get(&a, "replyTo")?, files.clone(), act.as_deref());
+                if r.is_err() {
+                    files.iter().for_each(|f| st.forget_file(&f.id));
+                }
+                return ok(r?);
+            }
+            "botEdit" => {
+                let draft = serde_json::from_value(a.clone()).map_err(|x| Fail(format!("Message mal écrit : {x}")))?;
+                let (chan, msg): (String, String) = (get(&a, "channelId")?, get(&a, "messageId")?);
+                let files = match get::<Option<Vec<String>>>(&a, "filePaths")? {
+                    Some(l) => Some(self.seal_files(&e, &chan, l).await?),
+                    None => None,
+                };
+                let mut st = e.st.lock().await;
+                let r = st.edit_as_bot(&chan, &msg, draft, files.clone());
+                if r.is_err() {
+                    files.iter().flatten().for_each(|f| st.forget_file(&f.id));
+                }
+                return ok(r?);
+            }
+            "listWebhooks" => {
+                let dm: String = get(&a, "dmId")?;
+                let st = e.st.lock().await;
+                return ok(st.own_hooks(&dm).iter().map(crate::engine::view::webhook).collect::<Vec<_>>());
+            }
+            "createWebhook" | "updateWebhook" => {
+                let server: String = get(&a, "serverId")?;
+                let new = self.icon(&e, &a, "avatarPath", 256, 256).await?;
+                let mut st = e.st.lock().await;
+                let id = get::<Option<String>>(&a, "webhookId")?;
+                let old = id.as_ref().and_then(|i| st.spaces.get(&server)?.log.state().hooks.get(i)?.avatar.clone()).and_then(|h| hex::decode(h).ok()?.try_into().ok());
+                let h = crate::engine::hooks::HookSettings { channel: get(&a, "channelId")?, name: get(&a, "name")?, avatar: new.unwrap_or(old), everyone: get(&a, "everyone").unwrap_or(false), carrier: get(&a, "carrierId")? };
+                match &id {
+                    Some(i) if method == "updateWebhook" => st.update_hook(&server, i, h)?,
+                    None if method == "createWebhook" => {
+                        let id = st.create_hook(&server, h)?;
+                        return Ok(json!({ "id": id }));
+                    }
+                    _ => return Err("webhook".into()),
+                }
+                return Ok(json!({ "id": id }));
+            }
+            // L'adresse à donner à un logiciel de ce PC. Ouvre la réception si elle était fermée : c'est ce geste, et lui
+            // seul, qui l'allume.
+            "webhookAddress" | "renewWebhookAddress" => {
+                let id: String = get(&a, "webhookId")?;
+                let token = {
+                    let mut st = e.st.lock().await;
+                    if st.settings.ghost_mode {
+                        return Err("Le mode fantôme ferme la réception des webhooks.".into());
+                    }
+                    if method == "renewWebhookAddress" { st.renew_hook(&id)? } else { st.hook_token(&id)? }
+                };
+                let main = self.engine()?;
+                let _g = self.settings_gate.lock().await;
+                if !main.st.lock().await.settings.webhooks_local {
+                    self.update_settings(&main, json!({ "webhooksLocal": true }), None).await?;
+                }
+                let port = self.sync_hooks().await?.ok_or(Fail::from("La réception est fermée."))?;
+                return Ok(json!(crate::hook_http::address(port, &id, &token)));
+            }
             // Mon profil dans un seul serveur (les versions d'avant la 1.0.5 n'en voient que le pseudo).
             "setServerProfile" => {
                 let avatar = self.icon(&e, &a, "avatarPath", 320, 320).await?;
@@ -1346,7 +1521,7 @@ impl App {
                 let me = st.me.clone();
                 let m = st.spaces.get(&id).filter(|s| !s.log.state().is_group).and_then(|s| s.log.state().members.get(&me)).ok_or(Fail::from("serveur introuvable"))?;
                 let nickname = patch::<String>(&a, "nickname")?.unwrap_or_else(|| m.nickname.clone()).map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
-                let old = m.profile.clone();
+                let (old, more) = (m.profile.clone(), declined_proto::extra::MemberMore { commands: m.commands.clone(), going: m.going.iter().cloned().collect(), event: None });
                 let bytes = |h: Option<&String>| h.and_then(|h| hex::decode(h).ok()).and_then(|b| b.try_into().ok());
                 let mut p = ServerProfile {
                     avatar: avatar.unwrap_or_else(|| bytes(old.as_ref().and_then(|p| p.avatar.as_ref()))),
@@ -1367,7 +1542,7 @@ impl App {
                         Some(t) => Some([parse_colour(&t[0]).ok_or(Fail::from("Couleur invalide."))?, parse_colour(&t[1]).ok_or(Fail::from("Couleur invalide."))?]),
                     };
                 }
-                st.server_op_with(&id, Op::SetNickname { user: me, nickname }, declined_proto::extra::tail(&p))?;
+                st.server_op_with(&id, Op::SetNickname { user: me, nickname }, crate::engine::bots::with_more(&p, more))?;
                 return ok(st.view_server(&id));
             }
             "updateGroupDm" => {
@@ -1422,7 +1597,10 @@ impl App {
                 let id = child('n', &op);
                 return ok(st.view_server(&sid).and_then(|s| s.sounds.into_iter().find(|x| x.id == id)));
             }
-            "joinVoice" | "startDmCall" | "acceptCall" => e.open_route().await?,
+            "joinVoice" | "startDmCall" | "acceptCall" => {
+                e.st.lock().await.bot_may_join(&get::<String>(&a, "channelId").unwrap_or_default())?;
+                e.open_route().await?
+            }
             _ => {}
         }
         let tor = e.tor_proxy.is_some();
@@ -1439,6 +1617,43 @@ impl App {
             e.look_for(&who);
         }
         r
+    }
+
+    /// Chiffre des fichiers à joindre à un message de cette conversation. Tout ou rien.
+    async fn seal_files(&self, e: &Engine, chan: &str, paths: Vec<String>) -> Res<Vec<crate::channel_log::AttachmentMeta>> {
+        if paths.len() > crate::channel_log::MAX_ATTACHMENTS {
+            return Err("Dix fichiers au maximum par message.".into());
+        }
+        let mut metas = Vec::new();
+        for p in &paths {
+            let r = async {
+                let (id, mut rec, meta) = e.prepare_file(p).await?;
+                let st = e.st.lock().await;
+                (rec.author, rec.chan) = (st.me.clone(), chan.into());
+                st.store.put_record("file", &id, &rec)?;
+                Ok::<_, Fail>(meta)
+            }
+            .await;
+            match r {
+                Ok(m) => metas.push(m),
+                Err(x) => {
+                    let mut st = e.st.lock().await;
+                    metas.iter().for_each(|m: &crate::channel_log::AttachmentMeta| st.forget_file(&m.id));
+                    return Err(x);
+                }
+            }
+        }
+        Ok(metas)
+    }
+
+    /// Ce compte est celui d'un bot : il accepte des commandes et annonce les siennes.
+    pub async fn serve_bot(&self) -> Res<()> {
+        let e = self.engine()?;
+        let mut st = e.st.lock().await;
+        st.bots.serving = true;
+        st.bots.commands = st.store.get::<String>("bot_commands")?.and_then(|j| crate::rich::commands(&j)).unwrap_or_default();
+        st.announce_commands();
+        Ok(())
     }
 
     async fn icon(&self, e: &Engine, a: &Value, key: &str, w: u32, h: u32) -> Res<Option<Option<AssetHash>>> {
@@ -1568,6 +1783,10 @@ impl App {
             if s.udp_port != 0 {
                 s.udp_port = s.udp_port.max(1024);
             }
+            // Un essai peut demander « n'importe lequel » (0) ; l'interface, elle, propose un vrai numéro.
+            if s.webhook_port != 0 {
+                s.webhook_port = s.webhook_port.max(1024);
+            }
             if s.mailbox_seconds != 0 {
                 s.mailbox_seconds = s.mailbox_seconds.clamp(2, 600);
             }
@@ -1602,6 +1821,7 @@ impl App {
         if net_changed {
             self.relaunch().await?;
         }
+        self.sync_hooks().await?;
         Ok(s)
     }
 
@@ -2104,10 +2324,12 @@ impl App {
                 DONE
             }
             "kickMember" => {
+                st.bot_purge()?;
                 st.server_op(&s("serverId")?, Op::Kick { user: s("userId")?, reason: get::<Option<String>>(a, "reason")?.unwrap_or_default() })?;
                 DONE
             }
             "banMember" => {
+                st.bot_purge()?;
                 let (sid, u) = (s("serverId")?, s("userId")?);
                 let since = now_ms() - get::<i64>(a, "deleteMessagesSeconds").unwrap_or(0) * 1000;
                 st.server_op(&sid, Op::Ban { user: u.clone(), reason: get::<Option<String>>(a, "reason")?.unwrap_or_default() })?;
@@ -2144,6 +2366,13 @@ impl App {
             }
             "deleteEmoji" => {
                 st.server_op(&s("serverId")?, Op::DeleteEmoji { id: s("emojiId")? })?;
+                DONE
+            }
+            "deleteWebhook" => {
+                match get::<Option<String>>(a, "dmId")? {
+                    Some(dm) => st.remove_own_hook(&dm, &s("webhookId")?)?,
+                    None => st.remove_hook(&s("serverId")?, &s("webhookId")?)?,
+                }
                 DONE
             }
             "deleteSound" => {
@@ -2232,12 +2461,61 @@ impl App {
                 let spec = PollSpec { question: s("question")?, options: get(a, "options")?, multi: get(a, "multi")?, ends_at: hours.map(|h| now_ms() + h * 3_600_000) };
                 ok(st.send_poll(&s("channelId")?, spec)?)
             }
+            "closePoll" => {
+                let (chan, msg) = (s("channelId")?, s("messageId")?);
+                let m = st.log(&chan).get(&msg).cloned().filter(|m| m.poll.is_some()).ok_or(Fail::from("Ce sondage n'existe plus."))?;
+                if m.author != st.me && !st.grants(&st.me, &chan).has(Permission::ManageMessages) {
+                    return Err("Seul son auteur ou la modération clôt un sondage.".into());
+                }
+                let extra = declined_proto::extra::PostExtra { close: true, ..Default::default() };
+                st.publish_with(&chan, MsgOpKind::Vote { msg, choices: Vec::new() }, extra, |_, _| Ok(())).map(|_| Value::Null)
+            }
             "votePoll" => st.vote(&s("channelId")?, &s("messageId")?, get(a, "choices")?).map(|_| Value::Null),
+            "clearReactions" => {
+                let (chan, msg) = (s("channelId")?, s("messageId")?);
+                if !st.grants(&st.me, &chan).has(Permission::ManageMessages) {
+                    return Err("Il faut pouvoir gérer les messages pour retirer les réactions des autres.".into());
+                }
+                let only: Option<EmojiRef> = get(a, "emoji")?;
+                let all = st.log(&chan).get(&msg).ok_or(Fail::from("message introuvable"))?.reactions.clone();
+                for (emoji, people, _) in all.into_iter().filter(|r| only.as_ref().is_none_or(|e| crate::channel_log::emoji_key(e) == crate::channel_log::emoji_key(&r.0))) {
+                    for u in people {
+                        let extra = declined_proto::extra::PostExtra { of: Some(u).filter(|u| *u != st.me), ..Default::default() };
+                        st.publish_with(&chan, MsgOpKind::Unreact { msg: msg.clone(), emoji: emoji.clone() }, extra, |_, _| Ok(()))?;
+                    }
+                }
+                DONE
+            }
+            "createEvent" | "updateEvent" => {
+                let (sid, e): (String, declined_proto::extra::Event) = (
+                    s("serverId")?,
+                    declined_proto::extra::Event { name: s("name")?, text: get::<Option<String>>(a, "text")?.unwrap_or_default(), channel: get(a, "channelId")?, place: get::<Option<String>>(a, "place")?.unwrap_or_default(), start: get(a, "startsAt")?, end: get(a, "endsAt")? },
+                );
+                let id = if method == "updateEvent" { Some(s("eventId")?) } else { None };
+                let id = st.save_event(&sid, id, e)?;
+                ok(st.view_server(&sid).and_then(|v| v.events.into_iter().find(|x| x.id == id)))
+            }
+            "deleteEvent" => {
+                st.remove_event(&s("serverId")?, &s("eventId")?)?;
+                DONE
+            }
+            "joinEvent" => {
+                st.join_event(&s("serverId")?, &s("eventId")?, get(a, "going")?)?;
+                DONE
+            }
             "addReaction" | "removeReaction" | "pinMessage" | "unpinMessage" => {
                 let (chan, msg) = (s("channelId")?, s("messageId")?);
                 let kind = match method {
                     "addReaction" => MsgOpKind::React { msg, emoji: get(a, "emoji")? },
-                    "removeReaction" => MsgOpKind::Unreact { msg, emoji: get(a, "emoji")? },
+                    "removeReaction" => {
+                        // `userId` : la réaction d'un autre, pour qui gère les messages.
+                        let of = get::<Option<String>>(a, "userId")?.filter(|u| *u != st.me);
+                        if of.is_some() && !st.grants(&st.me, &chan).has(Permission::ManageMessages) {
+                            return Err("Il faut pouvoir gérer les messages pour retirer la réaction d'un autre.".into());
+                        }
+                        let extra = declined_proto::extra::PostExtra { of, ..Default::default() };
+                        return st.publish_with(&chan, MsgOpKind::Unreact { msg, emoji: get(a, "emoji")? }, extra, |_, _| Ok(())).map(|_| Value::Null);
+                    }
                     "pinMessage" => MsgOpKind::Pin { msg },
                     _ => MsgOpKind::Unpin { msg },
                 };
@@ -2333,6 +2611,16 @@ impl App {
                 st.publish(&parent, MsgOpKind::UpdateThread { thread_id: id.clone(), name: get(a, "name")?, archived: get(a, "archived")? })?;
                 ok(st.view_thread(&id))
             }
+            "deleteThread" => {
+                let id = s("threadId")?;
+                let parent = st.chans.get(&id).and_then(|r| r.parent.clone()).ok_or(Fail::from("fil introuvable"))?;
+                let t = st.log(&parent).threads.get(&id).cloned().ok_or(Fail::from("fil introuvable"))?;
+                if t.owner != st.me && !st.grants(&st.me, &parent).has(Permission::ManageThreads) {
+                    return Err("Tu n'as pas la permission de supprimer ce fil.".into());
+                }
+                let extra = declined_proto::extra::PostExtra { gone: true, ..Default::default() };
+                st.publish_with(&parent, MsgOpKind::UpdateThread { thread_id: id, name: None, archived: Some(true) }, extra, |_, _| Ok(())).map(|_| Value::Null)
+            }
             "joinThread" | "leaveThread" => {
                 let id = s("threadId")?;
                 if let Some(r) = st.chans.get_mut(&id) {
@@ -2391,6 +2679,7 @@ impl App {
                 let m = VoiceMsg::ServerMute { user: s("userId")?, muted: get(a, "muted")? };
                 st.voice_moderate(&s("channelId")?, &s("userId")?, m).map(|_| Value::Null)
             }
+            "moveMember" => st.voice_move(&s("channelId")?, &s("userId")?, &s("toChannelId")?).map(|_| Value::Null),
             "disconnectMember" => {
                 let m = VoiceMsg::Disconnect { user: s("userId")? };
                 st.voice_moderate(&s("channelId")?, &s("userId")?, m).map(|_| Value::Null)
@@ -2567,4 +2856,17 @@ fn write_atomic(p: &Path, b: &[u8]) -> Res<()> {
     }
     std::fs::rename(&tmp, p)?;
     Ok(())
+}
+
+/// Remplace « $0 », « $1 »… par l'identifiant du fichier joint de ce rang.
+fn numbered(v: Value, files: &[crate::channel_log::AttachmentMeta]) -> Value {
+    match v {
+        Value::String(s) => match s.strip_prefix('$').and_then(|n| n.parse::<usize>().ok()).and_then(|i| files.get(i)) {
+            Some(f) => json!(f.id),
+            None => Value::String(s),
+        },
+        Value::Array(l) => l.into_iter().map(|x| numbered(x, files)).collect(),
+        Value::Object(m) => m.into_iter().map(|(k, x)| (k, numbered(x, files))).collect(),
+        v => v,
+    }
 }

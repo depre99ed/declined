@@ -36,6 +36,8 @@
   import { call } from "../../call/call.svelte";
   import type { Clip } from "../../audio/recorder";
   import { getChat } from "./chatContext.svelte";
+  import { bots, type Offer } from "../../state/bots.svelte";
+  import CommandBar from "../bots/CommandBar.svelte";
 
   let { placeholder, disabled = false, slowmode = 0, ephemeralSeconds: roomSeconds = null, oncooldown }: { placeholder: string; disabled?: boolean; slowmode?: number; ephemeralSeconds?: number | null; oncooldown?: (s: number) => void } = $props();
   const ctx = getChat();
@@ -188,13 +190,19 @@
   });
 
   // ---------- Autocomplétion ----------
-  type Sugg = { key: string; label: string; sub?: string; avatar?: string; emoji?: import("../../api/types").EmojiRef; channel?: boolean; insert: string; token?: string };
+  type Sugg = { offer?: Offer; key: string; label: string; sub?: string; avatar?: string; emoji?: import("../../api/types").EmojiRef; channel?: boolean; insert: string; token?: string };
   let suggIndex = $state(0);
   let caret = $state(0);
   let dismissed = $state("");
 
+  /** Commande de bot choisie : ses options s'affichent au-dessus. */
+  let offer = $state<Offer | null>(null);
+  const offers = $derived(bots.offers("slash", ctx.serverId, ctx.dm, (p) => ctx.can(p), core.parentOf(ctx.channelId)));
+
   const query = $derived.by(() => {
     const before = text.slice(0, caret);
+    const c = /^\/([\p{L}\p{N}_ -]{0,64})$/u.exec(before);
+    if (c && offers.length) return { kind: "command" as const, q: c[1], start: 0 };
     let m = /(?:^|\s)@([\p{L}\p{N}_.-]{0,32})$/u.exec(before);
     if (m) return { kind: "user" as const, q: m[1], start: caret - m[1].length - 1 };
     m = /(?:^|\s)#([\p{L}\p{N}_-]{0,32})$/u.exec(before);
@@ -207,6 +215,13 @@
   const suggestions = $derived.by((): Sugg[] => {
     if (!query || dismissed === `${query.kind}:${query.start}`) return [];
     const q = fold(query.q);
+    if (query.kind === "command") {
+      return offers
+        .filter((o) => fold(o.label).includes(q))
+        .sort((a, b) => +fold(b.label).startsWith(q) - +fold(a.label).startsWith(q) || a.label.localeCompare(b.label))
+        .slice(0, 12)
+        .map((o) => ({ key: o.bot.userId + o.label, label: "/" + o.label, sub: `${o.description} · ${core.displayName(o.bot.userId, ctx.serverId)}`, avatar: core.avatarUrl(o.bot.userId, ctx.serverId), insert: "", offer: o }));
+    }
     if (query.kind === "user") {
       const ids = ctx.serverId
         ? (core.server(ctx.serverId)?.members.map((m) => m.userId) ?? [])
@@ -247,6 +262,12 @@
 
   function accept(s: Sugg) {
     if (!query || !ta) return;
+    if (s.offer) {
+      text = "";
+      caret = 0;
+      offer = s.offer;
+      return;
+    }
     const before = text.slice(0, query.start);
     const after = text.slice(caret);
     text = before + s.insert + after;
@@ -496,7 +517,7 @@
   {#if suggestions.length && query}
     <div class="auto" role="listbox" aria-label="Suggestions">
       <div class="atitle">
-        {query.kind === "user" ? "Membres" : query.kind === "channel" ? "Salons textuels" : `Émojis correspondant à :${query.q}`}
+        {query.kind === "command" ? "Commandes" : query.kind === "user" ? "Membres" : query.kind === "channel" ? "Salons textuels" : `Émojis correspondant à :${query.q}`}
       </div>
       {#each suggestions as s, i (s.key)}
         <button type="button" role="option" aria-selected={i === suggIndex} class="arow" class:on={i === suggIndex} onmouseenter={() => (suggIndex = i)} onmousedown={(e) => e.preventDefault()} onclick={() => accept(s)}>
@@ -506,6 +527,10 @@
         </button>
       {/each}
     </div>
+  {/if}
+
+  {#if offer}
+    {#key offer}<CommandBar {offer} channelId={ctx.channelId} serverId={ctx.serverId} dm={ctx.dm} onclose={() => ((offer = null), vp.mobile || queueMicrotask(() => ta?.focus()))} />{/key}
   {/if}
 
   <div class="box" bind:this={box}>
@@ -1003,10 +1028,19 @@
     font-size: var(--fs-16);
     font-weight: 500;
     color: var(--text-normal);
+    flex: none;
+    max-width: 70%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .as {
     margin-left: auto;
     font-size: var(--fs-14);
     color: var(--text-muted);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>

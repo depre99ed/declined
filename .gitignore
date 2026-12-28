@@ -20,3 +20,4 @@
 /build/
 /installeurs/
 /out/
+__pycache__/

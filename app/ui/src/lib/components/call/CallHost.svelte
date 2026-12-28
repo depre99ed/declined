@@ -65,7 +65,13 @@
       if (e.type === "call.incoming" && !e.fromUserId) call.incoming?.dmId === e.dmId && call.clearIncoming();
       else if (e.type === "call.incoming") call.ringIncoming(e.dmId, e.fromUserId);
       else if (e.type === "voice.whisperStopped") call.whisperLost(e.userId);
-      else if (e.type === "voice.sound") board.onSound(e.channelId, e.userId, e.soundId, e.sound);
+      else if (e.type === "voice.moved") {
+        // Mon micro et mon casque restent comme ils étaient ; le partage s'arrête, il ne suit pas dans un autre salon.
+        if (core.call?.channelId === e.channelId) {
+          ui.toast("info", `${core.displayName(e.byUserId, core.serverOfChannel(e.toChannelId)?.id)} t'a déplacé vers « ${core.channel(e.toChannelId)?.name ?? "un autre salon"} ».`);
+          call.joinChannel(e.toChannelId);
+        }
+      } else if (e.type === "voice.sound") board.onSound(e.channelId, e.userId, e.soundId, e.sound);
       // L'appelant a raccroché : la sonnerie s'arrête.
       else if (e.type === "voice.updated" && e.channelId === call.incoming?.dmId && !e.states.some((s) => !core.isMe(s.userId))) call.clearIncoming();
       else if (e.type === "app.phase" && e.phase !== "unlocked") call.clearIncoming();

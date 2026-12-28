@@ -66,6 +66,7 @@ const USER_SEEDS: UserSeed[] = [
   { id: "u_tilleul", username: "tilleul", displayName: "Tilleul", status: "dnd", rel: "friend", bio: "", custom: "Au travail", sinceDays: 150 },
   { id: "u_velours", username: "velours", displayName: "Velours", status: "offline", rel: "friend", bio: "", sinceDays: 800 },
   { id: "u_ondine", username: "ondine", displayName: "Ondine", status: "online", rel: "friend", bio: "Nageuse, lectrice compulsive.", pronouns: "elle", sinceDays: 260 },
+  { id: "u_robot", username: "robot", displayName: "Robot", status: "online", rel: "none", bio: "Sondages et accueil.", sinceDays: 1 },
   { id: "u_cassis", username: "cassis", displayName: "Cassis", status: "online", rel: "pending_in" },
   { id: "u_marmotte", username: "brindille", displayName: "Brindille", status: "idle", rel: "pending_in" },
   { id: "u_quartz", username: "quartz", displayName: "Quartz", status: "offline", rel: "pending_out" },
@@ -188,6 +189,34 @@ function member(serverId: string, userId: string, roleIds: string[], joinedDaysA
   return { serverId, userId, roleIds, joinedAt: Date.now() - joinedDaysAgo * DAY, nickname, timeoutUntil: null };
 }
 
+/** Bot de la démonstration : ses réponses sont dans mock.ts (`askBot`). */
+export const DEMO_BOT: T.ServerBot = {
+  userId: "u_robot",
+  ownerId: ME_ID,
+  readChannelIds: ["c_regles"],
+  voice: false,
+  readingIds: ["c_regles"],
+  readOwn: false,
+  readAll: false,
+  rules: [],
+  addedAt: Date.now() - 86_400_000,
+  commands: [
+    { kind: "slash", name: "sondage", description: "Pose une question au salon", dm: true, options: [
+      { type: "string", name: "question", description: "La question", required: true, autocomplete: true },
+      { type: "integer", name: "durée", description: "En heures", required: false, autocomplete: false, min: 1, max: 48 },
+      { type: "user", name: "pour", description: "Une personne", required: false, autocomplete: false },
+      { type: "attachment", name: "image", description: "Une image", required: false, autocomplete: false },
+    ] },
+    { kind: "slash", name: "accueil", description: "Message de bienvenue", dm: false, permissions: ["MANAGE_SERVER"], options: [
+      { type: "subcommand", name: "activer", description: "Accueille chaque nouveau membre", required: false, autocomplete: false, options: [{ type: "channel", name: "salon", description: "Où écrire", required: true, autocomplete: false }] },
+      { type: "subcommand", name: "arrêter", description: "N'accueille plus personne", required: false, autocomplete: false },
+    ] },
+    { kind: "slash", name: "avis", description: "Donne ton avis en privé", dm: true },
+    { kind: "message", name: "Traduire", description: "", dm: true },
+    { kind: "user", name: "Voir ses points", description: "", dm: true },
+  ],
+};
+
 export function seedServers(): T.Server[] {
   const s1 = "s_copains";
   const s2 = "s_homelab";
@@ -199,6 +228,12 @@ export function seedServers(): T.Server[] {
     name: "Les Copains d'abord",
     description: "Le serveur de la bande. On s'organise, on rigole, on partage.",
     ownerId: ME_ID,
+    webhooks: [],
+    bots: [DEMO_BOT],
+    events: [
+      { id: "v_cs", name: "Soirée CS", text: "On se retrouve à 21 h. Débutants bienvenus, on fera deux équipes.", channelId: "v_jeux", place: "", startsAt: Date.now() + 5 * 3_600_000, endsAt: null, byUserId: ME_ID, goingIds: ["u_robot"] },
+      { id: "v_raclette", name: "Raclette chez Emma", text: "Chacun apporte un fromage.", channelId: null, place: "Chez Emma", startsAt: Date.now() + 4 * 86_400_000, endsAt: Date.now() + 4 * 86_400_000 + 5 * 3_600_000, byUserId: "u_robot", goingIds: [] },
+    ],
     allowUnofficialClients: true,
     unread: true,
     mentionCount: 2,
@@ -234,6 +269,7 @@ export function seedServers(): T.Server[] {
     ],
     members: [
       member(s1, ME_ID, ["r_admin"], 600),
+      member(s1, "u_robot", [], 1),
       member(s1, "u_brindille", ["r_modo", "r_grimpe"], 590),
       member(s1, "u_pixel", ["r_jeux"], 580, "Pixou"),
       member(s1, "u_zephyr", ["r_jeux"], 500),
@@ -268,6 +304,9 @@ export function seedServers(): T.Server[] {
     name: "HomeLab",
     description: "Mon infra perso.",
     ownerId: ME_ID,
+    webhooks: [],
+    bots: [],
+    events: [],
     allowUnofficialClients: false,
     unread: false,
     mentionCount: 0,
@@ -304,6 +343,9 @@ export function seedServers(): T.Server[] {
     name: "Club de lecture",
     description: "Un livre par mois, une soirée pour en parler.",
     ownerId: "u_ondine",
+    webhooks: [],
+    bots: [],
+    events: [],
     allowUnofficialClients: false,
     unread: true,
     mentionCount: 0,
@@ -340,6 +382,9 @@ export function seedServers(): T.Server[] {
     name: "Studio Pixel",
     description: "Création de jeux rétro.",
     ownerId: "u_pixel",
+    webhooks: [],
+    bots: [],
+    events: [],
     allowUnofficialClients: false,
     unread: true,
     mentionCount: 3,

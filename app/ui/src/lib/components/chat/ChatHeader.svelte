@@ -11,8 +11,9 @@
   import { ui } from "../../state/ui.svelte";
   import { call } from "../../call/call.svelte";
   import { tooltip } from "../../actions/tooltip";
-  import { IdCard, Hash, Lock, Phone, Video, Pin, UserPlus, CircleUserRound, Users, Search, X, MessagesSquare, Bell, BellOff, Timer, ChevronRight, Images } from "../../icons";
+  import { IdCard, Hash, Lock, Phone, Video, Pin, UserPlus, CircleUserRound, Users, Search, X, MessagesSquare, Bell, BellOff, Timer, ChevronRight, Images, LinkIcon } from "../../icons";
   import AlbumModal from "./AlbumModal.svelte";
+  import DmWebhooksModal from "../webhooks/DmWebhooksModal.svelte";
   import IconButton from "../ui/IconButton.svelte";
   import Avatar from "../ui/Avatar.svelte";
   import Popout from "../ui/Popout.svelte";
@@ -126,6 +127,9 @@
     {/if}
     {#if !thread}
       <IconButton icon={Images} label="Album" tipSide="bottom" onclick={() => ui.openModal(AlbumModal, { channelId: dm?.id ?? channel!.id, serverId: server?.id ?? null })} />
+    {/if}
+    {#if dm && !dm.isRequest}
+      <span class="anchor roomy"><IconButton icon={LinkIcon} label="Webhooks" tipSide="bottom" onclick={() => dm && ui.openModal(DmWebhooksModal, { dm })} /></span>
     {/if}
     <span bind:this={pinBtn} class="anchor"><IconButton icon={Pin} label="Messages épinglés" tipSide="bottom" active={ui.popout === "pins"} onclick={() => ui.togglePopout("pins")} /></span>
     {#if dm}
@@ -296,6 +300,12 @@
   }
   .anchor {
     display: flex;
+  }
+  /* Fenêtre étroite : le nom de la personne passe avant. L'entrée reste dans le menu de la conversation. */
+  @media (max-width: 1080px) {
+    .roomy {
+      display: none;
+    }
   }
   .search {
     display: flex;

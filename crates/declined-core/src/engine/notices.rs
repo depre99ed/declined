@@ -80,6 +80,9 @@ impl State {
             poll: None,
             capsule: None,
             opens: None,
+            webhook: None,
+            rich: None,
+            silent: false,
         }
     }
 

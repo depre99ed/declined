@@ -6,6 +6,7 @@
   import type { Attachment } from "../../api/types";
   import { core, errorText } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
+  import { vp } from "../../state/viewport.svelte";
   import { fileSize } from "../../util/format";
   import { tooltip } from "../../actions/tooltip";
   import { FileText, FileArchive, FileVideo, FileAudio, FileIcon, Download, X, RefreshCw, Clock, Play } from "../../icons";
@@ -23,6 +24,11 @@
   let videoError = $state<Record<string, boolean>>({});
   /** Dimensions lues dans la vidéo elle-même : l'expéditeur ne les connaît pas toujours. */
   let videoSize = $state<Record<string, { width: number; height: number }>>({});
+  /** Même chose pour une image dont l'expéditeur n'a pas pu lire la taille (HEIC, AVIF, immense). */
+  let imageSize = $state<Record<string, { width: number; height: number }>>({});
+  function measure(a: Attachment, img: HTMLImageElement) {
+    if (!a.width && img.naturalWidth) imageSize[a.id] = { width: img.naturalWidth, height: img.naturalHeight };
+  }
   const still = (a: Attachment) => !a.preview?.mime.startsWith("video/");
 
   // Mosaïque de cinq images et plus : la première rangée prend le reste, les suivantes vont par trois.
@@ -48,8 +54,9 @@
   }
 
   // Le cœur laisse « en attente » les fichiers au-dessus du seuil automatique : à moi de les demander.
-  const limit = $derived((core.settings?.autoDownloadMaxMb ?? 25) * 1024 * 1024);
-  const manual = (a: Attachment) => a.state === "waiting_peer" && (a.paused || a.size > limit);
+  const manual = (a: Attachment) => a.state === "waiting_peer" && (a.paused || !!a.held);
+  const big = (a: Attachment) => a.size > (core.settings?.autoVideoMaxMb ?? 200) * 1024 * 1024;
+  const why = (a: Attachment) => (a.paused ? "pas téléchargé ici" : vp.mobile && a.mime.startsWith("video/") && !big(a) ? "arrivera toute seule en Wi-Fi" : "au-dessus de ta limite de téléchargement automatique");
   async function download(a: Attachment) {
     try {
       await core.backend.downloadAttachment({ attachmentId: a.id });
@@ -58,30 +65,30 @@
     }
   }
 
-  // Dimensions façon Discord : largeur max 400 (550 pour une seule image), hauteur max 350.
+  // Dimensions façon Discord : 550 sur 350 au plus. La hauteur suit la largeur (`aspect-ratio`) : sur un écran
+  // étroit, l'image rétrécit en entier au lieu d'être coupée sur le côté.
   function fit(a: Attachment, maxW: number, maxH = 350) {
     const w = a.width ?? a.preview?.width ?? 400;
     const h = a.height ?? a.preview?.height ?? 300;
     const r = Math.min(1, maxW / w, maxH / h);
-    return { w: Math.round(w * r), h: Math.round(h * r) };
+    return { w: Math.round(w * r), ratio: `${w} / ${h}` };
   }
 </script>
 
 {#if images.length}
   <div class="grid {images.length > 4 ? 'many' : `n${images.length}`}">
     {#each images as a, i (a.id)}
-      {@const d = images.length === 1 ? fit(a, 550) : null}
+      {@const d = images.length === 1 ? fit({ ...a, ...imageSize[a.id] }, 550) : null}
       <button
         type="button"
         class="img"
         style:width={d ? `${d.w}px` : undefined}
-        style:height={d ? `${d.h}px` : undefined}
         style:grid-column={images.length > 4 ? `span ${span(i, images.length)}` : undefined}
-        style:aspect-ratio={images.length > 4 && span(i, images.length) === 6 ? "2" : undefined}
+        style:aspect-ratio={d ? d.ratio : images.length > 4 && span(i, images.length) === 6 ? "2" : undefined}
         aria-label="Ouvrir l'image {a.name}"
         onclick={() => ui.openModal(ImageViewer, { images, index: i })}
       >
-        <img src={a.preview!.url} alt={a.name} draggable="false" loading="lazy" />
+        <img src={a.preview!.url} alt={a.name} draggable="false" loading="lazy" onload={(e) => measure(a, e.currentTarget as HTMLImageElement)} />
         {#if a.state === "uploading" || a.state === "downloading"}
           <span class="prog"><span style:width="{a.progress * 100}%"></span></span>
         {/if}
@@ -92,7 +99,7 @@
 
 {#each videos as v (v.id)}
   {@const d = fit({ ...v, ...videoSize[v.id] }, 550)}
-  <div class="video" style:width="{d.w}px" style:height="{d.h}px">
+  <div class="video" style:width="{d.w}px" style:aspect-ratio={d.ratio}>
     {#if playing[v.id] && !videoError[v.id]}
       <!-- svelte-ignore a11y_media_has_caption -->
       <video src={v.preview?.url} controls autoplay onerror={() => (videoError[v.id] = true)}></video>
@@ -127,7 +134,7 @@
         <span class="bar"><span style:width="{a.progress * 100}%"></span></span>
         <span class="fsize tabular">{a.state === "uploading" ? "Envoi" : "Téléchargement"} · {fileSize(a.size * a.progress)} sur {fileSize(a.size)}</span>
       {:else if manual(a)}
-        <span class="fsize">{fileSize(a.size)} · {a.paused ? "pas téléchargé ici" : "au-dessus de ta limite de téléchargement automatique"}</span>
+        <span class="fsize">{fileSize(a.size)} · {why(a)}</span>
       {:else if a.state === "waiting_peer"}
         <span class="fsize"><Clock size={12} /> En attente de l'appareil de l'expéditeur</span>
       {:else}
@@ -156,24 +163,25 @@
     overflow: hidden;
   }
   .grid.n1 {
-    grid-template-columns: max-content;
+    grid-template-columns: minmax(0, 1fr);
   }
   .grid.n2 {
     grid-template-columns: 1fr 1fr;
-    height: 280px;
+    grid-template-rows: minmax(0, 1fr);
+    aspect-ratio: 550 / 280;
   }
   .grid.n3 {
     grid-template-columns: 2fr 1fr;
-    grid-template-rows: 1fr 1fr;
-    height: 350px;
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    aspect-ratio: 550 / 350;
   }
   .grid.n3 .img:first-child {
     grid-row: span 2;
   }
   .grid.n4 {
     grid-template-columns: 1fr 1fr;
-    grid-template-rows: 1fr 1fr;
-    height: 350px;
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    aspect-ratio: 550 / 350;
   }
   .grid.many {
     grid-template-columns: repeat(6, 1fr);
@@ -191,6 +199,7 @@
     cursor: zoom-in;
   }
   .grid.n1 .img {
+    max-width: 100%;
     border-radius: var(--r-8);
   }
   .img img {

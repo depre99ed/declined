@@ -1,7 +1,8 @@
 <!-- Message compact (épinglés, résultats de recherche). -->
 <script lang="ts">
   import StyledName from "../../decor/StyledName.svelte";
-  import { styleOf } from "../../decor/style.svelte";
+  import { authorOf } from "../../util/author";
+  import WebhookTag from "../user/WebhookTag.svelte";
   import type { Message } from "../../api/types";
   import { core } from "../../state/core.svelte";
   import { messageTimestamp } from "../../util/format";
@@ -12,14 +13,15 @@
   import OnceLine from "../privacy/OnceLine.svelte";
   import { veil } from "../../privacy/veil.svelte";
   let { message: m, serverId = null }: { message: Message; serverId?: string | null } = $props();
-  const color = $derived(core.roleColor(serverId, m.authorId));
+  const who = $derived(authorOf(m, serverId));
 </script>
 
 <div class="mini">
-  <span class="av"><Avatar src={core.avatarUrl(m.authorId)} decor={styleOf(m.authorId)} size={40} /></span>
+  <span class="av"><Avatar src={who.avatar} decor={who.decor} size={40} /></span>
   <div class="c">
     <div class="h">
-      <span class="n"><StyledName name={core.displayName(m.authorId, serverId)} decor={styleOf(m.authorId)} {color} color2={core.roleColor2(serverId, m.authorId)} /></span>
+      <span class="n"><StyledName name={who.name} decor={who.decor} color={who.color} color2={who.color2} /></span>
+      {#if who.webhook}<WebhookTag owner={core.displayName(m.authorId, serverId)} />{/if}
       <span class="t">{messageTimestamp(m.createdAt, core.now)}</span>
     </div>
     {#if veil.on}

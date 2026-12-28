@@ -7,6 +7,8 @@
 
 import type * as T from "./types";
 
+export type EventInput = Pick<T.ServerEvent, "name" | "text" | "channelId" | "place" | "startsAt" | "endsAt">;
+
 export interface Backend {
   // Cycle de vie et coffre
   getAppState(): Promise<T.AppState>;
@@ -180,6 +182,33 @@ export interface Backend {
   /** `path` : Opus dans Ogg, 5 s et 512 Kio au plus (voir lib/audio/importSound). Le cœur le réécrit sans métadonnées. */
   uploadSound(a: { serverId: T.Id; name: string; path: string; emoji: string | null; volume: number }): Promise<T.ServerSound>;
   deleteSound(a: { serverId: T.Id; soundId: T.Id }): Promise<void>;
+  // Événements (droit : gérer le serveur ou les salons)
+  createEvent(a: { serverId: T.Id } & EventInput): Promise<T.ServerEvent>;
+  updateEvent(a: { serverId: T.Id; eventId: T.Id } & EventInput): Promise<T.ServerEvent>;
+  deleteEvent(a: { serverId: T.Id; eventId: T.Id }): Promise<void>;
+  joinEvent(a: { serverId: T.Id; eventId: T.Id; going: boolean }): Promise<void>;
+
+  // Bots
+  /** Ligne à donner au programme du bot (une fois, 24 h). Ses droits sont ceux de `permissions`. */
+  createBotInvite(a: { serverId: T.Id; permissions: T.Permission[]; readChannelIds: T.Id[]; voice?: boolean; readOwn?: boolean; readAll?: boolean }): Promise<T.Invite>;
+  /** Ce qui est absent ne change pas. */
+  setBot(a: { serverId: T.Id; userId: T.Id; readChannelIds?: T.Id[]; voice?: boolean; readOwn?: boolean; readAll?: boolean; rules?: T.BotRule[] }): Promise<T.Server>;
+  /** Ce que j'ai envoyé à ce bot depuis cet appareil : 100 choses au plus, 30 jours au plus. */
+  getBotTraces(a: { botId: T.Id }): Promise<T.BotTrace[]>;
+  /** Va au bot seul. La réponse arrive par « bot.answer ». Dans `data`, « $0 » désigne le premier de `filePaths`. */
+  askBot(a: { channelId: T.Id; botId: T.Id; data: unknown; filePaths?: string[] }): Promise<T.Id>;
+
+  // Webhooks : je porte ceux que je crée, et leur adresse n'est connue que de moi. Dans un serveur (`serverId`), la liste
+  // est commune à ceux qui le gèrent ; dans un MP ou un groupe (`dmId`), moi seul la vois.
+  /** `carrierId` : le bot passerelle qui le porte à ma place. Son adresse se demande à lui (`askBot`, kind « webhook »). */
+  createWebhook(a: T.WebhookPlace & { channelId?: T.Id; name: string; avatarPath?: string | null; everyone?: boolean; carrierId?: T.Id }): Promise<{ id: T.Id }>;
+  updateWebhook(a: T.WebhookPlace & { webhookId: T.Id; channelId?: T.Id; name: string; avatarPath?: string | null; everyone?: boolean }): Promise<{ id: T.Id }>;
+  deleteWebhook(a: T.WebhookPlace & { webhookId: T.Id }): Promise<void>;
+  listWebhooks(a: { dmId: T.Id }): Promise<T.Webhook[]>;
+  /** Ouvre aussi la réception sur ce PC, si elle était fermée. */
+  webhookAddress(a: T.WebhookPlace & { webhookId: T.Id }): Promise<string>;
+  /** L'ancienne adresse cesse de marcher. */
+  renewWebhookAddress(a: T.WebhookPlace & { webhookId: T.Id }): Promise<string>;
   /** Dans mon appel en cours : un son livré (« builtin:… ») ou du serveur de l'appel. Revient par « voice.sound ». */
   playSound(a: { soundId: T.Id }): Promise<void>;
   /** Dans mon appel : ma voix ne part plus qu'à ces personnes (liste vide : à tout le monde). */
@@ -219,6 +248,8 @@ export interface Backend {
   /** Photos et vidéos de la conversation, du plus récent au plus ancien. */
   listMedia(a: { channelId: T.Id; before?: string; limit: number }): Promise<T.MediaPage>;
   /** Remplace mon vote ; liste vide : le retire. */
+  /** Plus de vote possible ; ceux déjà reçus restent. */
+  closePoll(a: { channelId: T.Id; messageId: T.Id }): Promise<void>;
   votePoll(a: { channelId: T.Id; messageId: T.Id; choices: number[] }): Promise<void>;
   /** Contenu d'un message à lecture unique : ne marche qu'une fois. */
   openOnce(a: { channelId: T.Id; messageId: T.Id }): Promise<T.Message>;
@@ -227,7 +258,10 @@ export interface Backend {
   editMessage(a: { channelId: T.Id; messageId: T.Id; content: string }): Promise<T.Message>;
   deleteMessage(a: { channelId: T.Id; messageId: T.Id }): Promise<void>;
   addReaction(a: { channelId: T.Id; messageId: T.Id; emoji: T.EmojiRef; burst?: boolean }): Promise<void>;
-  removeReaction(a: { channelId: T.Id; messageId: T.Id; emoji: T.EmojiRef }): Promise<void>;
+  /** `userId` : la réaction d'un autre (droit : gérer les messages). */
+  removeReaction(a: { channelId: T.Id; messageId: T.Id; emoji: T.EmojiRef; userId?: T.Id }): Promise<void>;
+  /** Toutes les réactions du message, ou celles de cet emoji. */
+  clearReactions(a: { channelId: T.Id; messageId: T.Id; emoji?: T.EmojiRef }): Promise<void>;
   pinMessage(a: { channelId: T.Id; messageId: T.Id }): Promise<void>;
   unpinMessage(a: { channelId: T.Id; messageId: T.Id }): Promise<void>;
   listPins(a: { channelId: T.Id }): Promise<T.Message[]>;
@@ -244,6 +278,8 @@ export interface Backend {
   // Fils de discussion
   createThread(a: { channelId: T.Id; messageId: T.Id | null; name: string }): Promise<T.Thread>;
   listThreads(a: { channelId: T.Id }): Promise<T.Thread[]>;
+  /** Avec tous ses messages, pour tout le monde. */
+  deleteThread(a: { threadId: T.Id }): Promise<void>;
   updateThread(a: { threadId: T.Id; name?: string; archived?: boolean }): Promise<T.Thread>;
   joinThread(a: { threadId: T.Id }): Promise<void>;
   leaveThread(a: { threadId: T.Id }): Promise<void>;
@@ -276,6 +312,7 @@ export interface Backend {
   setScreenShare(a: { enabled: boolean; sourceId?: string }): Promise<void>;
   getVoiceStates(): Promise<Record<T.Id, T.VoiceState[]>>; // par salon vocal
   serverMuteMember(a: { channelId: T.Id; userId: T.Id; muted: boolean }): Promise<void>;
+  moveMember(a: { channelId: T.Id; userId: T.Id; toChannelId: T.Id }): Promise<void>;
   disconnectMember(a: { channelId: T.Id; userId: T.Id }): Promise<void>;
 
   // Réglages, relais, sécurité

@@ -89,6 +89,7 @@ export { default as MessageSquarePlus } from "./icons/MessageSquarePlus.svelte";
 export { default as Sparkles } from "./icons/Sparkles.svelte";
 export { default as VolumeX } from "./icons/VolumeX.svelte";
 export { default as Calendar } from "./icons/Calendar.svelte";
+export { default as MapPin } from "@lucide/svelte/icons/map-pin";
 export { default as UserRoundPlus } from "./icons/UserRoundPlus.svelte";
 export { default as ArrowDown } from "@lucide/svelte/icons/arrow-down";
 export { default as CopyCheck } from "@lucide/svelte/icons/copy-check";
@@ -183,3 +184,4 @@ export { default as Fingerprint } from "@lucide/svelte/icons/fingerprint-pattern
 export { default as Clapperboard } from "@lucide/svelte/icons/clapperboard";
 export { default as Cable } from "@lucide/svelte/icons/cable";
 export { default as QrCode } from "@lucide/svelte/icons/qr-code";
+export { default as Bot } from "@lucide/svelte/icons/bot";

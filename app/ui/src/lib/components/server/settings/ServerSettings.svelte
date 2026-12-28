@@ -1,18 +1,20 @@
 <!-- Paramètres du serveur, plein écran (captures 24 à 30). Chaque page n'apparaît que si le rôle la permet. -->
 <script module lang="ts">
-  export type ServerPageId = "profile" | "emojis" | "stickers" | "sounds" | "members" | "roles" | "invites" | "security" | "audit" | "bans";
+  export type ServerPageId = "profile" | "emojis" | "stickers" | "sounds" | "members" | "roles" | "invites" | "webhooks" | "bots" | "security" | "audit" | "bans";
 </script>
 
 <script lang="ts">
   import type { Permission } from "../../../api/types";
   import { core } from "../../../state/core.svelte";
   import { ui } from "../../../state/ui.svelte";
-  import { House, Smile, Drum, Users, Tag, Ticket, ShieldIcon, FileText, Ban, Trash2, Sticker } from "../../../icons";
+  import { House, Smile, Drum, Users, Tag, Ticket, ShieldIcon, FileText, Ban, Trash2, Sticker, LinkIcon, Bot } from "../../../icons";
   import FullSettings from "../../ui/FullSettings.svelte";
   import ServerProfilePage from "./ServerProfilePage.svelte";
   import EmojiPage from "./EmojiPage.svelte";
   import StickersPage from "./StickersPage.svelte";
   import SoundsPage from "./SoundsPage.svelte";
+  import BotsPage from "./BotsPage.svelte";
+  import WebhooksPage from "./WebhooksPage.svelte";
   import MembersPage from "./MembersPage.svelte";
   import RolesPage from "./RolesPage.svelte";
   import InvitesPage from "./InvitesPage.svelte";
@@ -41,6 +43,7 @@
           ...(manage ? [{ id: "invites" as const, label: "Invitations", icon: Ticket }] : []),
         ],
       },
+      { title: "Applications", items: manage ? [{ id: "bots" as const, label: "Bots", icon: Bot }, { id: "webhooks" as const, label: "Webhooks", icon: LinkIcon }] : [] },
       { title: "Modération", items: [...(manage ? [{ id: "security" as const, label: "Sécurité", icon: ShieldIcon }] : []), ...(can("VIEW_AUDIT_LOG") ? [{ id: "audit" as const, label: "Journal des actions", icon: FileText }] : []), ...(can("BAN_MEMBERS") ? [{ id: "bans" as const, label: "Bannissements", icon: Ban }] : [])] },
       { items: core.isMe(server.ownerId) ? [{ label: "Supprimer le serveur", icon: Trash2, danger: true, action: () => void ui.openModal(DeleteServerModal, { serverId }) }] : [] },
     ].filter((g) => g.items.length);
@@ -76,6 +79,10 @@
       <RolesPage {server} bind:roleId />
     {:else if page === "invites"}
       <InvitesPage {server} />
+    {:else if page === "bots"}
+      <BotsPage {server} />
+    {:else if page === "webhooks"}
+      <WebhooksPage {server} />
     {:else if page === "security"}
       <ServerSecurityPage {server} />
     {:else if page === "audit"}

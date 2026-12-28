@@ -155,6 +155,18 @@ pub fn rewrite(b: &[u8], max_ms: u64) -> Res<(Vec<u8>, u64)> {
     Ok((out, heard / RATE_MS))
 }
 
+/// Morceau à jouer en direct : un paquet toutes les 20 ms, et s'il est en stéréo.
+pub fn track(b: &[u8]) -> Res<(Vec<Vec<u8>>, bool)> {
+    let o = read(b).ok_or(Fail::from("Ce fichier n'est pas de l'Ogg Opus lisible."))?;
+    if o.packets.is_empty() || o.packets.iter().any(|p| samples(p) != Some(960)) {
+        return Err("Il faut de l'Opus en paquets de 20 ms : ffmpeg -i entree.mp3 -c:a libopus -b:a 96k -frame_duration 20 sortie.ogg".into());
+    }
+    if o.packets.iter().any(|p| p.len() > 480) {
+        return Err("Ce fichier a un débit trop élevé : 160 kbit/s au plus.".into());
+    }
+    Ok((o.packets, o.channels == 2))
+}
+
 /// Son à ajouter à la table.
 pub fn clean(b: &[u8]) -> Res<Vec<u8>> {
     let (out, _) = rewrite(b, MAX_SOUND_MS).map_err(|e| if e.0.contains("long") { "Un son dure 5 secondes au plus.".into() } else { e })?;

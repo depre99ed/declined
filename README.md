@@ -72,6 +72,14 @@ Un bouton met tout au maximum. Trois préréglages (Confort, Équilibré, Fantô
 
 Tout est détaillé, limites comprises : [chiffrement](docs/CRYPTO.md), [modèle de menace](docs/THREAT-MODEL.md), [mode fantôme](docs/FANTOME.md).
 
+## Bots et webhooks
+
+- **Un webhook** laisse un logiciel de ton PC poster dans un salon ou un message privé, avec son nom et sa photo : des clips, une alerte. L'adresse a la même forme que celle de Discord. Une passerelle la rend utilisable depuis un autre PC ou un site comme GitHub. [Guide](docs/WEBHOOKS.md)
+- **Un bot** répond à des commandes, affiche des boutons, des menus, des formulaires et des sondages, modère, joue du son ou une vidéo en vocal sans jamais entendre personne. Un bot d'accueil est prêt à l'emploi. Pour écrire le tien : [guide et exemples](docs/BOTS.md) en JavaScript et en Python.
+- **Tu ne sais pas programmer ?** [Copie ce prompt dans ton IA](docs/PROMPT-BOT.md) : il contient toute la documentation, elle écrit le bot. Il est aussi dans l'appli, *Paramètres du serveur → Bots*.
+
+Un bot **ne reçoit que ce qui lui est adressé** : l'appli de chacun ne lui envoie pas le reste. Un administrateur peut lui ouvrir un salon, et tout le monde le voit.
+
 ## Le relais
 
 **Un seul relais suffit pour tout un groupe d'amis.** Une personne l'héberge sur un petit ordinateur Linux allumé en permanence, les autres n'ont rien à installer de plus. Sans aucun relais, Declined marche entre PC du même réseau. Le relais fait deux choses :

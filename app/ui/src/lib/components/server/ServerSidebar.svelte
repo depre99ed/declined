@@ -9,6 +9,7 @@
   import { tooltip } from "../../actions/tooltip";
   import { serverHeaderMenu, categoryMenuItems } from "../../menus";
   import { ChevronDown, ChevronUp, UserPlus, Plus, IdCard } from "../../icons";
+  import EventsRow from "../events/EventsRow.svelte";
   import ChannelItem from "./ChannelItem.svelte";
   import ServerInviteModal from "./ServerInviteModal.svelte";
 
@@ -70,6 +71,7 @@
 
 {#if server.banner}<img class="banner" src={server.banner.url} alt="" />{/if}
 
+<EventsRow {server} />
 <div class="list scroll-thin" role="tree" aria-label="Salons de {server.name}">
   {#if loose.length}
     <ul class="group first">

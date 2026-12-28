@@ -232,6 +232,29 @@ impl State {
                     }
                 }
                 allow_unofficial_clients.iter().for_each(|u| change(&mut d, "Versions non officielles acceptées", yes(st.allow_unofficial_clients), yes(*u)));
+                let more = declined_proto::extra::read::<declined_proto::extra::ServerExtra>(&op.extra).unwrap_or_default();
+                if let Some(h) = more.hook {
+                    use declined_proto::extra::HookOp;
+                    let known = |id: &String| st.hooks.get(id).filter(|w| !w.removed);
+                    let place = |c: &String| st.channels.get(c).map(|c| format!("#{}", c.name)).unwrap_or_default();
+                    return match h {
+                        HookOp::Create { channel, name, .. } => {
+                            d.push(format!("Salon : {}", place(&channel)));
+                            on("webhook_create", &crate::ids::child('w', &op.id), name, d)
+                        }
+                        HookOp::Update { id, channel, name, avatar, everyone } => {
+                            let w = known(&id)?;
+                            change(&mut d, "Nom", w.name.clone(), name);
+                            change(&mut d, "Salon", place(&w.channel), place(&channel));
+                            change(&mut d, "Peut prévenir tout le monde", yes(w.everyone), yes(everyone));
+                            if w.avatar != avatar.map(hex::encode) {
+                                d.push("Photo changée".into());
+                            }
+                            if d.is_empty() { None } else { on("webhook_update", &id, w.name.clone(), d) }
+                        }
+                        HookOp::Remove { id } => on("webhook_delete", &id, known(&id)?.name.clone(), d),
+                    };
+                }
                 (!d.is_empty()).then_some((None, "server_update", None, None, d))
             }
             TransferOwnership { to } => on_user("owner_transfer", to, d),

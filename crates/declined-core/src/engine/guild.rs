@@ -326,6 +326,9 @@ impl State {
         }
         self.save_space(space);
         self.after_server_change(space, &before);
+        if self.bots.serving {
+            self.announce_commands();
+        }
         // Nouvelle arrivée : de quoi comparer l'historique.
         if !before.contains(&self.me) && self.spaces.contains_key(space) {
             self.joining.remove(space);

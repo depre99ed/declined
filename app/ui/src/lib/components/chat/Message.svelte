@@ -4,7 +4,6 @@
 -->
 <script lang="ts">
   import StyledName from "../../decor/StyledName.svelte";
-  import { styleOf } from "../../decor/style.svelte";
   import type { Message } from "../../api/types";
   import { core } from "../../state/core.svelte";
   import { nav } from "../../state/nav.svelte";
@@ -16,6 +15,10 @@
   import { Phone, PhoneMissed, Pin, MessagesSquare, ArrowRight, Timer, CircleAlert, Clock, Check, CheckCheck, ImageIcon, LockKeyhole } from "../../icons";
   import Avatar from "../ui/Avatar.svelte";
   import SecurityBadges from "../user/SecurityBadges.svelte";
+  import WebhookTag from "../user/WebhookTag.svelte";
+  import BotTag from "../user/BotTag.svelte";
+  import RichContent from "../bots/RichContent.svelte";
+  import { authorOf } from "../../util/author";
   import TimeoutMark from "../user/TimeoutMark.svelte";
   import Markdown from "./Markdown.svelte";
   import Attachments from "./Attachments.svelte";
@@ -37,14 +40,16 @@
   let el = $state<HTMLDivElement>();
 
   const author = $derived(core.user(m.authorId));
-  const name = $derived(core.displayName(m.authorId, ctx.serverId));
-  const color = $derived(core.roleColor(ctx.serverId, m.authorId));
+  const shown = $derived(authorOf(m, ctx.serverId));
+  const name = $derived(shown.name);
   const mine = $derived(core.isMe(m.authorId));
-  const decor = $derived(core.asPersona(m.authorId, ctx.serverId) ? undefined : styleOf(m.authorId));
   const editing = $derived(ctx.editing === m.id);
   const highlighted = $derived(nav.highlight?.messageId === m.id);
   const replyAuthor = $derived(m.replyTo ? core.displayName(m.replyTo.authorId, ctx.serverId) : "");
   const replyColor = $derived(m.replyTo ? core.roleColor(ctx.serverId, m.replyTo.authorId) : null);
+  /** Fichiers que le contenu riche ne montre pas déjà à leur place. */
+  const drawn = $derived(m.rich ? JSON.stringify(m.rich) : "");
+  const loose = $derived(drawn ? m.attachments.filter((a) => !drawn.includes(JSON.stringify(`attachment://${a.name}`))) : m.attachments);
   const thread = $derived(m.threadId ? core.threads[m.threadId] : undefined);
   const showBar = $derived(!vp.mobile && (hovered || reached || ctx.pinnedHover === m.id) && !editing && m.kind === "default");
   const canReact = $derived(ctx.can("ADD_REACTIONS"));
@@ -116,6 +121,12 @@
           <span>Capsule temporelle ouverte</span>
         {/if}
       </div>
+    {:else if m.rich?.reply && !grouped}
+      <div class="reply">
+        <span class="spine" aria-hidden="true"></span>
+        <Avatar src={core.avatarUrl(m.rich.reply.user, ctx.serverId)} size={16} />
+        <span class="rtext ellipsis">{core.displayName(m.rich.reply.user, ctx.serverId)} a utilisé <strong>{m.rich.reply.command}</strong></span>
+      </div>
     {:else if m.replyTo && !grouped}
       <div class="reply">
         <span class="spine" aria-hidden="true"></span>
@@ -133,13 +144,18 @@
       <span class="side-time" use:tooltip={fullDate(m.createdAt)}>{timeOnly(m.createdAt)}</span>
     {:else}
       <button class="avatar" type="button" aria-label="Profil de {name}" onclick={profile} oncontextmenu={authorMenu}>
-        <Avatar src={core.avatarUrl(m.authorId, ctx.serverId)} {decor} size={40} />
+        <Avatar src={shown.avatar} decor={shown.decor} size={40} />
       </button>
       <span class="ctime" use:tooltip={fullDate(m.createdAt)}>{timeOnly(m.createdAt)}</span>
       <h3 class="head">
-        <button class="name" type="button" onclick={profile} oncontextmenu={authorMenu}><StyledName {name} {decor} {color} color2={core.roleColor2(ctx.serverId, m.authorId)} /></button>
-        {#if author}<SecurityBadges user={author} size={14} />{/if}
-        <TimeoutMark serverId={ctx.serverId} userId={m.authorId} />
+        <button class="name" type="button" onclick={profile} oncontextmenu={authorMenu}><StyledName {name} decor={shown.decor} color={shown.color} color2={shown.color2} /></button>
+        {#if shown.webhook}
+          <WebhookTag owner={core.displayName(m.authorId, ctx.serverId)} />
+        {:else}
+          <BotTag userId={m.authorId} serverId={ctx.serverId} />
+          {#if author}<SecurityBadges user={author} size={14} />{/if}
+          <TimeoutMark serverId={ctx.serverId} userId={m.authorId} />
+        {/if}
         <time class="time" datetime={new Date(m.createdAt).toISOString()} use:tooltip={fullDate(m.createdAt)}>{messageTimestamp(m.createdAt, core.now)}</time>
         {#if m.expiresAt}
           <span class="eph" use:tooltip={`Message éphémère : disparaît dans ${remaining(m.expiresAt - core.now)}`}><Timer size={12} /> {remaining(m.expiresAt - core.now)}</span>
@@ -155,7 +171,7 @@
           <CapsuleCard message={m} />
         {:else if m.once}
           <OnceLine message={m} serverId={ctx.serverId} />
-        {:else if m.content}
+        {:else if m.content && !m.rich?.fallback}
           <Markdown content={m.content} serverId={ctx.serverId} />
         {/if}
         {#if m.editedAt}<span class="edited" use:tooltip={fullDate(m.editedAt)}>(modifié)</span>{/if}
@@ -172,8 +188,11 @@
 
     {#if m.sticker && m.attachments.length === 1}
       <div class="att"><StickerMessage attachment={m.attachments[0]} name={m.sticker.name} createdAt={m.createdAt} persona={!!(ctx.serverId ? core.server(ctx.serverId)?.separateIdentity : ctx.dm?.asIdentity)} /></div>
-    {:else if m.attachments.length}
-      <div class="att"><Attachments attachments={m.attachments} /></div>
+    {:else if loose.length}
+      <div class="att"><Attachments attachments={loose} /></div>
+    {/if}
+    {#if m.rich && (m.rich.embeds?.length || m.rich.components?.length)}
+      <div class="att"><RichContent rich={m.rich} messageId={m.id} botId={m.authorId} channelId={m.channelId} serverId={ctx.serverId} attachments={m.attachments} /></div>
     {/if}
 
     {#if m.delivery === "failed"}

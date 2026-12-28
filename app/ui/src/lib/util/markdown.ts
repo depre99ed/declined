@@ -14,6 +14,7 @@ export type MdNode =
   | { t: "p"; c: MdNode[] }
   | { t: "link"; href: string; c: MdNode[] }
   | { t: "mention"; kind: "user" | "channel" | "role" | "everyone" | "here"; id: string }
+  | { t: "date"; at: number; style: string }
   | { t: "cemoji"; name: string; id: string; animated: boolean };
 
 const EMOJI_RE =
@@ -47,6 +48,7 @@ const INLINE: InlineRule[] = [
   { re: /^<@!?([\w-]+)>/, make: (m) => ({ t: "mention", kind: "user", id: m[1] }) },
   { re: /^<@&([\w-]+)>/, make: (m) => ({ t: "mention", kind: "role", id: m[1] }) },
   { re: /^<#([\w-]+)>/, make: (m) => ({ t: "mention", kind: "channel", id: m[1] }) },
+  { re: /^<t:(-?\d{1,13})(?::([tTdDfFR]))?>/, make: (m) => ({ t: "date", at: Number(m[1]) * 1000, style: m[2] ?? "f" }) },
   { re: /^<(a?):(\w{2,32}):([\w-]+)>/, make: (m) => ({ t: "cemoji", animated: m[1] === "a", name: m[2], id: m[3] }) },
   { re: /^@(everyone|here)(?![\w])/, make: (m) => ({ t: "mention", kind: m[1] as "everyone" | "here", id: m[1] }) },
   {

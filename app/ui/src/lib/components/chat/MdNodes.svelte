@@ -14,6 +14,18 @@
     const s = core.serverOfChannel(id);
     if (s) nav.openChannel(s.id, id);
   }
+  /** Une date écrite par un bot (`<t:secondes:style>`), à l'heure de qui la lit. */
+  function when(at: number, style: string) {
+    const d = new Date(at);
+    if (Number.isNaN(d.getTime())) return "date inconnue";
+    if (style === "R") {
+      const s = Math.round((at - core.now) / 1000);
+      const unit = ([["year", 31_557_600], ["month", 2_629_800], ["day", 86_400], ["hour", 3600], ["minute", 60]] as const).find(([, n]) => Math.abs(s) >= n) ?? (["second", 1] as const);
+      return new Intl.RelativeTimeFormat("fr", { numeric: "auto" }).format(Math.round(s / unit[1]), unit[0]);
+    }
+    const o: Record<string, Intl.DateTimeFormatOptions> = { t: { timeStyle: "short" }, T: { timeStyle: "medium" }, d: { dateStyle: "short" }, D: { dateStyle: "long" }, f: { dateStyle: "long", timeStyle: "short" }, F: { dateStyle: "full", timeStyle: "short" } };
+    return new Intl.DateTimeFormat("fr", o[style]).format(d);
+  }
   function roleOf(id: string) {
     return core.server(serverId)?.roles.find((r) => r.id === id);
   }
@@ -37,7 +49,7 @@
         type="button"
         class="mention"
         onclick={(e) => ui.openProfile(n.id, e.currentTarget, "right", serverId)}>@{core.displayName(n.id, serverId)}</button
-      >{:else if n.kind === "channel"}{@const c = core.channel(n.id) ?? core.threads[n.id]}<button type="button" class="mention ch" onclick={() => openChannel(n.id)}><Hash size={14} strokeWidth={2.5} />{c?.name ?? "salon-inconnu"}</button>{:else if n.kind === "role"}{@const r = roleOf(n.id)}<span class="mention" style:color={r?.color ?? undefined}>@{r?.name ?? "rôle-inconnu"}</span>{:else}<span class="mention">@{n.id}</span>{/if}{:else if n.t === "cemoji"}{@const e = core.customEmoji(n.id)}{#if e}<img class="ce" class:jumbo src={e.image.url} alt=":{n.name}:" title=":{n.name}:" draggable="false" />{:else}:{n.name}:{/if}{/if}
+      >{:else if n.kind === "channel"}{@const c = core.channel(n.id) ?? core.threads[n.id]}<button type="button" class="mention ch" onclick={() => openChannel(n.id)}><Hash size={14} strokeWidth={2.5} />{c?.name ?? "salon-inconnu"}</button>{:else if n.kind === "role"}{@const r = roleOf(n.id)}<span class="mention" style:color={r?.color ?? undefined}>@{r?.name ?? "rôle-inconnu"}</span>{:else}<span class="mention">@{n.id}</span>{/if}{:else if n.t === "date"}<time class="date" title={when(n.at, "F")}>{when(n.at, n.style)}</time>{:else if n.t === "cemoji"}{@const e = core.customEmoji(n.id)}{#if e}<img class="ce" class:jumbo src={e.image.url} alt=":{n.name}:" title=":{n.name}:" draggable="false" />{:else}:{n.name}:{/if}{/if}
 {/each}
 
 <style>
@@ -60,6 +72,11 @@
   .ce.jumbo {
     width: 48px;
     height: 48px;
+  }
+  .date {
+    padding: 0 2px;
+    border-radius: 3px;
+    background: var(--bg-code);
   }
   strong {
     font-weight: 700;

@@ -1,6 +1,7 @@
 //! Moteur : relie l'état (tout ce qui est décidé et rangé) au réseau (tout ce qui voyage).
 
 pub mod album;
+pub mod bots;
 pub mod callplus;
 pub mod calm;
 pub mod capsules;
@@ -9,10 +10,12 @@ pub mod community;
 pub mod decoy;
 pub mod devices;
 pub mod diagnostics;
+pub mod events;
 pub mod secret;
 pub mod files;
 pub mod forum;
 pub mod guild;
+pub mod hooks;
 pub mod images;
 pub mod link;
 pub mod mailbox;
@@ -21,6 +24,7 @@ pub mod nap;
 pub mod notices;
 pub mod own;
 pub mod passage;
+pub mod player;
 pub mod polls;
 pub mod privacy;
 pub mod social;
@@ -32,6 +36,10 @@ pub mod voice;
 
 #[cfg(test)]
 mod devices_tests;
+#[cfg(test)]
+mod hooks_tests;
+#[cfg(test)]
+mod bots_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -106,6 +114,8 @@ pub struct Engine {
     pub(crate) depositors: mailbox::Depositors,
     pub(crate) seen_blobs: Mutex<HashSet<[u8; 16]>>,
     pub hub: Arc<Mutex<Hub>>,
+    /// Ce que joue un bot en ce moment.
+    pub(crate) player: Mutex<Option<Arc<player::Track>>>,
     /// Ralentit les fichiers pendant un appel qui souffre.
     pub(crate) calm: Arc<calm::Calm>,
     wake: Arc<Notify>,
@@ -348,6 +358,8 @@ impl State {
             progress: HashMap::new(),
             joining: HashMap::new(),
             preview_assets: HashSet::new(),
+            bots: Default::default(),
+            hook_faces: store.list_records("hookface")?.into_iter().collect(),
             wiped: store.list_records::<i64>("wiped")?.into_iter().filter_map(|(k, t)| k.split_once('/').map(|(s, u)| ((s.to_string(), u.to_string()), t))).collect(),
             need_compact: false,
             asked: HashMap::new(),
@@ -405,15 +417,20 @@ impl State {
             st.refresh_hello()?;
         }
         st.save_hidden()?;
+        // Arrivées de webhooks coupées net : leur clé n'existe plus, personne ne peut les lire.
+        for f in std::fs::read_dir(st.store.dir()).into_iter().flatten().flatten() {
+            if f.file_name().to_string_lossy().starts_with(files::INCOMING) {
+                let _ = std::fs::remove_file(f.path());
+            }
+        }
         // Ce qui a expiré pendant l'absence disparaît avant tout affichage.
         st.settle_clock();
         st.finish_once(true);
         st.housekeeping();
-        let auto = (st.settings.auto_download_max_mb as u64) << 20;
         st.store.sweep_blobs();
         // Un téléchargement annulé le reste, jusqu'à ce qu'on le redemande.
         st.paused = st.store.list_records::<()>("paused")?.into_iter().map(|(i, _)| i).collect();
-        st.wanted_files = st.store.list_records::<files::FileRec>("file")?.into_iter().filter(|(i, r)| !r.complete() && r.size <= auto && !st.paused.contains(i)).map(|(i, _)| i).collect();
+        st.want_auto_files();
         for (id, f) in st.store.list_records::<(u32, i64)>("fault")? {
             if now_ms() - f.1 > 30 * 86_400_000 {
                 let _ = st.store.delete_record("fault", &id);
@@ -524,6 +541,7 @@ impl Engine {
             depositors: mailbox::Depositors::new(tor_proxy.clone()),
             seen_blobs: Mutex::default(),
             hub: st.voice.hub.clone(),
+            player: Default::default(),
             calm: Arc::new(calm::Calm::new(st.voice.hub.clone())),
             wake: st.wake.clone(),
             events: st.events.clone(),
@@ -1177,6 +1195,7 @@ impl Engine {
             if n % 5 == 0 {
                 let mut st = self.st.lock().await;
                 st.housekeeping();
+                st.remind_events(now_ms());
                 // Pas tout de suite au démarrage : la suppression d'une carte décidée par un autre
                 // pendant mon absence doit avoir le temps d'arriver.
                 if n >= 15 {
@@ -1184,7 +1203,9 @@ impl Engine {
                 }
             }
             if n == 30 || n % 3600 == 0 {
-                self.st.lock().await.slow_housekeeping();
+                let mut st = self.st.lock().await;
+                st.slow_housekeeping();
+                st.sweep_brief(now_ms());
             }
             if n % 30 == 0 {
                 self.net().drop_foreign_relays().await;

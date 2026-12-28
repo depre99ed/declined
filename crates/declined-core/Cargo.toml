@@ -33,6 +33,12 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # Déjà amené par `image`, même version : lui seul écrit les PNG animés (autocollants réduits).
 png = "0.18"
 
+# Webhooks : réception HTTP sur 127.0.0.1 seulement (src/hook_http.rs). hyper est déjà amené par iroh.
+hyper = { version = "1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+http-body-util = "0.1"
+multer = "3"
+
 # Dessine le QR code d'ajout d'un appareil : sans dépendance, sans réseau.
 qrcodegen = "1.8"
 

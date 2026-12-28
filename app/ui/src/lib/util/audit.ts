@@ -1,6 +1,6 @@
 // Journal des actions : phrase, icône et genre de chaque action envoyée par le cœur (engine/moderation.rs).
 import type { Component } from "svelte";
-import { ArrowDownUp, Ban, Clock, Crown, Gavel, Hash, Folder, House, Pencil, Smile, Tag, Trash2, UserMinus, UserPlus, Volume2, Sticker } from "../icons";
+import { ArrowDownUp, Ban, Clock, Crown, Gavel, Hash, Folder, House, Pencil, Smile, Tag, Trash2, UserMinus, UserPlus, Volume2, Sticker, LinkIcon } from "../icons";
 
 export interface AuditAction {
   /** Dans le filtre. */
@@ -40,5 +40,8 @@ export const AUDIT_ACTIONS: Record<string, AuditAction> = {
   sticker_delete: { label: "Supprimer un autocollant", verb: "a supprimé l'autocollant", icon: Sticker, kind: "remove" },
   sound_create: { label: "Ajouter un son", verb: "a ajouté le son", icon: Volume2, kind: "add" },
   sound_delete: { label: "Supprimer un son", verb: "a supprimé le son", icon: Volume2, kind: "remove" },
+  webhook_create: { label: "Créer un webhook", verb: "a créé le webhook", icon: LinkIcon, kind: "add" },
+  webhook_update: { label: "Modifier un webhook", verb: "a modifié le webhook", icon: LinkIcon, kind: "edit" },
+  webhook_delete: { label: "Supprimer un webhook", verb: "a supprimé le webhook", icon: LinkIcon, kind: "remove" },
   message_delete: { label: "Supprimer un message", verb: "a supprimé un message de", icon: Trash2, kind: "remove" },
 };

@@ -3,6 +3,7 @@
   séparateurs de date, séparateur « Nouveaux messages », retour au présent, indicateur de frappe.
 -->
 <script lang="ts">
+  import PrivateReplies from "../bots/PrivateReplies.svelte";
   import { tick, untrack } from "svelte";
   import type { Message as Msg } from "../../api/types";
   import { core, errorText } from "../../state/core.svelte";
@@ -53,7 +54,10 @@
         prev.kind === "default" &&
         m.kind === "default" &&
         prev.authorId === m.authorId &&
+        prev.webhook?.id === m.webhook?.id &&
+        prev.webhook?.name === m.webhook?.name &&
         !m.replyTo &&
+        !m.rich?.reply &&
         m.createdAt - prev.createdAt < GROUP_MS;
       out.push({ kind: "msg", key: m.id, m, grouped });
       prev = m;
@@ -296,6 +300,7 @@
             <Message message={r.m} grouped={r.grouped} isLastMine={r.m.id === lastMineId && !chan.hasMoreAfter} tabStop={r.m.id === tabStop} />
           {/if}
         {/each}
+        {#if !chan.hasMoreAfter}<PrivateReplies channelId={ctx.channelId} serverId={ctx.serverId} />{/if}
         {#if chan.hasMoreAfter}<div class="older">{#if chan.loadingNewer}<Spinner size={20} label="Chargement de la suite" />{/if}</div>{/if}
         <div class="spacer"></div>
       </div>

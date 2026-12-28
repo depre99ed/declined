@@ -1,6 +1,6 @@
 <!-- Boîte de réception : mentions récentes dans tous mes serveurs, et messages privés non lus. -->
 <script lang="ts">
-  import { styleOf } from "../../decor/style.svelte";
+  import { authorOf } from "../../util/author";
   import type { Message } from "../../api/types";
   import { core } from "../../state/core.svelte";
   import { nav } from "../../state/nav.svelte";
@@ -50,9 +50,9 @@
     {/each}
     {#each mentions as m (m.id)}
       <button class="row" type="button" onclick={() => { onpick(); nav.jumpTo(m.channelId, m.id); }}>
-        <Avatar src={core.avatarUrl(m.authorId)} decor={styleOf(m.authorId)} size={32} />
+        <Avatar src={authorOf(m).avatar} decor={authorOf(m).decor} size={32} />
         <div class="txt">
-          <div class="who">{core.displayName(m.authorId)} <span class="when">{messageTimestamp(m.createdAt)}</span></div>
+          <div class="who">{authorOf(m).name} <span class="when">{messageTimestamp(m.createdAt)}</span></div>
           <div class="where">{where(m.channelId)}</div>
           <div class="what ellipsis">{veil.on ? "Message masqué" : plainText(m.content, (n) => (n.t === "mention" && n.kind === "user" ? "@" + core.displayName(n.id) : undefined))}</div>
         </div>

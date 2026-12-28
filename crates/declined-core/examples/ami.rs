@@ -20,6 +20,7 @@ fn say(v: Value) {
 }
 
 fn main() {
+    let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "error".into())).with_writer(std::io::stderr).try_init();
     // Comme la coque : la pile d'une signature post-quantique est grande, y compris sur le premier fil.
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).thread_stack_size(16 << 20).build().expect("moteur");
     rt.block_on(async { tokio::spawn(run()).await }).expect("arrêt net");
@@ -35,6 +36,13 @@ async fn run() {
     app.set_media_sink(Arc::new(move |f: Vec<u8>| {
         let Some(kind) = f.get(32).copied().filter(|k| *k < 8 && f[..32] != [0; 32]) else { return };
         s[kind as usize].fetch_add(1, Relaxed);
+        // Les images et le son reçus, tels quels : [longueur u32][trame].
+        if let (Ok(p), 2 | 3) = (std::env::var("AMI_FILM"), kind) {
+            use std::io::Write;
+            if let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+                let _ = o.write_all(&[&(f.len() as u32 - 32).to_be_bytes()[..], &f[32..]].concat());
+            }
+        }
         if e.load(Relaxed) && kind <= 1 {
             // Pas depuis ici : le verrou de l'appel est tenu.
             let (a, h) = (a.clone(), rt.clone());
@@ -66,6 +74,13 @@ async fn run() {
                 echo.store(v[1] == true, Relaxed);
                 Ok(Value::Null)
             }
+            // Un ordre de spectateur : [9][0][date][ordre][identité].
+            "ordre" => app.media_engine().map_err(|e| e.0).map(|eng| {
+                let who = hex::decode(v[2].as_str().unwrap_or("")).unwrap_or_default();
+                let f = [&[9u8, 0][..], &[0; 8], &[v[1].as_u64().unwrap_or(0) as u8], &who].concat();
+                eng.hub.lock().unwrap().send(&f, &tokio::runtime::Handle::current());
+                Value::Null
+            }),
             "trames" => Ok(json!(seen.iter().map(|n| n.load(Relaxed)).collect::<Vec<_>>())),
             m => app.dispatch(m, v.get(1).cloned().unwrap_or(json!({}))).await.map_err(|e| e.0),
         };

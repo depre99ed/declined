@@ -225,6 +225,7 @@ class CoreStore {
     this.ready = false;
     cues.clear();
     mySounds.clear();
+    void import("./bots.svelte").then(({ bots }) => bots.clear());
     myStickers.clear();
     void this.backend.journal({ on: false }).catch(() => {}); // le journal ne survit pas au verrouillage
     this.me = null;
@@ -356,6 +357,10 @@ class CoreStore {
       case "thread.updated":
         this.threads[e.thread.id] = e.thread;
         break;
+      case "thread.removed":
+        if (nav.openThread === e.threadId) nav.openThread = null;
+        delete this.threads[e.threadId];
+        break;
       case "message.created": {
         this.applyMessage(e);
         const t = this.typing[e.message.channelId];
@@ -413,6 +418,9 @@ class CoreStore {
         break;
       case "security.updated":
         this.security = e.status;
+        break;
+      case "bot.answer":
+        void import("./bots.svelte").then(({ bots }) => bots.answer(e));
         break;
       case "toast":
         ui.toast(e.level, e.text);
@@ -522,6 +530,11 @@ class CoreStore {
       if (c) return c;
     }
     return undefined;
+  }
+
+  /** Un fil a les règles de son salon. */
+  parentOf(channelId: T.Id): T.Id {
+    return this.threads[channelId]?.parentChannelId ?? channelId;
   }
 
   serverOfChannel(channelId: T.Id): T.Server | undefined {

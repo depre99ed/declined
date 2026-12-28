@@ -160,6 +160,12 @@ pub struct StoredMessage {
     pub capsule: Option<CapsuleMark>,
     /// Contenu d'une capsule : identifiant de sa carte.
     pub opens: Option<String>,
+    /// Posté par un webhook. À n'afficher que si le serveur le connaît, porté par cet auteur.
+    pub hook: Option<declined_proto::extra::HookMark>,
+    /// Encarts et composants (JSON valable), à n'afficher que d'un bot ou d'un webhook.
+    pub rich: Option<String>,
+    /// Envoyé sans avertir personne.
+    pub silent: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -245,7 +251,7 @@ fn explain(what: &str) -> &'static str {
     }
 }
 
-fn emoji_key(e: &EmojiRef) -> String {
+pub fn emoji_key(e: &EmojiRef) -> String {
     match (&e.custom_id, &e.unicode) {
         (Some(id), _) => format!("c:{id}"),
         (None, Some(u)) => format!("u:{u}"),
@@ -280,6 +286,8 @@ pub struct ChannelLog {
     messages: BTreeMap<(i64, String), StoredMessage>,
     index: BTreeMap<String, (i64, String)>,
     pub threads: BTreeMap<String, ThreadMeta>,
+    /// Fils supprimés : ils ne reviennent pas.
+    gone_threads: BTreeSet<String>,
     pub max_lamport: u64,
 }
 
@@ -438,13 +446,18 @@ impl ChannelLog {
                 MsgOpKind::Post { content, attachments, mentions, poll, .. } => {
                     e.op.extra.sticker = None;
                     e.op.extra.tags.clear();
+                    (e.op.extra.rich, e.op.extra.hook) = (None, None);
                     content.clear();
                     attachments.clear();
                     mentions.clear();
                     *poll = None;
                 }
                 MsgOpKind::Vote { choices, .. } => choices.clear(),
-                MsgOpKind::Edit { content, .. } => content.clear(),
+                MsgOpKind::Edit { content, .. } => {
+                    content.clear();
+                    e.op.extra.rich = None;
+                    e.op.extra.files = None;
+                }
                 _ => {}
             }
         }
@@ -581,6 +594,7 @@ impl ChannelLog {
         self.messages.clear();
         self.index.clear();
         self.threads.clear();
+        self.gone_threads.clear();
         let entries = std::mem::take(&mut self.entries);
         for e in entries.iter().filter(|e| !e.scrubbed) {
             let _ = self.apply(&e.op, e.grants);
@@ -613,6 +627,9 @@ impl ChannelLog {
                     tags: tags_of(&op.extra),
                     capsule: op.extra.capsule.as_ref().map(|c| CapsuleMark { opens_at: c.opens_at, opened: false }),
                     opens: op.extra.opens.clone(),
+                    hook: op.extra.hook.clone(),
+                    rich: op.extra.rich.clone(),
+                    silent: op.extra.silent,
                 };
                 let k = (op.at, op.id.clone());
                 self.index.insert(op.id.clone(), k.clone());
@@ -635,6 +652,12 @@ impl ChannelLog {
                 }
                 m.content = content.clone();
                 m.edited_at = Some(op.at);
+                if let Some(r) = &op.extra.rich {
+                    m.rich = Some(r.clone()).filter(|r| r != "{}");
+                }
+                if let Some(f) = &op.extra.files {
+                    m.attachments = f.iter().filter_map(|b| declined_proto::decode(b).ok()).collect();
+                }
             }
             MsgOpKind::Delete { msg, of } => {
                 let author = self.get(msg).ok_or(MsgError::NotFound)?.author.clone();
@@ -664,6 +687,10 @@ impl ChannelLog {
                 }
             }
             MsgOpKind::Unreact { msg, emoji } => {
+                if op.extra.of.is_some() && !g.has(Permission::ManageMessages) {
+                    return Err(MsgError::Missing(Permission::ManageMessages));
+                }
+                let a = op.extra.of.as_deref().unwrap_or(a);
                 let m = self.get_mut(msg)?;
                 let key = emoji_key(emoji);
                 if let Some(i) = m.reactions.iter().position(|r| emoji_key(&r.0) == key) {
@@ -679,7 +706,7 @@ impl ChannelLog {
             }
             MsgOpKind::CreateThread { root, name } => {
                 let thread_id = &crate::ids::child('t', &op.id);
-                if self.threads.contains_key(thread_id) {
+                if self.threads.contains_key(thread_id) || self.gone_threads.contains(thread_id) {
                     return Err(MsgError::Invalid("fil"));
                 }
                 if let Some(r) = root {
@@ -706,6 +733,15 @@ impl ChannelLog {
                 if t.owner != a && !g.has(Permission::ManageThreads) {
                     return Err(MsgError::Missing(Permission::ManageThreads));
                 }
+                if op.extra.gone {
+                    let root = t.root.clone();
+                    self.threads.remove(thread_id);
+                    self.gone_threads.insert(thread_id.clone());
+                    if let Some(m) = root.and_then(|r| self.get_mut(&r).ok()) {
+                        m.thread_id = None;
+                    }
+                    return Ok(());
+                }
                 if let Some(n) = name {
                     t.name = n.trim().into();
                 }
@@ -714,6 +750,15 @@ impl ChannelLog {
                 }
             }
             MsgOpKind::Vote { msg, choices } => {
+                if op.extra.close {
+                    let m = self.get_mut(msg)?;
+                    if m.author != a && !g.has(Permission::ManageMessages) {
+                        return Err(MsgError::Missing(Permission::ManageMessages));
+                    }
+                    let p = m.poll.as_mut().ok_or(MsgError::NotFound)?;
+                    p.spec.ends_at = Some(p.spec.ends_at.map_or(op.at, |e| e.min(op.at)));
+                    return Ok(());
+                }
                 let p = self.get_mut(msg)?.poll.as_mut().ok_or(MsgError::NotFound)?;
                 // Rien d'une date falsifiée ne se voit ici : l'heure d'arrivée est jugée avant (`State::ingest`).
                 if p.spec.ends_at.is_some_and(|e| op.at > e) {

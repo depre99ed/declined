@@ -18,6 +18,10 @@ fn hex_ref(h: &str) -> Option<BlobRef> {
     Some(asset_ref(&hex::decode(h).ok()?.try_into().ok()?))
 }
 
+pub fn webhook(w: &crate::server_state::HookState) -> Webhook {
+    Webhook { id: w.id.clone(), channel_id: w.channel.clone(), name: w.name.clone(), avatar: w.avatar.as_deref().and_then(hex_ref), everyone: w.everyone, owner_id: w.owner.clone(), created_at: w.created_at }
+}
+
 impl State {
     fn style(&self, s: &Style, x: &CardExtra, hide_name: bool) -> ProfileStyle {
         let mut custom = std::collections::BTreeMap::new();
@@ -294,6 +298,18 @@ impl State {
                     created_at: s.created_at,
                 })
                 .collect(),
+            webhooks: if st.has(&self.me, Permission::ManageServer) {
+                st.live_hooks().map(webhook).collect()
+            } else {
+                Vec::new()
+            },
+            bots: st
+                .bots
+                .iter()
+                .filter(|(u, _)| st.is_member(u))
+                .map(|(u, b)| BotView { user_id: u.clone(), owner_id: b.owner.clone(), read_channel_ids: b.read.iter().cloned().collect(), reading_ids: st.channels.keys().filter(|c| st.bot_reads(u, c)).cloned().collect(), voice: b.voice, read_own: b.own, read_all: b.all, rules: b.rules.iter().map(|r| BotRuleView { command: r.command.clone(), off: r.off, role_ids: r.roles.clone(), channel_ids: r.channels.clone() }).collect(), added_at: b.added_at, commands: st.members[u].commands.as_deref().and_then(crate::rich::commands).unwrap_or_default() })
+                .collect(),
+            events: self.view_events(st),
             allow_unofficial_clients: st.allow_unofficial_clients,
             hidden: self.hidden.contains(id),
             separate_identity: self.persona,
@@ -339,6 +355,17 @@ impl State {
             None => ReplyRef { message_id: r.clone(), author_id: String::new(), excerpt: String::new(), deleted: true },
         });
         let mine = m.author == self.me;
+        // Seul un webhook connu du serveur, porté par cet auteur, change ce qui s'affiche.
+        let webhook = m.hook.as_ref().and_then(|h| {
+            let (space, _) = self.locate(chan)?;
+            if space.starts_with(['d', 'g']) {
+                // Sans liste commune, le message se présente lui-même. L'étiquette « Webhook » et l'auteur restent.
+                return Some(WebhookTag { id: h.id.clone(), name: h.name.clone()?, avatar: h.avatar.filter(|a| self.assets.contains(a)).map(|a| asset_ref(&a)) });
+            }
+            let w = self.spaces.get(&space)?.log.state().hook_of(&h.id, &m.author)?;
+            Some(WebhookTag { id: w.id.clone(), name: h.name.clone().unwrap_or_else(|| w.name.clone()), avatar: w.avatar.as_deref().and_then(hex_ref) })
+        });
+        let rich = self.view_rich(&m, webhook.is_some());
         let read_by: Vec<Id> = if mine {
             self.read_by.get(chan).map(|r| r.iter().filter(|(_, at)| **at >= m.at).map(|(u, _)| u.clone()).collect()).unwrap_or_default()
         } else {
@@ -388,6 +415,9 @@ impl State {
                 }
             }),
             opens: m.opens,
+            webhook,
+            rich,
+            silent: m.silent,
         })
     }
 
@@ -476,12 +506,12 @@ impl State {
         }
         let Some(m) = self.log(chan).get(id).cloned() else { return };
         // Dans un serveur, seules les mentions dérangent.
-        if !important {
+        if !important || m.silent {
             return;
         }
         let (space, _) = self.locate(chan).unwrap_or_default();
         let place = self.spaces.get(&space).map(|s| s.log.state().name.clone()).filter(|n| !n.is_empty());
-        let name = self.name_of(&m.author);
+        let name = m.hook.as_ref().and_then(|h| h.name.clone().or_else(|| Some(self.spaces.values().find_map(|s| s.log.state().hook_of(&h.id, &m.author))?.name.clone()))).unwrap_or_else(|| self.name_of(&m.author));
         let title = place.map(|p| format!("{name} ({p})")).unwrap_or(name);
         let body = if !self.settings.show_message_preview_in_notifications {
             "Nouveau message".to_string()
@@ -499,6 +529,13 @@ impl State {
             m.content.chars().take(160).collect()
         };
         self.notify(title, body, chan);
+    }
+
+    /// Notification hors message, avec les mêmes réglages.
+    pub fn alert(&self, title: String, body: String, chan: &str) {
+        if self.settings.desktop_notifications && self.status != Status::Dnd {
+            self.notify(title, body, chan);
+        }
     }
 
     fn notify(&self, title: String, body: String, chan: &str) {

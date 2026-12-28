@@ -639,6 +639,12 @@ impl PeerMedia {
         self.conn.as_ref().filter(|c| c.close_reason().is_none() && self.fits(c, is_direct))
     }
 
+    /// Puis-je lire ce que cette personne envoie ?
+    #[cfg(test)]
+    pub fn has_key(&self) -> bool {
+        !self.keys.is_empty()
+    }
+
     /// Le chemin utilisé est-il bien du genre convenu ?
     pub fn fits(&self, c: &Connection, is_direct: fn(&Connection) -> bool) -> bool {
         self.open || if self.relay.is_some() { relayed(c) } else { is_direct(c) }
@@ -658,6 +664,10 @@ pub struct Hub {
     /// Jusque-là, pas de copies des trames précédentes.
     scrub: Option<Instant>,
     pub peers: HashMap<String, PeerMedia>,
+    /// Bots présents : rien ne leur est envoyé, même chiffré.
+    pub bots: HashSet<String>,
+    /// Chiffre mes ordres de spectateur aux bots (`BotMsg::Watch`).
+    orders: Option<(CallKey, FrameCrypter)>,
     pub sink: Option<Sink>,
     /// Débit constant demandé : micro coupé, des trames vides partent à la place de la voix.
     constant: bool,
@@ -671,7 +681,7 @@ pub struct Hub {
 
 impl Default for Hub {
     fn default() -> Self {
-        Hub { out: None, out_key: None, muted: false, whisper: None, held: None, scrub: None, peers: HashMap::new(), sink: None, constant: false, previews: false, is_direct: direct, order: 0, asked: [None; 2] }
+        Hub { out: None, out_key: None, muted: false, whisper: None, held: None, scrub: None, peers: HashMap::new(), bots: HashSet::new(), orders: None, sink: None, constant: false, previews: false, is_direct: direct, order: 0, asked: [None; 2] }
     }
 }
 
@@ -681,6 +691,12 @@ impl Hub {
         if self.out_key.as_ref() != Some(key) {
             self.out = Some(FrameCrypter::new(key, 0));
             self.out_key = Some(key.clone());
+        }
+    }
+
+    pub fn set_orders_key(&mut self, key: &CallKey) {
+        if self.orders.as_ref().is_none_or(|(k, _)| k != key) {
+            self.orders = Some((key.clone(), FrameCrypter::new(key, 0)));
         }
     }
 
@@ -746,11 +762,17 @@ impl Hub {
         } else {
             frame
         };
+        // À un bot : « je regarde », « je ne regarde plus », « image clé », avec leur propre clé. Jamais rien d'autre.
+        if let Some(bot) = (kind == CONTROL).then(|| frame.get(HEAD + 1..HEAD + 33)).flatten().map(hex::encode).filter(|t| self.bots.contains(t)) {
+            let order = frame.get(HEAD).is_some_and(|o| matches!(o & 0xf0, WATCH | UNWATCH | 0));
+            let ct = self.orders.as_mut().filter(|_| order).and_then(|(_, c)| c.encrypt_frame(&frame[..HEAD + 33]).ok());
+            return ct.map(|c| (bot, Bytes::from(c))).into_iter().collect();
+        }
         let Some(ct) = self.seal(frame) else { return Vec::new() };
         let mut mute: Option<Bytes> = None;
         // Une trame de contrôle adressée à quelqu'un ne va qu'à cette personne.
         let to = (kind == CONTROL).then(|| frame.get(HEAD + 1..HEAD + 33)).flatten().map(hex::encode);
-        let uids: Vec<String> = self.peers.iter().filter(|(uid, p)| to.as_ref().is_none_or(|t| t == *uid) && (kind != SCREEN_AUDIO || p.wants(SCREEN))).map(|(uid, _)| uid.clone()).collect();
+        let uids: Vec<String> = self.peers.iter().filter(|(uid, p)| !self.bots.contains(*uid) && to.as_ref().is_none_or(|t| t == *uid) && (kind != SCREEN_AUDIO || p.wants(SCREEN))).map(|(uid, _)| uid.clone()).collect();
         let mut out = Vec::with_capacity(uids.len());
         for uid in uids {
             if only.as_ref().is_none_or(|o| o.contains(&uid)) {
@@ -796,6 +818,11 @@ impl Hub {
         }
     }
 
+    #[cfg(test)]
+    pub fn sealed(&mut self, frame: &[u8]) -> Bytes {
+        self.seal(frame).expect("clé")
+    }
+
     fn seal(&mut self, frame: &[u8]) -> Option<Bytes> {
         self.out.as_mut()?.encrypt_frame(frame).ok().map(Bytes::from)
     }
@@ -807,7 +834,7 @@ impl Hub {
         let now = Instant::now();
         let mut to = Vec::new();
         let mut late = false;
-        for (uid, p) in self.peers.iter_mut() {
+        for (uid, p) in self.peers.iter_mut().filter(|(u, _)| !self.bots.contains(*u)) {
             let Some(c) = p.live(is_direct).cloned() else { continue };
             let wants = p.wants(kind);
             if let Some(path) = path_of(&c) {
@@ -1033,6 +1060,7 @@ impl Hub {
         }
         self.out = None;
         self.out_key = None;
+        self.orders = None;
         self.muted = false;
         self.whisper = None;
         self.held = None;

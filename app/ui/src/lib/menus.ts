@@ -5,17 +5,21 @@ import { core, errorText } from "./state/core.svelte";
 import { nav } from "./state/nav.svelte";
 import { ui, type MenuItem } from "./state/ui.svelte";
 import { call } from "./call/call.svelte";
+import { vp } from "./state/viewport.svelte";
 import { copyText } from "./util/clipboard";
 import { untilLabel } from "./util/format";
-import { ArrowDownUp, User, MessageCircle, Phone, UserX, Ban, IdCard, ShieldCheck, AtSign, Check, UserPlus, Settings, Trash2, BellOff, Bell, Pencil, Hash, Folder, LogOut, Crown, X, Eraser, ChevronUp, ChevronDown, Ear } from "./icons";
+import { ArrowDownUp, Bot, LinkIcon, User, MessageCircle, Phone, UserX, Ban, IdCard, ShieldCheck, AtSign, Check, UserPlus, Settings, Trash2, BellOff, Bell, Pencil, Hash, Folder, LogOut, Crown, X, Eraser, ChevronUp, ChevronDown, Ear, Eye } from "./icons";
 import ConfirmModal from "./components/ui/ConfirmModal.svelte";
 import ProfileModal from "./components/profile/ProfileModal.svelte";
 import VerifyModal from "./components/verify/VerifyModal.svelte";
 import { openBan, openCategorySettings, openChannelSettings, openCreateCategory, openCreateChannel, openKick, openNickname, openServerProfile, openServerSettings, openTransfer } from "./open";
 import { placeChannel, siblings } from "./state/order.svelte";
 import { openWipe } from "./wipe";
+import { bots } from "./state/bots.svelte";
 import { hideMenu } from "./privacy/actions";
 import { canManageRole, outranks, rankedRoles } from "./util/permissions";
+import BotTracesModal from "./components/bots/BotTracesModal.svelte";
+import DmWebhooksModal from "./components/webhooks/DmWebhooksModal.svelte";
 import ServerInviteModal from "./components/server/ServerInviteModal.svelte";
 import OwnerLeaveModal from "./components/server/OwnerLeaveModal.svelte";
 
@@ -94,6 +98,7 @@ export function userMenuItems(userId: T.Id, ctx: { serverId?: T.Id | null; onMen
   if (ctx.dmId) {
     const dm = core.dm(ctx.dmId);
     if (dm) {
+      if (!vp.mobile && !dm.isRequest) items.push({ label: "Webhooks", icon: LinkIcon, onclick: () => ui.openModal(DmWebhooksModal, { dm }) });
       items.push({ label: "Fermer le MP", icon: X, onclick: () => core.backend.closeDm({ dmId: dm.id }) });
       items.push(...hideMenu(dm.id, name, dm.hidden));
       items.push({ label: "Effacer mes messages ici", icon: Eraser, danger: true, onclick: () => openWipe(dm.id, `ta conversation avec ${name}`) });
@@ -102,6 +107,19 @@ export function userMenuItems(userId: T.Id, ctx: { serverId?: T.Id | null; onMen
 
   const s = core.server(ctx.serverId);
   const member = s && core.member(s.id, userId);
+  // Commandes de bots sur une personne : dans la conversation ouverte.
+  const here = nav.channelId;
+  const apps = here && (s || ctx.dmId) ? bots.offers("user", s?.id ?? null, core.dm(here), (p) => core.canIn(here, p), core.parentOf(here)) : [];
+  if (apps.length && here)
+    items.push({
+      label: "Applications",
+      icon: Bot,
+      submenu: apps.map((o) => ({
+        label: `${o.label} · ${core.displayName(o.bot.userId, s?.id)}`,
+        onclick: () => void bots.ask(here, o.bot.userId, { kind: "command", commandKind: "user", name: o.command.name, targetId: userId }, { label: o.label }),
+      })),
+    });
+  if (bots.isBot(userId)) items.push({ label: "Ce qu'il a reçu de toi", icon: Eye, onclick: () => ui.openModal(BotTracesModal, { serverId: ctx.serverId ?? null, botId: userId }) });
   if (s && member) {
     const nick = me ? core.can(s.id, "CHANGE_NICKNAME") || core.can(s.id, "MANAGE_NICKNAMES") : core.can(s.id, "MANAGE_NICKNAMES") && outranks(s, userId);
     const roles = rankedRoles(s).filter((r) => canManageRole(s, r));

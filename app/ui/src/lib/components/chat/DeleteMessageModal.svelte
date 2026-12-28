@@ -1,7 +1,7 @@
 <!-- « Supprimer le message » avec aperçu (Maj+clic supprime sans confirmation, comme Discord). -->
 <script lang="ts">
   import { vp } from "../../state/viewport.svelte";
-  import { styleOf } from "../../decor/style.svelte";
+  import { authorOf } from "../../util/author";
   import type { Message } from "../../api/types";
   import { core, errorText } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
@@ -12,6 +12,7 @@
   import Markdown from "./Markdown.svelte";
 
   let { message, onclose }: { message: Message; onclose: () => void } = $props();
+  const who = $derived(authorOf(message));
   let busy = $state(false);
 
   async function go() {
@@ -29,9 +30,9 @@
 
 <Modal title="Supprimer le message" subtitle="Es-tu sûr(e) de vouloir supprimer ce message ? Il sera effacé chez tout le monde." {onclose}>
   <div class="preview">
-    <Avatar src={core.avatarUrl(message.authorId)} decor={styleOf(message.authorId)} size={40} />
+    <Avatar src={who.avatar} decor={who.decor} size={40} />
     <div class="c">
-      <div class="h"><strong>{core.displayName(message.authorId)}</strong> <span>{messageTimestamp(message.createdAt)}</span></div>
+      <div class="h"><strong>{who.name}</strong> <span>{messageTimestamp(message.createdAt)}</span></div>
       <Markdown content={message.content || (message.attachments.length ? `${message.attachments.length} pièce(s) jointe(s)` : "")} />
     </div>
   </div>

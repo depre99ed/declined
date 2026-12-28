@@ -88,7 +88,7 @@ pub fn open_core() -> Result<Arc<App>, String> {
             match raw.recv().await {
                 Ok(v) if v["type"] == "notify" => {
                     let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
-                    notify(&me, text("title"), text("body"), text("channelId"));
+                    notify(&me, text("title"), text("body"), text("channelId")).await;
                 }
                 Ok(_) | Err(RecvError::Lagged(_)) => {}
                 Err(RecvError::Closed) => return,
@@ -367,6 +367,12 @@ pub fn told(what: &str, arg: Value) {
         "reseau" => {
             if let Some(c) = core() {
                 runtime().spawn(async move { c.network_changed().await });
+            }
+        }
+        "compteur" => {
+            let on = arg["oui"] == true;
+            if let Some(c) = core() {
+                runtime().spawn(async move { c.set_metered(on).await });
             }
         }
         "reveil" => {

@@ -37,13 +37,13 @@ atomic-waker 1.1.2 : Apache-2.0 OR MIT
 backon 1.7.1 : Apache-2.0
 base16ct 1.0.0 : Apache-2.0 OR MIT
 base16ct 0.2.0 : Apache-2.0 OR MIT
-base64 0.23.1 : MIT OR Apache-2.0
 base64 0.22.1 : MIT OR Apache-2.0
+base64 0.23.1 : MIT OR Apache-2.0
 base64ct 1.8.3 : Apache-2.0 OR MIT
 bincode 2.0.1 : MIT
 bit-set 0.11.1 : Apache-2.0 OR MIT
-bit-vec 0.10.2 : Apache-2.0 OR MIT
 bit-vec 0.9.1 : Apache-2.0 OR MIT
+bit-vec 0.10.2 : Apache-2.0 OR MIT
 bitflags 2.13.2 : MIT OR Apache-2.0
 bitvec 1.1.1 : MIT
 blake2 0.11.0 : MIT OR Apache-2.0
@@ -69,8 +69,8 @@ cfg-if 1.0.5 : MIT OR Apache-2.0
 chacha20 0.10.2 : MIT OR Apache-2.0
 chacha20poly1305 0.11.0 : Apache-2.0 OR MIT
 chrono 0.4.46 : MIT OR Apache-2.0
-cipher 0.5.3 : MIT OR Apache-2.0
 cipher 0.4.4 : MIT OR Apache-2.0
+cipher 0.5.3 : MIT OR Apache-2.0
 clap 4.6.10 : MIT OR Apache-2.0
 clap_builder 4.6.10 : MIT OR Apache-2.0
 clap_derive 4.6.9 : MIT OR Apache-2.0
@@ -82,13 +82,14 @@ color_quant 1.1.0 : MIT
 colorchoice 1.0.6 : MIT OR Apache-2.0
 compression-codecs 0.4.49 : MIT OR Apache-2.0
 compression-core 0.4.34 : MIT OR Apache-2.0
-const-oid 0.9.6 : Apache-2.0 OR MIT
 const-oid 0.10.3 : Apache-2.0 OR MIT
+const-oid 0.9.6 : Apache-2.0 OR MIT
 constant_time_eq 0.6.2 : CC0-1.0 OR MIT-0 OR Apache-2.0
 convert_case 0.10.0 : MIT
 cookie 0.18.4 : MIT OR Apache-2.0
 cookie-factory 0.3.3 : MIT (texte absent du paquet)
 cordyceps 0.3.5 : MIT
+core_detect 1.0.0 : MIT/Apache-2.0
 cpubits 0.1.1 : MIT OR Apache-2.0
 cpufeatures 0.2.17 : MIT OR Apache-2.0
 cpufeatures 0.3.2 : MIT OR Apache-2.0
@@ -107,20 +108,20 @@ ctutils 0.4.9 : Apache-2.0 OR MIT
 curve25519-dalek 5.1.0 : BSD-3-Clause
 curve25519-dalek-derive 0.1.1 : MIT/Apache-2.0
 darling 0.21.3 : MIT
-darling 0.14.4 : MIT
 darling 0.24.1 : MIT
+darling 0.14.4 : MIT
 darling_core 0.24.1 : MIT
-darling_core 0.21.3 : MIT
 darling_core 0.14.4 : MIT
+darling_core 0.21.3 : MIT
+darling_macro 0.14.4 : MIT
 darling_macro 0.24.1 : MIT
 darling_macro 0.21.3 : MIT
-darling_macro 0.14.4 : MIT
 dashmap 6.2.1 : MIT
 data-encoding 2.11.1 : MIT
 data-encoding-macro 0.1.21 : MIT
 data-encoding-macro-internal 0.1.19 : MIT
-der 0.8.3 : Apache-2.0 OR MIT
 der 0.7.10 : Apache-2.0 OR MIT
+der 0.8.3 : Apache-2.0 OR MIT
 der-parser 10.0.0 : MIT OR Apache-2.0
 deranged 0.5.9 : MIT OR Apache-2.0
 derive-deftly 1.14.0 : MIT
@@ -131,8 +132,8 @@ derive_builder_macro_fork_arti 0.11.2 : MIT/Apache-2.0
 derive_more 2.1.1 : MIT
 derive_more-impl 2.1.1 : MIT
 diatomic-waker 0.2.3 : MIT OR Apache-2.0
-digest 0.11.3 : MIT OR Apache-2.0
 digest 0.10.7 : MIT OR Apache-2.0
+digest 0.11.3 : MIT OR Apache-2.0
 directories 6.0.0 : MIT OR Apache-2.0
 dirs 6.0.0 : MIT OR Apache-2.0
 dirs 7.0.0 : MIT OR Apache-2.0
@@ -153,8 +154,9 @@ ed25519-dalek 3.0.0 : BSD-3-Clause
 educe 0.4.23 : MIT
 either 1.19.0 : MIT OR Apache-2.0
 elliptic-curve 0.13.8 : Apache-2.0 OR MIT
-embedded-io 0.4.0 : MIT OR Apache-2.0
 embedded-io 0.6.1 : MIT OR Apache-2.0
+embedded-io 0.4.0 : MIT OR Apache-2.0
+encoding_rs 0.8.44 : (Apache-2.0 OR MIT) AND BSD-3-Clause
 enum-assoc 1.5.0 : MIT OR Apache-2.0 (texte absent du paquet)
 enum-ordinalize 3.1.15 : MIT
 enum_dispatch 0.3.13 : MIT OR Apache-2.0
@@ -196,9 +198,9 @@ futures-sink 0.3.34 : MIT OR Apache-2.0
 futures-task 0.3.34 : MIT OR Apache-2.0
 futures-util 0.3.34 : MIT OR Apache-2.0
 generic-array 0.14.7 : MIT
-getrandom 0.2.17 : MIT OR Apache-2.0
-getrandom 0.4.4 : MIT OR Apache-2.0
 getrandom 0.3.4 : MIT OR Apache-2.0
+getrandom 0.4.4 : MIT OR Apache-2.0
+getrandom 0.2.17 : MIT OR Apache-2.0
 getset 0.1.8 : MIT
 ghash 0.6.0 : Apache-2.0 OR MIT
 gif 0.14.2 : MIT OR Apache-2.0
@@ -209,11 +211,11 @@ group 0.13.0 : MIT/Apache-2.0
 growable-bloom-filter 2.1.1 : MIT
 h2 0.4.21 : MIT
 hash32 0.2.1 : MIT OR Apache-2.0
-hashbrown 0.14.5 : MIT OR Apache-2.0
-hashbrown 0.12.3 : MIT OR Apache-2.0
-hashbrown 0.15.5 : MIT OR Apache-2.0
-hashbrown 0.17.2 : MIT OR Apache-2.0
 hashbrown 0.16.1 : MIT OR Apache-2.0
+hashbrown 0.17.2 : MIT OR Apache-2.0
+hashbrown 0.14.5 : MIT OR Apache-2.0
+hashbrown 0.15.5 : MIT OR Apache-2.0
+hashbrown 0.12.3 : MIT OR Apache-2.0
 hashlink 0.10.0 : MIT OR Apache-2.0
 hashx 0.10.1 : LGPL-3.0-only (texte absent du paquet)
 heapless 0.7.17 : MIT OR Apache-2.0
@@ -254,8 +256,8 @@ imara-diff 0.2.0 : Apache-2.0
 indexmap 1.9.3 : Apache-2.0 OR MIT
 indexmap 2.15.0 : Apache-2.0 OR MIT
 infer 0.22.0 : MIT
-inout 0.1.4 : MIT OR Apache-2.0
 inout 0.2.6 : MIT OR Apache-2.0
+inout 0.1.4 : MIT OR Apache-2.0
 instant-acme 0.8.6 : Apache-2.0
 inventory 0.3.27 : MIT OR Apache-2.0
 ipconfig 0.3.5 : MIT OR Apache-2.0
@@ -315,6 +317,8 @@ ml-kem 0.3.8 : Apache-2.0 OR MIT
 module-lattice 0.2.7 : Apache-2.0 OR MIT
 moxcms 0.8.2 : BSD-3-Clause OR Apache-2.0
 muda 0.22.3 : Apache-2.0 OR MIT
+multer 3.1.0 : MIT
+multiversion_no_op 1.0.0 : Apache-2.0 OR MIT
 n0-dns-resolver 0.1.2 : MIT OR Apache-2.0
 n0-error 1.0.3 : MIT OR Apache-2.0
 n0-error-macros 1.0.3 : MIT OR Apache-2.0 (texte absent du paquet)
@@ -359,8 +363,8 @@ parking_lot_core 0.9.12 : MIT OR Apache-2.0
 password-hash 0.6.1 : MIT OR Apache-2.0
 paste 1.0.15 : MIT OR Apache-2.0
 pem 4.0.1 : MIT
-pem-rfc7468 0.7.0 : Apache-2.0 OR MIT
 pem-rfc7468 1.0.0 : Apache-2.0 OR MIT
+pem-rfc7468 0.7.0 : Apache-2.0 OR MIT
 percent-encoding 2.3.2 : MIT OR Apache-2.0
 phc 0.6.1 : Apache-2.0 OR MIT
 phf 0.14.0 : MIT
@@ -399,14 +403,14 @@ quick-error 2.0.1 : MIT/Apache-2.0
 quick-xml 0.42.0 : MIT
 quote 1.0.47 : MIT OR Apache-2.0
 radium 0.7.0 : MIT
+rand 0.9.5 : MIT OR Apache-2.0
 rand 0.10.5 : MIT OR Apache-2.0
 rand 0.8.8 : MIT OR Apache-2.0
-rand 0.9.5 : MIT OR Apache-2.0
-rand_chacha 0.10.1 : MIT OR Apache-2.0
 rand_chacha 0.9.0 : MIT OR Apache-2.0
 rand_chacha 0.3.1 : MIT OR Apache-2.0
-rand_core 0.10.1 : MIT OR Apache-2.0
+rand_chacha 0.10.1 : MIT OR Apache-2.0
 rand_core 0.6.4 : MIT OR Apache-2.0
+rand_core 0.10.1 : MIT OR Apache-2.0
 rand_core 0.9.5 : MIT OR Apache-2.0
 rand_jitter 0.6.1 : MIT OR Apache-2.0
 rand_pcg 0.10.3 : MIT OR Apache-2.0
@@ -446,9 +450,9 @@ same-file 1.0.6 : Unlicense/MIT
 sanitize-filename 0.6.0 : MIT
 saturating-time 0.6.0 : MIT OR Apache-2.0 (texte absent du paquet)
 schannel 0.1.31 : MIT
-schemars 1.2.3 : MIT
 schemars 0.9.0 : MIT
 schemars 0.8.22 : MIT
+schemars 1.2.3 : MIT
 schemars_derive 0.8.22 : MIT
 scopeguard 1.2.0 : MIT OR Apache-2.0
 sec1 0.7.3 : Apache-2.0 OR MIT
@@ -465,8 +469,8 @@ serde_derive_internals 0.29.1 : MIT OR Apache-2.0
 serde_ignored 0.1.14 : MIT OR Apache-2.0
 serde_json 1.0.157 : MIT OR Apache-2.0
 serde_repr 0.1.21 : MIT OR Apache-2.0
-serde_spanned 0.6.9 : MIT OR Apache-2.0
 serde_spanned 1.1.3 : MIT OR Apache-2.0
+serde_spanned 0.6.9 : MIT OR Apache-2.0
 serde_with 3.25.0 : MIT OR Apache-2.0
 serde_with_macros 3.25.0 : MIT OR Apache-2.0
 serdect 0.4.3 : Apache-2.0 OR MIT
@@ -475,8 +479,8 @@ serialize-to-javascript-impl 0.1.2 : MIT OR Apache-2.0
 servo_arc 0.5.0 : MIT OR Apache-2.0
 sha1 0.11.0 : MIT OR Apache-2.0
 sha1_smol 1.0.1 : BSD-3-Clause
-sha2 0.11.3 : MIT OR Apache-2.0
 sha2 0.10.9 : MIT OR Apache-2.0
+sha2 0.11.3 : MIT OR Apache-2.0
 sha3 0.12.0 : MIT OR Apache-2.0
 shake 0.1.0 : MIT OR Apache-2.0
 sharded-slab 0.1.7 : MIT
@@ -495,8 +499,8 @@ socket2 0.6.7 : MIT OR Apache-2.0
 spez 0.1.2 : BSD-2-Clause
 spin 0.10.1 : MIT
 spin 0.9.9 : MIT
-spki 0.7.3 : Apache-2.0 OR MIT
 spki 0.8.1 : Apache-2.0 OR MIT
+spki 0.7.3 : Apache-2.0 OR MIT
 sponge-cursor 0.1.0 : MIT OR Apache-2.0
 ssh-cipher-fork-arti 0.2.0 : Apache-2.0 OR MIT
 ssh-encoding-fork-arti 0.2.0 : Apache-2.0 OR MIT
@@ -511,14 +515,14 @@ strum 0.28.0 : MIT
 strum_macros 0.28.0 : MIT
 subtle 2.6.1 : BSD-3-Clause
 svelte 5.63.0 : MIT
-syn 1.0.109 : MIT OR Apache-2.0
 syn 2.0.119 : MIT OR Apache-2.0
+syn 1.0.109 : MIT OR Apache-2.0
 syn 3.0.10 : MIT OR Apache-2.0
 sync_wrapper 1.0.3 : Apache-2.0
 synstructure 0.13.2 : MIT
 synstructure 0.14.0 : MIT
-sysinfo 0.38.4 : MIT
 sysinfo 0.37.2 : MIT
+sysinfo 0.38.4 : MIT
 tao 0.38.0 : Apache-2.0
 tap 1.0.1 : MIT
 tauri 2.13.1 : Apache-2.0 OR MIT
@@ -534,8 +538,8 @@ tauri-utils 2.11.1 : Apache-2.0 OR MIT
 tauri-winrt-notification 0.8.1 : MIT OR Apache-2.0
 tempfile 3.27.0 : MIT OR Apache-2.0
 tendril 0.5.1 : MIT OR Apache-2.0
-thiserror 2.0.21 : MIT OR Apache-2.0
 thiserror 1.0.69 : MIT OR Apache-2.0
+thiserror 2.0.21 : MIT OR Apache-2.0
 thiserror-impl 2.0.21 : MIT OR Apache-2.0
 thiserror-impl 1.0.69 : MIT OR Apache-2.0
 thread_local 1.1.10 : MIT OR Apache-2.0
@@ -551,12 +555,12 @@ tokio-rustls-acme 0.11.0 : Apache-2.0 OR MIT
 tokio-stream 0.1.19 : MIT
 tokio-util 0.7.20 : MIT
 tokio-websockets 0.13.4 : MIT
-toml 1.2.3+spec-1.1.0 : MIT OR Apache-2.0
 toml 0.8.23 : MIT OR Apache-2.0
+toml 1.2.3+spec-1.1.0 : MIT OR Apache-2.0
 toml_datetime 0.6.11 : MIT OR Apache-2.0
 toml_datetime 1.1.3+spec-1.1.0 : MIT OR Apache-2.0
-toml_edit 0.22.27 : MIT OR Apache-2.0
 toml_edit 0.25.22+spec-1.1.0 : MIT OR Apache-2.0
+toml_edit 0.22.27 : MIT OR Apache-2.0
 toml_parser 1.1.7+spec-1.1.0 : MIT OR Apache-2.0
 toml_write 0.1.2 : MIT OR Apache-2.0
 toml_writer 1.2.0+spec-1.1.0 : MIT OR Apache-2.0
@@ -641,31 +645,31 @@ widestring 1.2.1 : MIT OR Apache-2.0
 winapi 0.3.9 : MIT/Apache-2.0
 winapi-util 0.1.11 : Unlicense OR MIT
 window-vibrancy 0.8.1 : Apache-2.0 OR MIT
-windows 0.61.3 : MIT OR Apache-2.0
 windows 0.62.2 : MIT OR Apache-2.0
+windows 0.61.3 : MIT OR Apache-2.0
 windows-collections 0.2.0 : MIT OR Apache-2.0
 windows-collections 0.3.2 : MIT OR Apache-2.0
-windows-core 0.62.2 : MIT OR Apache-2.0
 windows-core 0.61.2 : MIT OR Apache-2.0
+windows-core 0.62.2 : MIT OR Apache-2.0
 windows-future 0.3.2 : MIT OR Apache-2.0
 windows-future 0.2.1 : MIT OR Apache-2.0
 windows-implement 0.60.2 : MIT OR Apache-2.0
 windows-interface 0.59.3 : MIT OR Apache-2.0
-windows-link 0.1.3 : MIT OR Apache-2.0
 windows-link 0.101.0 : MIT OR Apache-2.0
+windows-link 0.1.3 : MIT OR Apache-2.0
 windows-link 0.2.1 : MIT OR Apache-2.0
 windows-numerics 0.3.1 : MIT OR Apache-2.0
 windows-numerics 0.2.0 : MIT OR Apache-2.0
 windows-registry 0.101.0 : MIT OR Apache-2.0
-windows-result 0.3.4 : MIT OR Apache-2.0
 windows-result 0.101.0 : MIT OR Apache-2.0
+windows-result 0.3.4 : MIT OR Apache-2.0
 windows-result 0.4.1 : MIT OR Apache-2.0
-windows-strings 0.5.1 : MIT OR Apache-2.0
 windows-strings 0.101.0 : MIT OR Apache-2.0
+windows-strings 0.5.1 : MIT OR Apache-2.0
 windows-strings 0.4.2 : MIT OR Apache-2.0
-windows-sys 0.61.2 : MIT OR Apache-2.0
-windows-sys 0.59.0 : MIT OR Apache-2.0
 windows-sys 0.101.0 : MIT OR Apache-2.0
+windows-sys 0.59.0 : MIT OR Apache-2.0
+windows-sys 0.61.2 : MIT OR Apache-2.0
 windows-targets 0.52.6 : MIT OR Apache-2.0
 windows-threading 0.1.0 : MIT OR Apache-2.0
 windows-threading 0.2.1 : MIT OR Apache-2.0
@@ -1733,7 +1737,7 @@ base64
 
 The MIT License (MIT)
 
-Copyright (c) 2025 Alice Maz, Marshall Pierce
+Copyright (c) 2015 Alice Maz
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -1758,7 +1762,7 @@ base64
 
 The MIT License (MIT)
 
-Copyright (c) 2015 Alice Maz
+Copyright (c) 2025 Alice Maz, Marshall Pierce
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -3025,7 +3029,7 @@ limitations under the License.
 ------------------------------------------------------------------------
 cipher
 
-Copyright (c) 2016-2025 RustCrypto Developers
+Copyright (c) 2016-2020 RustCrypto Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3054,7 +3058,7 @@ DEALINGS IN THE SOFTWARE.
 ------------------------------------------------------------------------
 cipher
 
-Copyright (c) 2016-2020 RustCrypto Developers
+Copyright (c) 2016-2025 RustCrypto Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3187,9 +3191,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------
-const-oid
+const-oid, cpufeatures, der, k12, pkcs8
 
-Copyright (c) 2020-2022 The RustCrypto Project Developers
+Copyright (c) 2020-2026 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3216,9 +3220,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-const-oid, cpufeatures, der, k12, pkcs8
+const-oid
 
-Copyright (c) 2020-2026 The RustCrypto Project Developers
+Copyright (c) 2020-2022 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3341,6 +3345,35 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+------------------------------------------------------------------------
+core_detect
+
+Copyright (c) 2017-2020 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
 cpubits
@@ -4240,9 +4273,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------
-digest
+digest, hmac
 
-Copyright (c) 2017-2025 RustCrypto Developers
 Copyright (c) 2017 Artyom Pavlov
 
 Permission is hereby granted, free of charge, to any
@@ -4270,8 +4302,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-digest, hmac
+digest
 
+Copyright (c) 2017-2025 RustCrypto Developers
 Copyright (c) 2017 Artyom Pavlov
 
 Permission is hereby granted, free of charge, to any
@@ -4635,7 +4668,7 @@ DEALINGS IN THE SOFTWARE.
 ------------------------------------------------------------------------
 embedded-io
 
-Copyright (c) 2022 The embedded-io authors
+Copyright (c) 2023 The embedded-io authors
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -4664,7 +4697,57 @@ DEALINGS IN THE SOFTWARE.
 ------------------------------------------------------------------------
 embedded-io
 
-Copyright (c) 2023 The embedded-io authors
+Copyright (c) 2022 The embedded-io authors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------------------
+encoding_rs
+
+encoding_rs is copyright Mozilla Foundation.
+
+Licensed under the Apache License, Version 2.0
+<LICENSE-APACHE or
+https://www.apache.org/licenses/LICENSE-2.0> or the MIT
+license <LICENSE-MIT or https://opensource.org/licenses/MIT>,
+at your option. All files in the project carrying such
+notice may not be copied, modified, or distributed except
+according to those terms.
+
+This crate includes data derived from the data files supplied
+with the WHATWG Encoding Standard, which, when incorporated into
+source code, are licensed under the BSD 3-Clause License
+<LICENSE-WHATWG>.
+
+Test code within encoding_rs is dedicated to the Public Domain when so
+designated (see the individual files for PD/CC0-dedicated sections).
+
+------------------------------------------------------------------------
+encoding_rs, multiversion_no_op, utf8_iter, utf_types
+
+Copyright Mozilla Foundation
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -5241,7 +5324,7 @@ SOFTWARE.
 ------------------------------------------------------------------------
 getrandom
 
-Copyright (c) 2018-2024 The rust-random Project Developers
+Copyright (c) 2018-2025 The rust-random Project Developers
 Copyright (c) 2014 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -5301,7 +5384,7 @@ DEALINGS IN THE SOFTWARE.
 ------------------------------------------------------------------------
 getrandom
 
-Copyright (c) 2018-2025 The rust-random Project Developers
+Copyright (c) 2018-2024 The rust-random Project Developers
 Copyright (c) 2014 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -6431,7 +6514,7 @@ SOFTWARE.
 ------------------------------------------------------------------------
 inout
 
-Copyright (c) 2022 The RustCrypto Project Developers
+Copyright (c) 2022-2025 The RustCrypto Project Developers
 Copyright (c) 2022 Artyom Pavlov
 
 Permission is hereby granted, free of charge, to any
@@ -6461,7 +6544,7 @@ DEALINGS IN THE SOFTWARE.
 ------------------------------------------------------------------------
 inout
 
-Copyright (c) 2022-2025 The RustCrypto Project Developers
+Copyright (c) 2022 The RustCrypto Project Developers
 Copyright (c) 2022 Artyom Pavlov
 
 Permission is hereby granted, free of charge, to any
@@ -7622,6 +7705,50 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+------------------------------------------------------------------------
+multer
+
+MIT License
+
+Copyright (c) 2020 Rousan Ali
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------
+multiversion_no_op
+
+Copyright Mozilla Foundation
+
+Licensed under the Apache License (Version 2.0), or the MIT license,
+(the "Licenses") at your option. You may not use this file except in
+compliance with one of the Licenses. You may obtain copies of the
+Licenses at:
+
+   https://www.apache.org/licenses/LICENSE-2.0
+   https://opensource.org/licenses/MIT
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the Licenses is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the Licenses for the specific language governing permissions and
+limitations under the Licenses.
 
 ------------------------------------------------------------------------
 n0-dns-resolver
@@ -8938,7 +9065,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------
-rand
+rand, rand_chacha, rand_core, rand_jitter, rand_pcg
 
 Copyrights in the Rand project are retained by their contributors. No
 copyright assignment is required to contribute to the Rand project.
@@ -8947,8 +9074,8 @@ For full authorship information, see the version control history.
 
 Except as otherwise noted (below and/or in individual files), Rand is
 licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
-<https://www.apache.org/licenses/LICENSE-2.0> or the MIT license
-<LICENSE-MIT> or <https://opensource.org/license/mit>, at your option.
+<http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+<LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 
 The Rand project includes code from the Rust project
 published under these same licenses.
@@ -8984,7 +9111,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-rand, rand_chacha, rand_core, rand_jitter, rand_pcg
+rand
 
 Copyrights in the Rand project are retained by their contributors. No
 copyright assignment is required to contribute to the Rand project.
@@ -8993,8 +9120,8 @@ For full authorship information, see the version control history.
 
 Except as otherwise noted (below and/or in individual files), Rand is
 licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
-<http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
-<LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
+<https://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+<LICENSE-MIT> or <https://opensource.org/license/mit>, at your option.
 
 The Rand project includes code from the Rust project
 published under these same licenses.
@@ -11705,35 +11832,6 @@ Except as otherwise noted (below and/or in individual files), Rust is
 licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
-
-------------------------------------------------------------------------
-utf8_iter, utf_types
-
-Copyright Mozilla Foundation
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
 utf8parse

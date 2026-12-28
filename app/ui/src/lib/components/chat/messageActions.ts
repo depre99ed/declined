@@ -8,7 +8,8 @@ import { ui, type MenuItem } from "../../state/ui.svelte";
 import { copyText } from "../../util/clipboard";
 import { plainText } from "../../util/markdown";
 import { getRecentEmojis, emojiByChar } from "../../util/emoji";
-import { SmilePlus, Pencil, Reply, MessagesSquare, Copy, Pin, PinOff, MailOpen, Trash2, IdCard, RefreshCw, ChartBar, Sparkles } from "../../icons";
+import { SmilePlus, Pencil, Reply, MessagesSquare, Copy, Pin, PinOff, MailOpen, Trash2, IdCard, RefreshCw, ChartBar, Sparkles, Bot, Check } from "../../icons";
+import { bots } from "../../state/bots.svelte";
 import type { ChatCtx } from "./chatContext.svelte";
 import DeleteMessageModal from "./DeleteMessageModal.svelte";
 import CreateThreadModal from "./CreateThreadModal.svelte";
@@ -101,11 +102,30 @@ export function messageMenu(m: T.Message, ctx: ChatCtx, openPicker: (burst?: boo
     if (canThread(m, ctx)) items.push({ label: "Créer un fil", icon: MessagesSquare, onclick: () => startThread(m, ctx) });
     items.push({ kind: "separator" });
     if (m.poll) items.push({ label: "Voir les votes", icon: ChartBar, onclick: () => ui.openModal(PollVotesModal, { messageId: m.id, channelId: m.channelId, serverId: ctx.serverId }) });
+    if (m.poll && !m.poll.closed && (mine || canManage(m, ctx))) items.push({ label: "Clore le sondage", icon: Check, onclick: () => void core.backend.closePoll({ channelId: m.channelId, messageId: m.id }).catch((e) => ui.toast("error", errorText(e))) });
     if (m.content && !m.capsule) items.push({ label: "Copier le texte", icon: Copy, onclick: () => copyText(m.content) });
     if (canPin(ctx)) items.push({ label: m.pinned ? "Désépingler le message" : "Épingler le message", icon: m.pinned ? PinOff : Pin, onclick: () => togglePin(m) });
   }
+  // Commandes de bots sur un message : la personne qui clique lui confie ce message-là, et lui seul.
+  const apps = m.kind === "default" && !m.once ? bots.offers("message", ctx.serverId, ctx.dm, (p) => ctx.can(p), core.parentOf(ctx.channelId)) : [];
+  if (apps.length)
+    items.push({
+      label: "Applications",
+      icon: Bot,
+      submenu: apps.map((o) => ({
+        label: `${o.label} · ${core.displayName(o.bot.userId, ctx.serverId)}`,
+        onclick: () => void bots.ask(ctx.channelId, o.bot.userId, { kind: "command", commandKind: "message", name: o.command.name, target: { id: m.id, authorId: m.authorId, content: m.content } }, { label: o.label }),
+      })),
+    });
   items.push({ label: "Marquer comme non lu", icon: MailOpen, onclick: () => markUnread(m) });
   if (mine && m.delivery === "failed") items.push({ label: "Renvoyer le message", icon: RefreshCw, onclick: () => core.backend.resendMessage({ channelId: m.channelId, messageId: m.id }) });
+  // Réactions : une par emoji, ou toutes. Qui les a mises n'est pas prévenu.
+  const theirs = ctx.serverId && ctx.can("MANAGE_MESSAGES") ? m.reactions : [];
+  if (theirs.length) {
+    const drop = (emoji?: T.EmojiRef) => () => void core.backend.clearReactions({ channelId: m.channelId, messageId: m.id, emoji }).catch((e) => ui.toast("error", errorText(e)));
+    items.push({ kind: "separator" });
+    items.push({ label: "Retirer des réactions", icon: SmilePlus, submenu: [...theirs.map((r) => ({ label: `${r.emoji.unicode ?? `:${r.emoji.name}:`} · ${r.count}`, onclick: drop(r.emoji) })), { kind: "separator" as const }, { label: "Toutes", danger: true, onclick: drop() }] });
+  }
   if (canManage(m, ctx)) {
     items.push({ kind: "separator" });
     items.push({ label: "Supprimer le message", icon: Trash2, danger: true, onclick: (e) => deleteMessage(m, e.shiftKey) });

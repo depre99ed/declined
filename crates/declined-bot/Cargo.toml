@@ -1,0 +1,17 @@
+[package]
+name = "declined-bot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Fait tourner un bot Declined : même chiffrement que l'appli, sans fenêtre et sans aucun port ouvert."
+
+[dependencies]
+declined-core = { path = "../declined-core" }
+declined-crypto = { path = "../declined-crypto" }
+declined-proto = { path = "../declined-proto" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "process", "io-util"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[dev-dependencies]
+tempfile = "3"

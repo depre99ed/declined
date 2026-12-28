@@ -22,6 +22,7 @@ export type PresetValues = Pick<
   | "lockWithWindows"
   | "allowMessageRequests"
   | "autoDownloadMaxMb"
+  | "autoVideoMaxMb"
   | "showMessagePreviewInNotifications"
   | "discreetNotifications"
   | "clipboardGuard"
@@ -56,6 +57,7 @@ const comfort: PresetValues = {
   lockWithWindows: false,
   allowMessageRequests: "everyone",
   autoDownloadMaxMb: 100,
+  autoVideoMaxMb: 200,
   showMessagePreviewInNotifications: true,
   discreetNotifications: false,
   clipboardGuard: true,
@@ -73,6 +75,7 @@ const balanced: PresetValues = {
   lockWithWindows: true,
   allowMessageRequests: "friends_of_friends",
   autoDownloadMaxMb: 25,
+  autoVideoMaxMb: 200,
   showMessagePreviewInNotifications: false,
   clipboardGuard: true,
   remoteControlAlert: true,
@@ -92,6 +95,7 @@ const ghost: PresetValues = {
   autoLockMinutes: 5,
   allowMessageRequests: "nobody",
   autoDownloadMaxMb: 10,
+  autoVideoMaxMb: 10,
   discreetNotifications: true,
   wipeAfterErrors: true,
 };

@@ -168,6 +168,8 @@ pub enum VoiceMsg {
     Disconnect { user: String },
     /// Je joue ce son : chacun joue sa propre copie (`builtin:…`, ou un son du serveur).
     Sound { id: String },
+    /// Depuis la 1.3.0 : la modération déplace cette personne vers un autre salon vocal du serveur.
+    Move { user: String, to: String },
 }
 
 /// Résumé d'un journal : (jour, nombre, empreinte des ids).
@@ -244,6 +246,10 @@ pub enum AppPayload {
     ListSeen(u64),
     /// Entre mes propres appareils : `OwnMsg`.
     Own(Bytes),
+
+    // --- depuis la 1.3.0 : seulement vers un bot, ou vers l'appareil qui vient de lui parler
+    /// `extra::BotMsg`.
+    Bot(Bytes),
 }
 
 /// Requête de fichier (ALPN `declined/file/1`), une par flux. Le fichier est déjà chiffré par

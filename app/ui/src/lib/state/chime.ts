@@ -8,7 +8,7 @@ let last = 0;
 
 export function onMessageForChime(m: Message) {
   const s = core.settings;
-  if (!s?.notificationSounds || core.isMe(m.authorId) || core.me?.status === "dnd") return;
+  if (!s?.notificationSounds || core.isMe(m.authorId) || m.silent || core.me?.status === "dnd") return;
   const channel = core.channel(m.channelId);
   const dm = core.dm(m.channelId);
   // Conversation que l'interface ne connaît pas (cachée) : silence.

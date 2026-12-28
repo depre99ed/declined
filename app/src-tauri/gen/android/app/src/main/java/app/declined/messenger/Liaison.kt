@@ -12,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -111,11 +112,21 @@ class Liaison : Service() {
         }
         val suivi = object : ConnectivityManager.NetworkCallback() {
             private var vu: Pair<Network, String>? = null
+            private var comptee: Boolean? = null
 
             override fun onLinkPropertiesChanged(n: Network, l: LinkProperties) {
                 val la = n to l.linkAddresses.joinToString()
                 if (vu != null && vu != la) prevenir()
                 vu = la
+            }
+
+            /** Wi-Fi ou données comptées : les grosses vidéos des amis n'arrivent toutes seules que hors forfait. */
+            override fun onCapabilitiesChanged(n: Network, c: NetworkCapabilities) {
+                val compte = !c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                if (compte != comptee) {
+                    comptee = compte
+                    Natif.dire("compteur", "oui" to compte)
+                }
             }
 
             override fun onLost(n: Network) {

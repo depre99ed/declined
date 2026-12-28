@@ -7,6 +7,7 @@
   import { categoryMenuItems } from "../../menus";
   import { openServerSettings } from "../../open";
   import { ChevronDown, ChevronRight, IdCard, Search, Settings, UserPlus } from "../../icons";
+  import EventsRow from "../events/EventsRow.svelte";
   import ChannelItem from "../server/ChannelItem.svelte";
   import ServerInviteModal from "../server/ServerInviteModal.svelte";
   import SearchPage from "./SearchPage.svelte";
@@ -47,6 +48,7 @@
 </div>
 <div class="line"></div>
 
+<EventsRow {server} />
 <div class="list scroll" role="tree" aria-label="Salons de {server.name}">
   {#if loose.length}
     <ul>

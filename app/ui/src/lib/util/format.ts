@@ -85,6 +85,12 @@ export function callDuration(ms: number): string {
   return h === 1 ? "une heure" : `${h} heures`;
 }
 
+/** Valeur d'un champ « datetime-local » : heure de cet appareil, à la minute. */
+export function localInput(t: number): string {
+  const d = new Date(t);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
 /** Minuteur de salon vocal « 4:35:04 ». */
 export function clock(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));

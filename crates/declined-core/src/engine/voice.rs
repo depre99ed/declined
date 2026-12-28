@@ -57,6 +57,8 @@ pub struct Mine {
     pub space: String,
     pub me: Peer,
     pub key: CallKey,
+    /// Ce que les bots présents peuvent lire de moi : mes ordres de spectateur, rien d'autre.
+    pub orders: CallKey,
     /// J'ai lancé cet appel privé : c'est mon appli qui écrit « a commencé un appel ».
     pub caller: bool,
     pub ever: BTreeSet<Uid>,
@@ -126,9 +128,18 @@ impl State {
         self.voice.rooms.get(&m.chan).map(|r| r.keys().filter(|u| **u != self.me).cloned().collect()).unwrap_or_default()
     }
 
+    /// Ceux qui savent qui est dans ce vocal : les membres, et les bots à qui un administrateur l'a permis.
+    pub fn voice_recipients(&self, chan: &str) -> Vec<Uid> {
+        let mut v = self.recipients(chan);
+        if let Some(st) = self.locate(chan).and_then(|(s, _)| self.spaces.get(&s)).map(|s| s.log.state()) {
+            v.extend(self.audience(chan).into_iter().filter(|u| st.bots.get(u).is_some_and(|b| b.voice) && !v.contains(u)).collect::<Vec<_>>());
+        }
+        v
+    }
+
     fn announce(&mut self) {
         let Some((chan, space, msg)) = self.my_state_msg() else { return };
-        for u in self.recipients(&chan) {
+        for u in self.voice_recipients(&chan) {
             self.voice_send(&u, &chan, &space, msg.clone());
         }
         let p = self.voice.mine.as_ref().expect("présent").me.clone();
@@ -143,10 +154,35 @@ impl State {
         let Some(m) = &self.voice.mine else { return };
         let (chan, space) = (m.chan.clone(), m.space.clone());
         let Ok(key) = encode(&m.key) else { return };
-        for u in to {
+        // Jamais à un bot : il joue du son, il n'en entend pas. Sans cette clé, ce qu'il recevrait est illisible.
+        let (bots, to): (Vec<Uid>, Vec<Uid>) = to.iter().cloned().partition(|u| self.is_bot(u));
+        self.send_orders_key(&bots);
+        for u in &to {
             self.voice_send(u, &chan, &space, VoiceMsg::Key { key: key.clone() });
         }
         self.voice.hub.lock().unwrap().set_key(&self.voice.mine.as_ref().expect("présent").key);
+    }
+
+    /// Un bot qui diffuse une vidéo doit savoir qui la regarde, et rien de plus.
+    fn send_orders_key(&mut self, bots: &[Uid]) {
+        let Some(m) = self.voice.mine.as_ref().filter(|_| !self.bots.serving) else { return };
+        let (scope, orders) = (Scope { space: m.space.clone(), chan: m.chan.clone() }, m.orders.clone());
+        self.voice.hub.lock().unwrap().set_orders_key(&orders);
+        for b in bots {
+            let msg = encode(&orders).and_then(|key| encode(&declined_proto::extra::BotMsg::Watch { scope: scope.clone(), key }));
+            if let Ok(msg) = msg {
+                let to = self.call_addr(b, &scope.chan);
+                self.enqueue(&to, &AppPayload::Bot(msg), false, None);
+            }
+        }
+    }
+
+    /// Je suis un bot dans ce vocal : de quoi lire les ordres de spectateur de cette personne.
+    pub(super) fn on_orders_key(&mut self, from: &str, scope: &Scope, key: &[u8]) {
+        let here = self.bots.serving && self.voice.mine.as_ref().is_some_and(|m| m.chan == scope.chan && m.space == scope.space);
+        if let (true, Ok(key)) = (here && self.voice.rooms.get(&scope.chan).is_some_and(|r| r.contains_key(from)), decode::<CallKey>(key)) {
+            self.voice.hub.lock().unwrap().add_key(from, &key);
+        }
     }
 
     /// Appareil derrière lequel se trouve cette personne : le sien, ou celui annoncé pour l'appel.
@@ -172,7 +208,9 @@ impl State {
     fn set_paths(&mut self) {
         let Some(m) = &self.voice.mine else { return };
         let Some(r) = self.voice.rooms.get(&m.chan) else { return };
+        let bots = r.keys().filter(|u| self.is_bot(u)).cloned().collect();
         let mut hub = self.voice.hub.lock().unwrap();
+        hub.bots = bots;
         // Sans chemin particulier, je ne cache pas mon adresse : direct si possible, sinon par le relais.
         let open = self.voice.route.as_ref().is_none_or(|r| r.open);
         for (uid, p) in hub.peers.iter_mut() {
@@ -232,6 +270,7 @@ impl State {
             space: space.clone(),
             me: Peer { joined_at: now_ms().max(before), node: *self.device.node_id(), video, via: next.as_ref().map(|r| r.via.clone()), ..Default::default() },
             key: CallKey::generate(0),
+            orders: CallKey::generate(0),
             caller,
             ever: [self.me.clone()].into(),
             rung: BTreeSet::new(),
@@ -295,7 +334,7 @@ impl State {
         for u in warned {
             self.send_presence(&u); // l'appel est fini : ce que j'ai d'ouvert ne la regarde plus
         }
-        for u in self.recipients(&m.chan) {
+        for u in self.voice_recipients(&m.chan) {
             self.voice_send(&u, &m.chan, &m.space, VoiceMsg::Leave);
         }
         if self.account.is_some() {
@@ -348,7 +387,7 @@ impl State {
         } else {
             self.voice.hub.lock().unwrap().share_over();
         }
-        self.voice.hub.lock().unwrap().muted = m.me.mute || m.me.deaf || m.me.server_mute || !g.has(Permission::Speak);
+        self.voice.hub.lock().unwrap().muted = m.me.mute || m.me.deaf && !self.bots.serving || m.me.server_mute || !g.has(Permission::Speak);
         self.announce();
         self.emit_call();
         Ok(())
@@ -360,12 +399,31 @@ impl State {
             return Err("Tu n'as pas la permission de faire cela.".into());
         }
         let (space, _) = self.locate(chan).ok_or(Fail::from("salon"))?;
-        for u in self.recipients(chan) {
+        for u in self.voice_recipients(chan) {
             self.voice_send(&u, chan, &space, msg.clone());
         }
         let me = self.me.clone();
         self.apply_moderation(&me, chan, &msg);
         Ok(())
+    }
+
+    /// Déplace quelqu'un vers un autre salon vocal. C'est son appli qui y entre, après avoir vérifié mon droit.
+    pub fn voice_move(&mut self, chan: &str, user: &str, to: &str) -> Res<()> {
+        let (space, _) = self.locate(chan).ok_or(Fail::from("salon"))?;
+        if !self.may_be_moved(&self.me, chan, user, to) {
+            return Err("Tu ne peux pas déplacer cette personne vers ce salon.".into());
+        }
+        if !self.voice.rooms.get(chan).is_some_and(|r| r.contains_key(user)) {
+            return Err("Cette personne n'est pas dans ce salon vocal.".into());
+        }
+        self.voice_send(user, chan, &space, VoiceMsg::Move { user: user.into(), to: to.into() });
+        Ok(())
+    }
+
+    fn may_be_moved(&self, by: &str, chan: &str, user: &str, to: &str) -> bool {
+        let same = self.locate(chan).zip(self.locate(to)).is_some_and(|(a, b)| a.0 == b.0);
+        let voice = self.locate(to).and_then(|(s, _)| self.spaces.get(&s)?.log.state().channels.get(to).map(|c| c.kind)) == Some(crate::model::ChannelKind::Voice);
+        same && voice && chan != to && self.may_moderate(by, chan, user, Permission::MoveMembers) && self.grants(user, to).has(Permission::Connect)
     }
 
     fn may_moderate(&self, by: &str, chan: &str, target: &str, need: Permission) -> bool {
@@ -403,7 +461,10 @@ impl State {
 
     pub fn on_voice(&mut self, from: &str, node: [u8; 32], scope: Scope, msg: VoiceMsg) {
         let chan = scope.chan.as_str();
-        if self.check_scope(from, &scope).is_err() || !self.grants(from, chan).has(Permission::Connect) {
+        // Exclue, ou privée du droit d'entrer pendant qu'elle y était : son départ compte quand même, sinon elle y
+        // resterait affichée.
+        let may = matches!(msg, VoiceMsg::Leave) || self.grants(from, chan).has(Permission::Connect);
+        if self.check_scope(from, &scope).is_err() || !may {
             return;
         }
         let space = scope.space.clone();
@@ -436,6 +497,10 @@ impl State {
                 }
             }
             VoiceMsg::State { joined_at, mute, deaf, video, streaming, via } => {
+                // Un bot n'entre que là où un administrateur l'a permis.
+                if self.spaces.get(&scope.space).is_some_and(|s| s.log.state().bots.get(from).is_some_and(|b| !b.voice)) {
+                    return;
+                }
                 // Personne ne se fait passer, dans l'appel, pour l'appareil d'un autre.
                 if via.as_ref().is_some_and(|v| self.by_node.get(&v.node).is_some_and(|u| u != from) || v.node == *self.device.node_id() || v.relays.is_empty() || v.relays.len() > 3 || v.relays.iter().any(|r| r.len() > 400)) {
                     return;
@@ -495,13 +560,19 @@ impl State {
                 }
             }
             VoiceMsg::Key { key } => {
-                if !same || there.is_some_and(|t| t.0 != node) {
+                // Une version d'avant les bots donne sa clé à tout le monde : un bot n'en veut pas.
+                if !same || there.is_some_and(|t| t.0 != node) || self.bots.serving {
                     return;
                 }
                 let Ok(key) = decode::<CallKey>(&key) else { return };
                 self.voice.hub.lock().unwrap().add_key(from, &key);
             }
             VoiceMsg::Sound { id } => self.on_sound(from, chan, &id),
+            VoiceMsg::Move { user, to } => {
+                if user == self.me && same && self.may_be_moved(from, chan, &user, &to) {
+                    self.emit(CoreEvent::VoiceMoved { channel_id: chan.into(), to_channel_id: to, by_user_id: from.into() });
+                }
+            }
             m @ (VoiceMsg::ServerMute { .. } | VoiceMsg::Disconnect { .. }) => self.apply_moderation(from, chan, &m),
         }
     }
@@ -613,7 +684,7 @@ impl State {
     /// `to` : l'appareil qui vient d'arriver, ou tous.
     pub fn voice_connected(&mut self, uid: &str, to: &str) {
         let Some((chan, space, msg)) = self.my_state_msg() else { return };
-        if self.recipients(&chan).iter().any(|u| u == uid) {
+        if self.voice_recipients(&chan).iter().any(|u| u == uid) {
             self.voice_send(to, &chan, &space, msg);
             for k in self.queues(to) {
                 self.ring(uid, &k);

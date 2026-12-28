@@ -33,6 +33,10 @@ impl State {
     // ------------------------------------------------------------ invitations
 
     pub fn create_invite(&mut self, node: [u8; 32], max_uses: u32, expires_in: Option<u64>, server: Option<(String, Option<String>)>) -> Res<crate::model::Invite> {
+        if self.bots.serving {
+            // Tout membre en a souvent le droit ; un bot ne fait entrer personne.
+            return Err("Un bot n'invite personne.".into());
+        }
         let target = match &server {
             None => InviteTarget::Friend,
             Some((s, _)) => {
@@ -371,6 +375,7 @@ impl State {
         let mut cache = PastStates::new();
         match p {
             AppPayload::Hello { .. } | AppPayload::Dated { .. } | AppPayload::Own(_) => return Err("commande".into()),
+            AppPayload::Bot(b) => self.on_bot(&back, &b)?,
             AppPayload::Device(h) => self.on_device(from, via, h)?,
             AppPayload::ListSeen(v) if main => self.on_list_seen(from, v),
             AppPayload::ListSeen(_) => {}
@@ -556,6 +561,14 @@ impl State {
         let InviteTarget::Server(b) = target else { return };
         let sid = format!("s{}", hex::encode(b));
         let member = self.spaces.get(&sid).is_some_and(|s| s.log.state().is_member(from));
+        let bot = if member { Ok(None) } else { self.expect_bot(&invite, &sid, from) };
+        let bot = match bot {
+            Ok(b) => b,
+            Err(e) => {
+                tracing::warn!("bot refusé : {e}");
+                return self.enqueue_any(from, &AppPayload::InviteInfo { invite, result: InviteResult::Unknown });
+            }
+        };
         if !member {
             if let Err(e) = self.server_op(&sid, ServerOpKind::AddMember { user: from.into(), invite_code_hash: hex::encode(invite) }) {
                 tracing::info!("arrivée refusée : {e}");
@@ -565,6 +578,11 @@ impl State {
         }
         self.keep(from);
         self.use_invite(&invite, from);
+        if let Some(rights) = bot {
+            if let Err(e) = self.settle_bot(&sid, from, rights) {
+                self.emit(CoreEvent::Toast { level: "warning".into(), text: format!("Le bot est entré, mais sans ses droits : {e}") });
+            }
+        }
         self.greet(from);
         self.welcome(from, &sid);
         self.send_presence(from); // sinon chacun voit l'autre hors ligne jusqu'à la prochaine connexion
@@ -587,6 +605,7 @@ impl State {
         }
         let hx = hex::encode(h);
         self.preview_assets.contains(h)
+            || self.is_hook_face(h)
             || self.account.is_some() && profile_assets(&self.profile).contains(h)
             || self.contacts.values().any(|c| profile_assets(&c.card.profile).contains(h))
             || self.spaces.values().any(|s| s.log.state().blobs().any(|b| *b == hx))
@@ -601,6 +620,7 @@ impl State {
         if profile_assets(&self.profile).contains(h) {
             self.emit_me();
         }
+        self.hook_face_arrived(h);
         let spaces: Vec<_> = self
             .spaces
             .iter()

@@ -40,7 +40,7 @@ pub fn decode_msg_op(scope: &Scope, body: &[u8]) -> Res<MsgOp> {
     }
     let mut op: MsgOp = decode(body)?;
     op.id = msg_op_id(scope, &op.kind, body);
-    op.extra = checked_extra(&op, declined_proto::extra::after::<MsgOp, PostExtra>(body).unwrap_or_default());
+    op.extra = checked_extra(&op, declined_proto::extra::read_post::<MsgOp>(body).unwrap_or_default());
     shape_ok(&op)?;
     Ok(op)
 }
@@ -55,13 +55,25 @@ fn msg_op_id(scope: &Scope, kind: &MsgOpKind, body: &[u8]) -> String {
 fn checked_extra(op: &MsgOp, e: PostExtra) -> PostExtra {
     let MsgOpKind::Post { attachments, call, once, poll, .. } = &op.kind else {
         let burst = matches!(op.kind, MsgOpKind::React { .. }) && e.tags.contains(&crate::channel_log::SUPER);
-        return PostExtra { tags: if burst { vec![crate::channel_log::SUPER] } else { Vec::new() }, ..Default::default() };
+        let rich = e.rich.filter(|r| matches!(op.kind, MsgOpKind::Edit { .. }) && r.len() <= declined_proto::extra::MAX_RICH && (r == "{}" || crate::rich::Rich::read(r).is_some()));
+        let close = e.close && matches!(&op.kind, MsgOpKind::Vote { choices, .. } if choices.is_empty());
+        let gone = e.gone && matches!(op.kind, MsgOpKind::UpdateThread { archived: Some(true), .. });
+        let files = e.files.filter(|f| matches!(op.kind, MsgOpKind::Edit { .. }) && f.len() <= crate::channel_log::MAX_ATTACHMENTS && f.iter().all(|b| declined_proto::decode::<AttachmentMeta>(b).is_ok_and(|a| a.voice.is_none() && file_ok(&op.author, &a))));
+        let of = e.of.filter(|u| matches!(op.kind, MsgOpKind::Unreact { .. }) && ids::valid_uid(u) && *u != op.author);
+        return PostExtra { tags: if burst { vec![crate::channel_log::SUPER] } else { Vec::new() }, rich, of, close, gone, files, ..Default::default() };
     };
     let mut e = e.valid();
+    (e.of, e.close, e.gone, e.files) = (None, false, false, None);
     let card = attachments.is_empty() && call.is_none() && !once && poll.is_none();
     e.capsule = e.capsule.filter(|c| card && c.opens_at <= op.at.saturating_add(CAPSULE_MAX_MS + DAY_MS));
     e.opens = e.opens.filter(|_| e.capsule.is_none());
+    e.rich = e.rich.filter(|r| call.is_none() && poll.is_none() && !once && e.capsule.is_none() && crate::rich::Rich::read(r).is_some());
+    e.hook = e.hook.filter(|_| call.is_none() && poll.is_none() && !once && e.capsule.is_none() && e.opens.is_none());
     e
+}
+
+fn file_ok(author: &str, a: &AttachmentMeta) -> bool {
+    a.id == super::files::id_for(author, &a.file_key) && a.size < 1 << 46 && a.name.len() <= 800 && a.mime.len() <= 100 && a.thumbnail.as_ref().is_none_or(|t| t.len() <= 32 << 10)
 }
 
 /// Bornes de tout ce qui vient d'un autre.
@@ -76,9 +88,7 @@ fn shape_ok(op: &MsgOp) -> Res<()> {
                     && mentions.len() <= 50
                     && mentions.iter().all(|u| ids::valid_uid(u))
                     && call.as_ref().is_none_or(|c| c.1.len() <= 64 && c.1.iter().all(|u| ids::valid_uid(u)))
-                    && attachments.iter().all(|a| {
-                        a.id == super::files::id_for(&op.author, &a.file_key) && a.size < 1 << 46 && a.name.len() <= 800 && a.mime.len() <= 100 && a.thumbnail.as_ref().is_none_or(|t| t.len() <= 32 << 10)
-                    })
+                    && attachments.iter().all(|a| file_ok(&op.author, a))
             }
             MsgOpKind::Edit { msg: m, .. } | MsgOpKind::Pin { msg: m } | MsgOpKind::Unpin { msg: m } => msg(m),
             MsgOpKind::Delete { msg: m, of } => msg(m) && of.iter().all(|u| ids::valid_uid(u)),
@@ -179,8 +189,11 @@ impl State {
         }
         let is_post = matches!(kind, MsgOpKind::Post { .. });
         // Un vote est suivi aussi : resté chez moi jusqu'à la fin du sondage, il ne compte pour personne.
-        let tracked = is_post || matches!(kind, MsgOpKind::Vote { .. });
+        let tracked = is_post || matches!(kind, MsgOpKind::Vote { .. }) && !extra.close;
         self.check_timeout(&scope.space, &kind)?;
+        if extra.of.is_some() && self.spaces.get(&scope.space).is_some_and(|s| s.log.state().timeout_until(&self.me, now_ms()).is_some()) {
+            return Err("Tu es exclu temporairement de ce serveur.".into());
+        }
         let mut at = self.spaces.get(&scope.space).map_or_else(now_ms, |s| s.log.state().after_timeout(&self.me, now_ms()));
         if self.account.is_some() {
             // J'ai pu tout effacer ici depuis un autre appareil dont l'horloge avance : daté d'avant, ce
@@ -199,7 +212,7 @@ impl State {
         };
         let mut body = encode(&op)?;
         if op.extra != PostExtra::default() {
-            body.extend(declined_proto::extra::tail(&op.extra));
+            body.extend(declined_proto::extra::post_tail(&op.extra));
         }
         op.id = msg_op_id(&scope, &op.kind, &body);
         shape_ok(&op)?;
@@ -208,13 +221,13 @@ impl State {
         let sig = if signed { self.identity.sign_with_context(OP_CONTEXT, &scoped(&scope, &body)).as_bytes().to_vec() } else { Vec::new() };
         let grants = self.grants(&self.me.clone(), chan);
         let id = op.id.clone();
+        let to = self.recipients_of(chan, &op);
         self.admit(&scope, op, &body, &sig, grants)?;
         let p = if signed {
             AppPayload::Ops { scope, ops: vec![Signed { body, sig }] }
         } else {
             AppPayload::DmOps { scope, ops: vec![body] }
         };
-        let to = self.recipients(chan);
         if to.is_empty() && is_post {
             self.delivered.insert(id.clone(), DeliveryState::Sent);
         }
@@ -233,7 +246,9 @@ impl State {
             .and_then(|(s, _)| self.spaces.get(&s).map(|s| s.log.state().allow_unofficial_clients))
             .unwrap_or(false);
         let mut v = self.audience(chan);
-        v.retain(|u| self.contacts.get(u).is_some_and(|c| c.rec.rel != Relationship::Blocked && (allow || c.rec.official)));
+        // Un bot reçoit ce qui lui est adressé (`recipients_of`), ni frappe, ni lecture, ni appel.
+        v.retain(|u| !self.is_deaf_bot(u, chan));
+        v.retain(|u| self.contacts.get(u).is_some_and(|c| c.rec.rel != Relationship::Blocked && (allow || c.rec.official || self.is_bot(u))));
         v
     }
 
@@ -253,6 +268,7 @@ impl State {
         let ttl = [self.chan_ttl(chan), self.settings.my_messages_expire, once.then_some(7 * 86_400)].into_iter().flatten().min();
         self.check_slowmode(chan)?;
         let (mut mentions, everyone) = parse_mentions(content);
+        self.mention_roles(chan, content, &mut mentions);
         // Répondre en prévenant la personne citée vaut une mention, sans l'écrire dans le texte.
         if let Some(r) = reply_to.as_ref().filter(|_| ping) {
             let author = self.log(chan).get(r).map(|m| m.author.clone());
@@ -275,6 +291,37 @@ impl State {
             |_, _| Ok(()),
         )?;
         self.mark_read(chan, &id, false);
+        self.view_message(chan, &id).ok_or("message introuvable".into())
+    }
+
+    /// `<@&rôle>` prévient ses membres, cinquante au plus, si ce rôle l'accepte ou si je peux prévenir tout le monde.
+    fn mention_roles(&self, chan: &str, content: &str, mentions: &mut Vec<Uid>) {
+        let Some((space, parent)) = self.locate(chan) else { return };
+        let Some(st) = self.spaces.get(&space).map(|s| s.log.state()).filter(|st| !st.is_group) else { return };
+        let free = st.has_in(&self.me, &parent, Permission::MentionEveryone);
+        for id in content.split("<@&").skip(1).filter_map(|p| p.split_once('>')).map(|(id, _)| id) {
+            if st.roles.iter().any(|r| r.id == id && (r.mentionable || free)) {
+                for m in st.members.values().filter(|m| m.roles.contains(id) && m.user != self.me) {
+                    if mentions.len() < 50 && !mentions.contains(&m.user) {
+                        mentions.push(m.user.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Message d'un webhook que je porte. `everyone` : déjà vérifié. Le mode lent ne s'applique pas (la réception a
+    /// sa propre limite), et rien n'est marqué comme lu : je ne l'ai pas écrit moi-même.
+    pub fn send_hook_message(&mut self, chan: &str, content: &str, reply_to: Option<String>, attachments: Vec<AttachmentMeta>, everyone: bool, extra: PostExtra) -> Res<Message> {
+        let ttl = [self.chan_ttl(chan), self.settings.my_messages_expire].into_iter().flatten().min();
+        // Un texte de secours est tiré des encarts : quelqu'un cité dans un classement n'est pas appelé.
+        let fallback = extra.rich.as_deref().and_then(crate::rich::Rich::read).is_some_and(|r| r.fallback);
+        let mut mentions = if fallback { Vec::new() } else { parse_mentions(content).0 };
+        if !fallback {
+            self.mention_roles(chan, content, &mut mentions);
+        }
+        let kind = MsgOpKind::Post { content: content.trim_end().to_string(), reply_to, attachments, mention_everyone: everyone, mentions, call: None, ttl, once: false, poll: None };
+        let id = self.publish_with(chan, kind, extra, |_, _| Ok(()))?;
         self.view_message(chan, &id).ok_or("message introuvable".into())
     }
 
@@ -334,6 +381,9 @@ impl State {
         // Clé à revérifier : ses messages n'entrent pas non plus par quelqu'un d'autre.
         if self.contacts.get(&op.author).is_some_and(|c| c.rec.key_changed) {
             return Err("auteur à revérifier".into());
+        }
+        if self.not_for_me(&scope.chan, &op) {
+            return Err("pas adressé à ce bot".into());
         }
         let is_dm = scope.space.starts_with('d');
         // Un autre de mes appareils me rend une conversation entière, comme ma propre base.
@@ -417,6 +467,12 @@ impl State {
         let (id, author, at) = (op.id.clone(), op.author.clone(), op.at);
         let kind = op.kind.clone();
         let opens = op.extra.opens.clone();
+        let gone = op.extra.gone;
+        // Fichiers qu'une modification va remplacer.
+        let replaced = match (&kind, &op.extra.files) {
+            (MsgOpKind::Edit { msg, .. }, Some(_)) => self.log(chan).get(msg).map(|m| m.attachments.clone()),
+            _ => None,
+        };
         let fx = self.log(chan).insert(op, grants)?;
 
         let mut bytes = encode(&StoredOp { body: body.to_vec(), sig: sig.to_vec(), grants })?;
@@ -439,6 +495,9 @@ impl State {
             MsgOpKind::Post { attachments, mentions, .. } if fx.created => {
                 for a in attachments {
                     self.register_file(a, &author, chan, &id);
+                }
+                if let Some(mark) = self.log(chan).get(&id).and_then(|m| m.hook.clone()) {
+                    self.note_hook_face(&scope.space, &author, &mark);
                 }
                 let mine = author == self.me;
                 let muted = self.is_muted(chan);
@@ -495,7 +554,20 @@ impl State {
                 self.emit_notice(chan, &id);
             }
             MsgOpKind::Pin { .. } => self.emit_notice(chan, &id),
+            MsgOpKind::UpdateThread { thread_id, .. } if gone => {
+                self.drop_chan(thread_id);
+                self.emit(CoreEvent::ThreadRemoved { thread_id: thread_id.clone(), parent_channel_id: chan.into() });
+            }
             MsgOpKind::UpdateThread { thread_id, .. } => self.emit_thread(thread_id),
+            MsgOpKind::Edit { msg, .. } if replaced.is_some() => {
+                let now = self.log(chan).get(msg).map(|m| m.attachments.clone()).unwrap_or_default();
+                for old in replaced.iter().flatten().filter(|o| !now.iter().any(|a| a.id == o.id)) {
+                    self.forget_file_of(&old.id, &author, msg);
+                }
+                for a in &now {
+                    self.register_file(a, &author, chan, msg);
+                }
+            }
             _ => {}
         }
         if let Some(d) = &fx.deleted {
@@ -524,6 +596,11 @@ impl State {
                 if let MsgOpKind::Post { attachments, .. } = &op.kind {
                     for a in attachments {
                         self.forget_file_of(&a.id, &op.author, op_id);
+                    }
+                }
+                if let (MsgOpKind::Edit { msg, .. }, Some(files)) = (&op.kind, &op.extra.files) {
+                    for a in files.iter().filter_map(|b| declined_proto::decode::<AttachmentMeta>(b).ok()) {
+                        self.forget_file_of(&a.id, &op.author, msg);
                     }
                 }
                 for m in text_refs(&op) {
@@ -635,7 +712,7 @@ impl State {
             }
             return;
         }
-        if theirs.len() > 40_000 || self.check_scope(from, &scope).is_err() {
+        if theirs.len() > 40_000 || self.check_scope(from, &scope).is_err() || self.is_deaf_bot(from, &scope.chan) {
             return;
         }
         let mine = self.chans.get(&scope.chan).map(wire_digest).unwrap_or_default();
@@ -688,7 +765,7 @@ impl State {
             return;
         }
         let is_dm = scope.space.starts_with('d');
-        if self.check_scope(from, &scope).is_err() || !self.grants(from, &scope.chan).has(Permission::ReadHistory) {
+        if self.check_scope(from, &scope).is_err() || self.is_deaf_bot(from, &scope.chan) || !self.grants(from, &scope.chan).has(Permission::ReadHistory) {
             return;
         }
         let days: HashMap<u32, std::collections::HashSet<String>> = days.into_iter().map(|(d, v)| (d, v.into_iter().collect())).collect();

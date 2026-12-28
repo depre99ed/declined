@@ -82,6 +82,8 @@ export class MockBackend implements Backend {
     mailboxSeconds: 0,
     parallelDownloads: 4,
     voiceFirst: true,
+    webhooksLocal: false,
+    webhookPort: 47321,
     offlineFileMaxMb: 1024,
     restInBackground: true,
     animations: true,
@@ -783,6 +785,9 @@ export class MockBackend implements Backend {
       members: [{ serverId: id, userId: ME_ID, roleIds: [], joinedAt: Date.now(), nickname: a.separateIdentity?.displayName, timeoutUntil: null }],
       emojis: [],
       stickers: [],
+      webhooks: [],
+      bots: [],
+      events: [],
       sounds: [],
     };
     this.servers.push(s);
@@ -1152,6 +1157,122 @@ export class MockBackend implements Backend {
     s.sounds = s.sounds.filter((x) => x.id !== a.soundId);
     this.emitServer(s);
   }
+  // ---------- Bots ----------
+  async createBotInvite(a: { serverId: T.Id; permissions: T.Permission[]; readChannelIds: T.Id[] }): Promise<T.Invite> {
+    return this.createServerInvite({ serverId: a.serverId, maxUses: 1, expiresInSeconds: 86400 });
+  }
+  async createEvent({ serverId, ...e }: Parameters<Backend["createEvent"]>[0]): Promise<T.ServerEvent> {
+    await wait(200);
+    const s = this.server(serverId);
+    const event: T.ServerEvent = { ...e, id: newId("v"), byUserId: ME_ID, goingIds: [] };
+    s.events = [...s.events, event].sort((a, b) => a.startsAt - b.startsAt);
+    this.emitServer(s);
+    return clone(event);
+  }
+  async updateEvent({ serverId, eventId, ...e }: Parameters<Backend["updateEvent"]>[0]): Promise<T.ServerEvent> {
+    const s = this.server(serverId);
+    s.events = s.events.map((x) => (x.id === eventId ? { ...x, ...e } : x)).sort((a, b) => a.startsAt - b.startsAt);
+    this.emitServer(s);
+    return clone(s.events.find((x) => x.id === eventId) ?? fail("Cet événement n'existe plus."));
+  }
+  async deleteEvent(a: { serverId: T.Id; eventId: T.Id }): Promise<void> {
+    const s = this.server(a.serverId);
+    s.events = s.events.filter((x) => x.id !== a.eventId);
+    this.emitServer(s);
+  }
+  async joinEvent(a: { serverId: T.Id; eventId: T.Id; going: boolean }): Promise<void> {
+    const s = this.server(a.serverId);
+    s.events = s.events.map((x) => (x.id === a.eventId ? { ...x, goingIds: [...x.goingIds.filter((u) => u !== ME_ID), ...(a.going ? [ME_ID] : [])] } : x));
+    this.emitServer(s);
+  }
+  async moveMember(a: { channelId: T.Id; userId: T.Id; toChannelId: T.Id }): Promise<void> {
+    await this.disconnectMember(a);
+  }
+  async getBotTraces(a: { botId: T.Id }): Promise<T.BotTrace[]> {
+    const at = (min: number) => Date.now() - min * 60_000;
+    return a.botId !== "u_robot" ? [] : [{ at: at(95), kind: "message", text: "", channelId: "c_general" }, { at: at(12), kind: "command", text: "/sondage question : Raclette ?", channelId: "c_general" }, { at: at(11), kind: "component", text: "oui", channelId: "c_general" }];
+  }
+  async setBot({ serverId, userId, ...more }: Parameters<Backend["setBot"]>[0]): Promise<T.Server> {
+    await wait(200);
+    const s = this.server(serverId);
+    s.bots = s.bots.map((b) => (b.userId === userId ? { ...b, ...more, readingIds: more.readAll ? s.channels.map((c) => c.id) : (more.readChannelIds ?? b.readChannelIds) } : b));
+    this.emitServer(s);
+    return clone(s);
+  }
+  async askBot(a: { channelId: T.Id; botId: T.Id; data: any }): Promise<T.Id> {
+    const interactionId = newId("i");
+    const say = (answer: T.BotAnswer, ms = 350) => setTimeout(() => this.emit({ type: "bot.answer", interactionId, channelId: a.channelId, botId: a.botId, answer }), ms);
+    const button = (id: string, label: string, style: "primary" | "secondary" | "success" | "danger" = "secondary"): T.RichPart => ({ type: "button", id, label, style, disabled: false });
+    const d = a.data;
+    if (d.kind === "autocomplete") say({ type: "choices", choices: ["Raclette ce soir ?", "On joue à quoi ?", "Qui vient samedi ?"].filter((x) => x.toLowerCase().includes(String(d.options.question ?? "").toLowerCase())).map((x) => ({ name: x, value: x })) }, 120);
+    else if (d.name === "sondage") {
+      setTimeout(() => {
+        const msg: T.Message = {
+          id: newId(), channelId: a.channelId, authorId: a.botId, kind: "default", content: "", createdAt: Date.now(), attachments: [], reactions: [], pinned: false, mentionsMe: false, mentionEveryone: false, delivery: "delivered", readBy: [], once: null,
+          rich: {
+            fallback: true,
+            reply: { user: ME_ID, command: "/sondage" },
+            embeds: [{ title: d.options.question, description: "Réponds avec les boutons, ou choisis dans le menu.", color: "#3b6ef5", fields: [{ name: "Oui", value: "**3** votes", inline: true }, { name: "Non", value: "**1** vote", inline: true }], footer: "Fin dans 24 heures" }],
+            components: [
+              { type: "row", components: [button("oui", "Oui", "success"), button("non", "Non", "danger"), button("avis", "Expliquer"), { type: "menu", items: [{ id: "fin", label: "Terminer", danger: true }] }] },
+              { type: "row", components: [{ type: "select", id: "jour", placeholder: "Quel jour ?", min: 1, max: 2, disabled: false, options: ["Vendredi", "Samedi", "Dimanche"].map((x) => ({ label: x, value: x, default: false })) }] },
+            ],
+          },
+        };
+        (this.messages[a.channelId] ??= []).push(msg);
+        this.emit({ type: "message.created", message: clone(msg) });
+      }, 300);
+      say({ type: "done" });
+    } else if (d.name === "avis" || d.componentId === "avis")
+      say({ type: "form", id: "f1", form: { id: "avis", title: "Ton avis", components: [
+        { type: "label", label: "Qu'en penses-tu ?", description: "Le bot seul lira ta réponse.", component: { type: "input", id: "texte", multiline: true, min: 3, max: 500, required: true, placeholder: "Écris ici" } },
+        { type: "label", label: "Ta note", component: { type: "radio", id: "note", required: true, options: ["Bien", "Moyen"].map((x) => ({ label: x, value: x, default: false })) } },
+        { type: "label", label: "Avec qui ?", component: { type: "userSelect", id: "qui", min: 0, max: 3, disabled: false } },
+      ] } });
+    else if (d.kind === "form") say({ type: "message", id: newId(), content: "Merci, ton avis est **enregistré**." });
+    else {
+      say({ type: "wait" }, 150);
+      say({ type: "message", id: newId(), content: d.commandKind === "user" ? "Cette personne a **120 points**." : d.commandKind === "message" ? "*Traduction :* bonjour tout le monde" : "C'est noté !", components: [{ type: "row", components: [button("annuler", "Annuler")] }] }, 1200);
+    }
+    return interactionId;
+  }
+
+  // ---------- Webhooks ----------
+  private dmHooks: Record<T.Id, T.Webhook[]> = {};
+  private hooksOf(a: T.WebhookPlace): T.Webhook[] {
+    return a.dmId ? (this.dmHooks[a.dmId] ??= []) : this.server(a.serverId!).webhooks;
+  }
+  async createWebhook(a: T.WebhookPlace & { channelId?: T.Id; name: string; avatarPath?: string | null; everyone?: boolean; carrierId?: T.Id }): Promise<{ id: T.Id }> {
+    await wait(300);
+    const id = newId("w");
+    this.hooksOf(a).push({ id, channelId: a.dmId ?? a.channelId!, name: a.name.trim(), avatar: a.avatarPath ? this.imageRef(a.avatarPath) : undefined, everyone: !!a.everyone, ownerId: a.carrierId ?? ME_ID, createdAt: Date.now() });
+    if (a.serverId) this.emitServer(this.server(a.serverId));
+    return { id };
+  }
+  async updateWebhook(a: T.WebhookPlace & { webhookId: T.Id; channelId?: T.Id; name: string; avatarPath?: string | null; everyone?: boolean }): Promise<{ id: T.Id }> {
+    await wait(300);
+    const w = this.hooksOf(a).find((x) => x.id === a.webhookId) ?? fail("Ce webhook n'existe plus.");
+    Object.assign(w, { channelId: a.dmId ?? a.channelId, name: a.name.trim(), everyone: !!a.everyone });
+    if (a.avatarPath !== undefined) w.avatar = a.avatarPath ? this.imageRef(a.avatarPath) : undefined;
+    if (a.serverId) this.emitServer(this.server(a.serverId));
+    return { id: w.id };
+  }
+  async deleteWebhook(a: T.WebhookPlace & { webhookId: T.Id }): Promise<void> {
+    const all = this.hooksOf(a);
+    all.splice(all.findIndex((x) => x.id === a.webhookId), 1);
+    if (a.serverId) this.emitServer(this.server(a.serverId));
+  }
+  async listWebhooks(a: { dmId: T.Id }): Promise<T.Webhook[]> {
+    return clone(this.dmHooks[a.dmId] ?? []);
+  }
+  async webhookAddress(a: T.WebhookPlace & { webhookId: T.Id }): Promise<string> {
+    await latency();
+    this.settings.webhooksLocal = true;
+    return `http://127.0.0.1:${this.settings.webhookPort}/api/webhooks/${a.webhookId}/DEMONSTRATION`;
+  }
+  async renewWebhookAddress(a: T.WebhookPlace & { webhookId: T.Id }): Promise<string> {
+    return this.webhookAddress(a);
+  }
   private mine: T.MySound[] = [];
   async listMySounds(): Promise<T.MySound[]> {
     return clone(this.mine);
@@ -1416,6 +1537,12 @@ export class MockBackend implements Backend {
     } else m.reactions.push({ emoji: a.emoji, count: 1, me: true, userIds: [ME_ID], superIds: a.burst ? [ME_ID] : [] });
     this.emitMessage(m);
   }
+  async clearReactions(a: { channelId: T.Id; messageId: T.Id; emoji?: T.EmojiRef }): Promise<void> {
+    const m = this.messages[a.channelId]?.find((x) => x.id === a.messageId);
+    if (!m) return;
+    m.reactions = a.emoji ? m.reactions.filter((r) => (r.emoji.customId ?? r.emoji.unicode) !== (a.emoji!.customId ?? a.emoji!.unicode)) : [];
+    this.emit({ type: "message.updated", message: clone(m) });
+  }
   async removeReaction(a: { channelId: T.Id; messageId: T.Id; emoji: T.EmojiRef }): Promise<void> {
     const m = this.findMessage(a.channelId, a.messageId);
     const r = m.reactions.find((x) => this.sameEmoji(x.emoji, a.emoji));
@@ -1582,6 +1709,17 @@ export class MockBackend implements Backend {
   async listThreads(a: { channelId: T.Id }): Promise<T.Thread[]> {
     await latency();
     return clone(this.threads.filter((t) => t.parentChannelId === a.channelId));
+  }
+  async deleteThread(a: { threadId: T.Id }): Promise<void> {
+    const t = this.threads.find((x) => x.id === a.threadId) ?? fail("Ce fil n'existe plus.");
+    this.threads = this.threads.filter((x) => x !== t);
+    this.emit({ type: "thread.removed", threadId: t.id, parentChannelId: t.parentChannelId });
+  }
+  async closePoll(a: { channelId: T.Id; messageId: T.Id }): Promise<void> {
+    const m = this.messages[a.channelId]?.find((x) => x.id === a.messageId);
+    if (!m?.poll) return;
+    m.poll = { ...m.poll, closed: true, endsAt: Date.now() };
+    this.emit({ type: "message.updated", message: clone(m) });
   }
   async updateThread(a: { threadId: T.Id; name?: string; archived?: boolean }): Promise<T.Thread> {
     const th = this.threads.find((t) => t.id === a.threadId) ?? fail("unknown_thread");

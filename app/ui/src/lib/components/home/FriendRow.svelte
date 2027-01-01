@@ -10,7 +10,7 @@
   import { ui } from "../../state/ui.svelte";
   import { tooltip } from "../../actions/tooltip";
   import { statusLabel } from "../../util/status";
-  import { userMenuItems } from "../../menus";
+  import { removalText, userMenuItems } from "../../menus";
   import { MessageCircle, EllipsisVertical, Check, X, UserX, Video, Phone } from "../../icons";
   import Avatar from "../ui/Avatar.svelte";
   import SecurityBadges from "../user/SecurityBadges.svelte";
@@ -41,7 +41,7 @@
           onclick: () =>
             ui.openModal(ConfirmModal, {
               title: `Retirer « ${user.displayName} »`,
-              text: `Es-tu sûr(e) de vouloir retirer ${user.displayName} de tes amis ?`,
+              text: removalText(user.displayName),
               confirm: "Retirer l'ami",
               danger: true,
               onconfirm: () => core.backend.removeFriend({ userId: user.userId }),

@@ -214,6 +214,13 @@
     border-radius: var(--m-r);
     font-size: var(--fs-16);
   }
+  /* Une troisième action, seule sur sa ligne. */
+  .m-foot:has(> :global(.line)) {
+    flex-wrap: wrap;
+  }
+  .m-foot:has(> :global(.line)) > :global(.btn) {
+    flex: 1 1 auto;
+  }
   .m-foot > :global(.ghost) {
     background: var(--m-tile);
     border: 1px solid var(--m-tile-line);

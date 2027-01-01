@@ -14,7 +14,7 @@ SR = 48_000
 TAU = 2 * np.pi
 
 # Gamme : ré majeur pentatonique, registre médium (220 à 900 Hz).
-N = {n: 440 * 2 ** (k / 12) for n, k in {"A2": -24, "D3": -19, "F#3": -15, "A3": -12, "B3": -10, "D4": -7, "E4": -5, "F#4": -3, "A4": 0, "B4": 2, "D5": 5, "E5": 7, "F#5": 9, "A5": 12}.items()}
+N = {n: 440 * 2 ** (k / 12) for n, k in {"G2": -26, "A2": -24, "B2": -22, "D3": -19, "F#3": -15, "A3": -12, "B3": -10, "D4": -7, "E4": -5, "F#4": -3, "A4": 0, "B4": 2, "D5": 5, "E5": 7, "F#5": 9, "A5": 12}.items()}
 
 # Bois : (harmonique, niveau, vitesse d'extinction par rapport au corps), glissé, brillance, souffle du maillet, saturation.
 WOOD = dict(partials=((1, 1.0, 1.0), (2, 0.10, 2.2), (3.93, 0.24, 4.5), (9.2, 0.10, 10.0)), bend=0.07, bend_ms=9, bright=6500, tick=0.24, drive=1.15, sub=0.10)
@@ -60,8 +60,8 @@ CUES = {
     "join": (0.60, [(0, "A4", 210, 0.85), (95, "D5", 460, 1.0), (95, "D4", 340, 0.35)]),
     "leave": (0.60, [(0, "D5", 210, 0.85), (95, "A4", 460, 1.0), (95, "A3", 340, 0.35)]),
     "hangup": (0.60, [(0, "A4", 170, 0.9), (85, "F#4", 190, 0.9), (180, "D4", 400, 1.0)]),
-    "mute": (0.28, [(0, "A4", 90, 0.8), (62, "D4", 190, 1.0)]),
-    "unmute": (0.28, [(0, "D4", 90, 0.8), (62, "A4", 190, 1.0)]),
+    "mute": (0.26, [(0, "E4", 60, 0.75), (55, "B3", 150, 1.0)]),
+    "unmute": (0.26, [(0, "B3", 60, 0.75), (55, "E4", 150, 1.0)]),
     "deafen": (0.40, [(0, "D5", 100, 0.75), (62, "A4", 110, 0.85), (128, "D4", 260, 1.0)]),
     "undeafen": (0.40, [(0, "D4", 100, 0.75), (62, "A4", 110, 0.85), (128, "D5", 260, 1.0)]),
     "stream_start": (0.80, [(0, "D4", 230, 0.75), (85, "A4", 230, 0.85), (170, "B4", 240, 0.85), (275, "E5", 520, 1.0), (275, "A4", 440, 0.4)]),
@@ -72,19 +72,33 @@ CUES = {
 }
 
 
-def ring_drift():
-    """Arpège mineur qui monte et reste suspendu, avec un écho qui s'éloigne : plus sombre et plus calme."""
+def ring_opening():
+    """Le motif de l'ouverture, qui change d'accord, avec une réponse de deux notes et une basse.
+    (feutré, départ s, note, extinction s, force, position de -1 à gauche à 1 à droite)"""
+    out, bar = [], 1.8
+    tunes = ((("D4", "A4", "F#4", "D5"), ("B4", "A4")), (("B3", "F#4", "D4", "B4"), ("A4", "F#4")), (("D4", "B4", "A4", "D5"), ("E5", "D5")), (("E4", "A4", "B4", "E5"), ("D5", "A4")))
+    for b, (call, answer) in enumerate(tunes):
+        out += [(False, b * bar + at, n, 0.75, v, -0.12) for at, n, v in zip((0, 0.15, 0.3, 0.48), call, (0.8, 0.85, 0.8, 1.0))]
+        out += [(False, b * bar + at, n, 0.7, v, 0.3) for at, n, v in zip((0.96, 1.2), answer, (0.62, 0.7))]
+    out += [(False, b * bar + 0.48, n, 0.8, 0.4, 0.2) for b, n in enumerate(("A4", "F#4", "B4", "A4"))]
+    for b, n in enumerate(("D3", "B2", "G2", "A2")):
+        out += [(True, b * bar, n, 1.5, 0.75, 0), (True, b * bar + 1.35, n, 0.6, 0.4125, 0)]
+    return out
+
+
+def ring_calling():
+    """Cousin de l'appel entrant, en plus doux : l'écho comble tout, aucun silence pendant qu'on attend."""
     out = []
-    for bar, tune in ((0, ("B3", "F#4", "A4", "D5")), (2400, ("A3", "E4", "A4", "B4"))):
-        out += [(bar, tune[0] + "-", 900, 0.7)]
-        for echo, g in ((0, 1.0), (675, 0.45), (1350, 0.2)):
-            out += [(bar + echo + at, n, 420, g * v) for at, n, v in zip((0, 150, 300, 525), tune, (0.9, 0.8, 0.85, 1.0))]
+    for bar, tune in ((0, ("D4", "A4", "B4", "F#4")), (1800, ("B3", "F#4", "A4", "E4"))):
+        out += [(bar, tune[0] + "-", 1300, 0.5)]
+        for echo, g in ((0, 1.0), (900, 0.5)):
+            out += [(bar + echo + 225 * i, n, 620, g * v) for i, (n, v) in enumerate(zip(tune, (0.85, 0.8, 1.0, 0.85)))]
     return out
 
 
 LOOPS = {
-    "ring_in": (4.8, ring_drift()),
-    "ring_out": (3.6, [(0, "A4", 620, 0.8), (0, "D4", 620, 0.4), (260, "D5", 900, 0.9), (260, "A4", 800, 0.35)]),
+    "ring_in": (7.2, ring_opening()),
+    "ring_out": (3.6, ring_calling()),
 }
 # Niveau visé (LUFS approché) : tous égaux, sauf les gestes répétés, plus discrets.
 LEVEL = {"mute": -22.5, "unmute": -22.5, "deafen": -22, "undeafen": -22, "ring_in": -19, "ring_out": -23, "lock": -22, "unlock": -22}
@@ -111,6 +125,37 @@ def room(y, rng_seed, loop):
     return np.array(out)
 
 
+def ensemble(dur, notes, level):
+    """Plusieurs voix placées dans l'espace, avec écho et pièce ; la basse reste au sec. Boucle à raccord exact."""
+    n = round(SR * dur)
+    x, send = np.zeros((2, n)), np.zeros((2, n))
+    human = np.random.default_rng(2)
+    for soft, at, nn, s, v, pan in notes:
+        m = 69 + round(12 * np.log2(N[nn] / 440))
+        v *= 1 + human.uniform(-0.05, 0.05)
+        y = note({**WOOD, "tick": 0.08, "bright": 1800} if soft else WOOD, N[nn], s * 1000, v, rng=np.random.default_rng([8 if soft else 7, m]))
+        idx = (int(SR * (at + human.uniform(0, 0.006))) + np.arange(len(y))) % n
+        for c, turn in enumerate((np.cos, np.sin)):
+            z = 1.41 * turn((pan + 1) * np.pi / 4) * y
+            np.add.at(x[c], idx, z)
+            if not soft:
+                np.add.at(send[c], idx, z)
+    for i in range(1, 5):  # écho, d'un côté puis de l'autre
+        x += 0.22**i * np.roll(send[:: -1 if i % 2 else 1], int(SR * 0.45 * i), axis=1)
+    k = int(SR * 0.7 * 1.3)
+    for c in (0, 1):
+        ir = sosfilt(butter(2, (180, 4200), "band", fs=SR, output="sos"), np.random.default_rng([9, c]).standard_normal(k)) * np.exp(-6.9 * np.arange(k) / SR / 0.7)
+        ir[: int(SR * 0.012)] = 0
+        x[c] += fftconvolve(np.tile(send[c], 3), ir * 0.24 / np.sqrt((ir**2).sum()))[2 * n : 3 * n]
+    x = sosfiltfilt(butter(2, 45, "high", fs=SR, output="sos"), np.tile(x, 3), axis=1)[:, n : 2 * n]
+    top = 10 ** (-2 / 20)
+    for _ in range(3):
+        x *= 10 ** ((level - loudness(x)) / 20)
+        if np.abs(x).max() > top:
+            x = top * np.tanh(x / top)
+    return x
+
+
 def loudness(x):
     """Niveau ressenti : pondéré comme l'oreille (K), sur les 200 ms les plus fortes."""
     sos = butter(2, 90, "high", fs=SR, output="sos")
@@ -124,6 +169,8 @@ def loudness(x):
 def render(name):
     loop = name in LOOPS
     dur, notes = (LOOPS if loop else CUES)[name]
+    if name == "ring_in":
+        return ensemble(dur, notes, LEVEL[name])
     n = round(SR * dur)
     y = np.zeros(n)
     for i, (at, nn, ms, v) in enumerate(notes):

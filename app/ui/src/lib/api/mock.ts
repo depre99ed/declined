@@ -261,6 +261,7 @@ export class MockBackend implements Backend {
       official: true,
       recordingDetected: false,
       keyChanged: false,
+      verified: false,
       ghost: false,
       style: { custom: {} },
     };
@@ -642,6 +643,7 @@ export class MockBackend implements Backend {
       official: true,
       recordingDetected: false,
       keyChanged: false,
+      verified: true,
       ghost: false,
       style: { custom: {} },
     };
@@ -682,6 +684,7 @@ export class MockBackend implements Backend {
     await latency();
     const u = this.user(a.userId);
     u.keyChanged = false;
+    u.verified = true;
     this.emit({ type: "user.updated", user: clone(u) });
   }
 

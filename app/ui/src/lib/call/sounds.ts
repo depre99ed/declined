@@ -9,7 +9,7 @@ export type Cue =
 
 const FILES = import.meta.glob<string>(["../../assets/sounds/*.ogg", "../../assets/soundboard/*.ogg"], { query: "?inline", import: "default" });
 /** Durée exacte des boucles : l'encodage peut ajouter quelques échantillons à la fin. */
-const LOOP = { ring_in: 4.8, ring_out: 3.6 } as const;
+const LOOP = { ring_in: 7.2, ring_out: 3.6 } as const;
 
 async function bytes(name: string): Promise<ArrayBuffer> {
   const uri = await FILES[`../../assets/${name.includes("/") ? name : `sounds/${name}`}.ogg`]();

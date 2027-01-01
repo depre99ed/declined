@@ -136,6 +136,7 @@ export function seedUsers(now: number): Record<string, T.User> {
       official: s.official ?? true,
       recordingDetected: s.recording ?? false,
       keyChanged: s.keyChanged ?? false,
+      verified: s.rel === "friend" && !s.keyChanged,
       ghost: s.ghost ?? false,
       style: { custom: {}, ...STYLES[s.id] },
     };

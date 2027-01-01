@@ -146,6 +146,8 @@ export interface User {
   recordingDetected: boolean;
   /** Clé d'identité changée de façon inattendue : conversation bloquée tant que non revérifiée. */
   keyChanged: boolean;
+  /** Mots de vérification comparés avec cette personne. Faux pour un membre d'un serveur jamais vérifié. */
+  verified: boolean;
   /** Cette personne a activé le mode fantôme. */
   ghost: boolean;
   style: ProfileStyle;

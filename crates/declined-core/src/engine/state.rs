@@ -457,6 +457,9 @@ pub struct State {
     pub account: Option<super::own::Account>,
     /// Liaisons à fermer : appareils retirés.
     pub hang_up: Vec<NodeId>,
+    /// Mots comparés et amitiés finies (voir `doors.rs`).
+    pub trust: BTreeMap<Uid, super::doors::TrustRec>,
+    pub strays: HashMap<NodeId, Uid>,
     /// Ce coffre doit disparaître (appareil retiré, ou panique depuis un autre de mes appareils).
     pub erase: Option<super::own::Erase>,
     /// Réveille la coque quand `erase` est posé.
@@ -542,7 +545,7 @@ impl State {
         for sp in self.spaces.values() {
             s.extend(sp.log.state().members.keys().cloned());
         }
-        s.extend(self.dms.values().filter(|d| !d.request).map(|d| d.peer.clone()));
+        s.extend(self.dms.values().filter(|d| !d.request && !self.parted(&d.peer)).map(|d| d.peer.clone()));
         s.remove(&self.me);
         s.retain(|u| self.contacts.get(u).is_some_and(|c| c.rec.rel != Relationship::Blocked));
         s.into_iter().collect()

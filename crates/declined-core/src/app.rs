@@ -2031,7 +2031,7 @@ impl App {
                 st.save_contact(&u);
                 st.repin(&u);
                 st.contact_changed(&u);
-                st.emit_user(&u);
+                st.mark_verified(&u);
                 DONE
             }
 

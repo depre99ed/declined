@@ -984,10 +984,17 @@ async fn only_the_giver_of_a_relay_can_move_it() {
     }
     let announce = |who: Arc<App>| {
         let (d, node, to) = (format!("{evil}/#x#{onion}"), *run.endpoint.id().as_bytes(), b.id.clone());
+        let code = MailboxService::create_pairing_code(run.service.data_dir(), T0, 15).unwrap();
         async move {
             let e = who.engine().unwrap();
+            // Une vraie boîte : l'appli s'aperçoit d'une boîte que le relais ne connaît pas, et cesse de l'annoncer.
+            let net = e.net();
+            net.add_peer(node, &[d.clone()], &[]).await;
+            let at = declined_relay::common::MailboxAddr { relay_url: crate::net::RelayDesc::parse(&d).unwrap().url, node: iroh::EndpointId::from_bytes(&node).unwrap() };
+            let c = declined_relay::client::MailboxClient::connect(net.endpoint(), &at).await.unwrap();
+            let mailbox = c.pair(Some(&code)).await.unwrap().mailbox;
             let mut st = e.st.lock().await;
-            st.relays = vec![RelayRec { desc: d.clone(), label: String::new(), mailbox: Some(MyMailbox { relay: d, node, mailbox: [1; 32], lent: false }) }];
+            st.relays = vec![RelayRec { desc: d.clone(), label: String::new(), mailbox: Some(MyMailbox { relay: d, node, mailbox, lent: false }) }];
             st.refresh_card().unwrap();
             st.share_mailbox(&to);
             drop(st);
@@ -1005,8 +1012,13 @@ async fn only_the_giver_of_a_relay_can_move_it() {
         }
         false
     };
+    // Sans prêt de boîte : c'est l'adresse du relais qu'on regarde, pas un relais de plus.
+    for p in [&m, &carol] {
+        p.call("updateSettings", json!({ "patch": { "shareRelay": false } })).await;
+    }
     announce(m.app.clone()).await;
-    assert!(!moved(50).await, "un ami quelconque a déplacé mon relais");
+    let still = !moved(50).await;
+    assert!(still, "un ami quelconque a déplacé mon relais : {:?}", b.app.engine().unwrap().st.lock().await.relays.iter().map(|r| (r.desc.clone(), r.label.clone())).collect::<Vec<_>>());
     announce(carol.app.clone()).await;
     assert!(moved(75).await, "la personne qui me l'a donné doit pouvoir");
 }

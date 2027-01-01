@@ -47,7 +47,7 @@ const ALL: PrivacyGroup[] = [
       { key: "decoyEnabled", label: "Faux messages", text: "Declined envoie aussi de faux messages, impossibles à distinguer des vrais. On ne sait plus quand tu écris vraiment.", control: "decoy" },
       { key: "delayMessages", label: "Décaler l'envoi des messages", text: "Un petit délai au hasard empêche de relier l'heure où tu envoies à celle où l'autre reçoit.", cost: "Jusqu'à 2 secondes de plus. Jamais pour un appel." },
       { key: "disguiseFiles", label: "Masquer la taille des fichiers", text: "La taille exacte d'un fichier peut suffire à le reconnaître. Declined l'arrondit.", cost: "Jusqu'à 12 % de données en plus." },
-      { key: "torEnabled", label: "Passer par Tor", text: "Ton adresse IP révèle ton fournisseur d'accès et ta région. Tor la cache à ton relais. Une fois la personne trouvée, la liaison passe en direct quand c'est possible, pour rester rapide : elle peut alors voir ton adresse.", cost: "Pour la cacher aussi à tes amis, active « Cacher ton adresse IP aux autres »." },
+      { key: "torEnabled", label: "Passer par Tor", text: "Ton adresse IP révèle ton fournisseur d'accès et ta région. Tor la cache à ton relais. Une fois la personne trouvée, la liaison passe en direct quand c'est possible, pour rester rapide : elle peut alors voir ton adresse.", cost: "Pour la cacher aussi à tes amis et aux membres de tes serveurs, active « Cacher ton adresse IP aux autres »." },
       { key: "hideTor", label: "Cacher que tu utilises Tor", text: "Ton fournisseur d'accès voit un trafic quelconque au lieu de reconnaître Tor. Sans effet si Tor est coupé.", cost: "Environ 5 secondes de plus à la première connexion.", disabled: (s) => !s.torEnabled },
     ],
   },
@@ -102,7 +102,7 @@ const ALL: PrivacyGroup[] = [
     page: { id: "voice", label: "Voix et vidéo" },
     options: [
       { key: "constantCallRate", label: "Même débit pendant tout l'appel", text: "Un observateur ne peut plus deviner quand tu parles et quand tu te tais.", cost: "Environ 16 Ko par seconde et par personne pendant tout l'appel (60 Mo par heure à deux), même quand tu te tais." },
-      { key: "relayCalls", label: "Cacher ton adresse IP aux autres", text: "En direct, les personnes à qui tu parles peuvent voir ton adresse IP. Avec ce réglage, appels, messages et fichiers passent toujours par le relais, et par Tor s'il est activé. Sans relais, tu ne peux joindre personne.", cost: "Beaucoup plus lent avec Tor : voix en retard, fichiers très longs. Changer ce réglage coupe l'appel en cours." },
+      { key: "relayCalls", label: "Cacher ton adresse IP aux autres", text: "En direct, tes amis et les membres de tes serveurs et groupes peuvent voir ton adresse IP. Avec ce réglage, appels, messages et fichiers passent toujours par le relais, et par Tor s'il est activé. Sans relais, tu ne peux joindre personne.", cost: "Beaucoup plus lent avec Tor : voix en retard, fichiers très longs. Changer ce réglage coupe l'appel en cours." },
       {
         key: "openPort",
         desktop: true,
@@ -160,7 +160,7 @@ const ALL: PrivacyGroup[] = [
         choices: [
           { value: "everyone", label: "Tout le monde", text: "Toute personne qui a de quoi te joindre, même par un ancien serveur en commun." },
           { value: "friends_of_friends", label: "Les membres de mes serveurs", text: "Il faut partager un serveur avec toi." },
-          { value: "nobody", label: "Personne", text: "Seuls tes amis peuvent t'écrire." },
+          { value: "nobody", label: "Personne", text: "Seuls tes amis peuvent t'écrire, même dans une conversation qui existe déjà." },
         ],
       },
     ],

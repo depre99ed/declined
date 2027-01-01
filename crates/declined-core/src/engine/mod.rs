@@ -10,6 +10,7 @@ pub mod community;
 pub mod decoy;
 pub mod devices;
 pub mod diagnostics;
+pub mod doors;
 pub mod events;
 pub mod secret;
 pub mod files;
@@ -36,6 +37,8 @@ pub mod voice;
 
 #[cfg(test)]
 mod devices_tests;
+#[cfg(test)]
+mod doors_tests;
 #[cfg(test)]
 mod hooks_tests;
 #[cfg(test)]
@@ -392,6 +395,8 @@ impl State {
             light_sleepers: HashMap::new(),
             account,
             hang_up: Vec::new(),
+            trust: store.list_records("trust")?.into_iter().collect(),
+            strays: HashMap::new(),
             erase: store.get("erase")?,
             erased: Arc::new(Notify::new()),
             #[cfg(test)]
@@ -417,6 +422,7 @@ impl State {
             st.refresh_hello()?;
         }
         st.save_hidden()?;
+        st.date_old_partings();
         // Arrivées de webhooks coupées net : leur clé n'existe plus, personne ne peut les lire.
         for f in std::fs::read_dir(st.store.dir()).into_iter().flatten().flatten() {
             if f.file_name().to_string_lossy().starts_with(files::INCOMING) {
@@ -627,7 +633,7 @@ impl Engine {
     }
 
     fn net_options(st: &State, tor_proxy: &Option<String>) -> NetOptions {
-        NetOptions { relays: st.relays.iter().filter_map(|r| RelayDesc::parse(&r.desc)).collect(), tor_proxy: tor_proxy.clone(), hidden: st.settings.relay_calls || st.persona && (st.expects_relay || !st.relays.is_empty()), open: tor_proxy.is_some() && !st.settings.relay_calls && !st.persona, port: if st.persona { 0 } else { st.settings.udp_port } }
+        NetOptions { relays: st.relays.iter().filter_map(|r| RelayDesc::parse(&r.desc)).collect(), tor_proxy: tor_proxy.clone(), hidden: st.settings.relay_calls || st.persona && (st.expects_relay || !st.relays.is_empty()), open: tor_proxy.is_some() && !st.settings.relay_calls && !st.persona, barred: st.barred(), port: if st.persona { 0 } else { st.settings.udp_port } }
     }
 
     /// Repart avec un réseau neuf. iroh lit le jeton d'un relais une seule fois, à la première liaison, et le
@@ -800,6 +806,7 @@ impl Engine {
     async fn pump_loop(self: Arc<Self>) {
         loop {
             self.wake.notified().await;
+            self.close_doors().await;
             let (dirty, files, at_once) = {
                 let mut st = self.st.lock().await;
                 for n in std::mem::take(&mut st.hang_up) {
@@ -1126,6 +1133,7 @@ impl Engine {
                 self.kick(uid);
             }
             self.deposit_files().await;
+            self.close_doors().await;
             self.wake.notify_one();
             tokio::select! {
                 _ = self.pause(Duration::from_secs(10), SWEEP_REST) => {}
@@ -1256,6 +1264,7 @@ impl Engine {
         let relays: Vec<String> = inv.relays.iter().filter(|r| !r.starts_with("direct:")).cloned().collect();
         // Créé sans relais : il ne contient qu'une adresse du réseau de la maison.
         let inv_is_local = relays.is_empty();
+        self.expect(&inv.node_id).await;
         let net = self.net();
         net.add_peer(inv.node_id, &relays, &direct).await;
         net.refresh(inv.node_id, &encode(&PeerRequest::Noise(Vec::new()))?).await;
@@ -1374,6 +1383,7 @@ impl Engine {
         self.adopt_relay(&uid, &inv).await?;
         let mut st = self.st.lock().await;
         st.send_friend_request(&uid, &inv)?;
+        st.mark_verified(&uid);
         st.view_user(&uid).ok_or("personne inconnue".into())
     }
 
@@ -1394,6 +1404,7 @@ impl Engine {
             st.invite_waiters.insert(inv.id(), tx);
             st.keep(&uid);
             st.joining.insert(server.id.clone(), uid.clone());
+            st.mark_verified(&uid); // ses mots viennent d'être comparés, pas ceux des autres membres
             let proof = inv.request_proof(&st.identity.public());
             st.enqueue_inviter(&uid, &inv, &AppPayload::ServerJoin { invite: inv.id(), proof });
         }

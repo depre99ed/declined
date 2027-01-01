@@ -194,10 +194,10 @@ async fn n23_blocking_someone_discards_what_was_waiting_for_them() {
     b.call("lock", json!({})).await;
     a.say(&dm, "je regrette ce message").await;
     a.call("blockUser", json!({ "userId": b.id })).await;
-    // Bob revient (Alice apprend sa nouvelle adresse), puis Alice relance l'appli.
+    // Bob revient et cherche Alice, qui ne lui répond plus ; puis Alice relance l'appli.
     b.call("unlock", json!({ "password": PW })).await;
-    until("Bob joint Alice", || async { a.app.engine().unwrap().st.lock().await.contacts[&b.id].online }).await;
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(!a.app.engine().unwrap().st.lock().await.contacts[&b.id].online, "une personne bloquée se relie encore");
     a.call("lock", json!({})).await;
     a.call("unlock", json!({ "password": PW })).await;
     let t = Instant::now();

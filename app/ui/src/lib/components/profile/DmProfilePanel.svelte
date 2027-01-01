@@ -10,7 +10,7 @@
   import { core } from "../../state/core.svelte";
   import { ui } from "../../state/ui.svelte";
   import { tooltip } from "../../actions/tooltip";
-  import { Ellipsis, ShieldCheck, Images } from "../../icons";
+  import { Ellipsis, ShieldCheck, TriangleAlert, Images } from "../../icons";
   import AlbumModal from "../chat/AlbumModal.svelte";
   import { nav } from "../../state/nav.svelte";
   import ProfileHeader from "./ProfileHeader.svelte";
@@ -53,8 +53,10 @@
       <h3>Sécurité</h3>
       {#if user.keyChanged}
         <p class="bad">Clé changée : revérifie les mots avant de continuer.</p>
-      {:else}
+      {:else if user.verified}
         <p class="ok"><ShieldCheck size={14} /> Vérifié par mots de vérification</p>
+      {:else}
+        <p><TriangleAlert size={14} /> Non vérifié : vous n'avez jamais comparé les mots</p>
       {/if}
       <Button size="sm" variant="secondary" onclick={() => ui.openModal(VerifyModal, { mode: "reverify", userId: user.userId })}>Comparer les mots</Button>
     </section>

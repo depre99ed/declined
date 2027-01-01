@@ -3,7 +3,7 @@
   - send     : code d'invitation d'ami → aperçu + mots → « Envoyer la demande d'ami » ;
   - join     : code d'invitation de serveur → aperçu + mots → « Rejoindre le serveur » ;
   - accept   : demande reçue → mots → « Accepter la demande d'ami » ;
-  - reverify : clé changée → nouveaux mots → « Confirmer » ; clé inchangée → simple comparaison, sans action.
+  - reverify : clé changée, ou personne jamais vérifiée → mots → « Confirmer » ; déjà vérifiée → simple relecture.
   La case de confirmation est obligatoire avant l'action.
 -->
 <script lang="ts">
@@ -16,7 +16,7 @@
   import { nav } from "../../state/nav.svelte";
   import { ui } from "../../state/ui.svelte";
   import type { InvitePreview } from "../../api/types";
-  import { TriangleAlert, ShieldCheck, Users, IdCard } from "../../icons";
+  import { TriangleAlert, ShieldCheck, Users, IdCard, Eye } from "../../icons";
   import Modal from "../ui/Modal.svelte";
   import Button from "../ui/Button.svelte";
   import Checkbox from "../ui/Checkbox.svelte";
@@ -40,8 +40,22 @@
   // Le code dit lui-même s'il invite un ami ou sur un serveur, quel que soit l'écran où on l'a collé.
   let kind = $state<"friend" | "server" | null>(null);
   const mode = $derived(kind ? (kind === "server" ? "join" : "send") : asked);
-  // Relire les mots d'un ami dont rien n'a changé : rien à confirmer, donc ni alerte ni case.
-  const reading = $derived(asked === "reverify" && !core.user(userId)?.keyChanged);
+  // Relire les mots d'une personne déjà vérifiée : rien à confirmer, donc ni alerte ni case.
+  const reading = $derived(asked === "reverify" && !!core.user(userId)?.verified);
+  const changed = $derived(!!core.user(userId)?.keyChanged);
+  // Rejoindre relie directement à chaque membre, connu ou non.
+  const shows = $derived(!identity.on && !!core.settings && !core.settings.relayCalls);
+  const canHide = $derived(!!core.settings?.relays.length && !core.call);
+  let hiding = $state(false);
+  async function hide() {
+    hiding = true;
+    try {
+      await core.setSettings({ relayCalls: true });
+      if (core.settings?.relayCalls) ui.toast("success", "Adresse IP cachée. Messages, appels et fichiers passent maintenant par ton relais, plus lentement.");
+    } finally {
+      hiding = false;
+    }
+  }
   let words = $state<string[]>([]);
   let loading = $state(true);
   let error = $state<string | null>(null);
@@ -108,7 +122,7 @@
   }
 
   const title = $derived(
-    mode === "send" ? "Vérifier avant d'ajouter" : mode === "join" ? "Vérifier avant de rejoindre" : mode === "accept" ? "Vérifier avant d'accepter" : reading ? "Comparer les mots" : "Revérifier cette personne",
+    mode === "send" ? "Vérifier avant d'ajouter" : mode === "join" ? "Vérifier avant de rejoindre" : mode === "accept" ? "Vérifier avant d'accepter" : reading ? "Comparer les mots" : changed ? "Revérifier cette personne" : "Vérifier cette personne",
   );
   const action = $derived(
     mode === "send" ? "Envoyer la demande d'ami" : mode === "join" ? "Rejoindre le serveur" : mode === "accept" ? "Accepter la demande d'ami" : "Confirmer la vérification",
@@ -117,6 +131,7 @@
   async function go() {
     if (!confirmed) return;
     busy = true;
+    const unlocks = changed; // la confirmation l'efface
     try {
       if (mode === "send") {
         const u = await core.backend.sendFriendRequest({ code, wordsConfirmed: true });
@@ -131,7 +146,7 @@
         ui.toast("success", `${person.name} fait maintenant partie de tes amis.`);
       } else {
         await core.backend.reverifyUser({ userId, wordsConfirmed: true });
-        ui.toast("success", "Vérification confirmée. La conversation est débloquée.");
+        ui.toast("success", unlocks ? "Vérification confirmée. La conversation est débloquée." : `${person.name} est maintenant une personne vérifiée.`);
       }
       ondone?.();
       onclose();
@@ -188,7 +203,7 @@
         <p><strong>Ce code a déjà été utilisé par quelqu'un d'autre.</strong> Il a peut-être été intercepté. Demande un nouveau code à ton ami et ne continue que si les mots correspondent exactement.</p>
       </div>
     {/if}
-    {#if mode === "reverify" && !reading}
+    {#if mode === "reverify" && changed}
       <div class="danger" role="alert">
         <TriangleAlert size={20} />
         <p>La clé de sécurité de {person.name} a changé (nouvel appareil, réinstallation… ou tentative d'usurpation). La conversation reste bloquée tant que vous n'avez pas comparé les nouveaux mots. Compare-les de vive voix : si cette personne en voit d'autres, quelqu'un se fait passer pour elle. Après une restauration, ce sont les mêmes qu'avant : reconnaître sa voix compte alors autant que les mots.</p>
@@ -200,6 +215,16 @@
         <IdCard size={18} />
         <span>{#if identity.on}Tu rejoins sous une identité séparée : <strong>{identity.displayName.trim()}</strong> ({identity.username}). C'est elle que l'autre personne voit, et ces mots sont les siens.{:else}Tu rejoins avec ton identité habituelle.{/if} Pour en changer, il faudra un nouveau code.</span>
       </p>
+      {#if shows}
+        <p class="as">
+          <Eye size={18} />
+          <span>
+            <strong>Les membres de ce serveur pourront voir ton adresse IP</strong>, même ceux que tu ne connais pas. Elle indique ton fournisseur d'accès et ta région approximative, pas ton adresse postale.{#if core.settings?.torEnabled} Tor seul ne la leur cache pas.{/if}
+            {#if core.call}Tu pourras la cacher après ton appel, dans Paramètres, Données et confidentialité.{:else if !canHide}Pour la cacher, il te faut un relais : Paramètres, Relais et réseau.{/if}
+          </span>
+        </p>
+        {#if canHide}<div class="hide"><Button variant="secondary" size="sm" loading={hiding} onclick={hide}>Cacher mon adresse IP</Button></div>{/if}
+      {/if}
     {/if}
 
     <p class="explain">
@@ -219,7 +244,7 @@
     {:else}
     {#if !loading && !error && !needsTor}
       <Button variant="link" onclick={mismatch}>Mots différents</Button>
-      <span class="spacer"></span>
+      <span class={vp.mobile ? "line" : "spacer"}></span>
     {/if}
     <Button variant="secondary" onclick={onclose}>{reading ? "Fermer" : "Annuler"}</Button>
     {#if !reading}<Button disabled={!confirmed || loading || !!error || needsTor} loading={busy} onclick={go}>{action}</Button>{/if}
@@ -326,10 +351,16 @@
   .as strong {
     font-weight: 500;
   }
+  .hide {
+    margin: 0 0 16px 26px;
+  }
   .confirm {
     margin-top: 16px;
   }
   .spacer {
     flex: 1;
+  }
+  .line {
+    flex-basis: 100%;
   }
 </style>

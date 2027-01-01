@@ -169,7 +169,7 @@ export function userMenuItems(userId: T.Id, ctx: { serverId?: T.Id | null; onMen
   if (!me && u) {
     items.push({ kind: "separator" });
     // Pas seulement les amis : la clé d'un simple membre peut changer aussi.
-    if (u.relationship === "friend" || u.keyChanged) items.push({ label: "Revérifier les mots", icon: ShieldCheck, onclick: () => ui.openModal(VerifyModal, { mode: "reverify", userId }) });
+    if (u.relationship !== "blocked") items.push({ label: u.verified ? "Revérifier les mots" : "Vérifier les mots", icon: ShieldCheck, onclick: () => ui.openModal(VerifyModal, { mode: "reverify", userId }) });
     if (u.relationship === "friend") {
       items.push({
         label: "Retirer l'ami",
@@ -178,7 +178,7 @@ export function userMenuItems(userId: T.Id, ctx: { serverId?: T.Id | null; onMen
         onclick: () =>
           ui.openModal(ConfirmModal, {
             title: `Retirer « ${name} »`,
-            text: `Es-tu sûr(e) de vouloir retirer ${name} de tes amis ? Il faudra un nouveau code et de nouveaux mots pour vous réajouter.`,
+            text: removalText(name),
             confirm: "Retirer l'ami",
             danger: true,
             onconfirm: () => core.backend.removeFriend({ userId }),
@@ -194,7 +194,7 @@ export function userMenuItems(userId: T.Id, ctx: { serverId?: T.Id | null; onMen
         onclick: () =>
           ui.openModal(ConfirmModal, {
             title: `Bloquer ${name} ?`,
-            text: `Tu ne verras plus ses messages et cette personne ne pourra plus t'écrire.`,
+            text: `Cette personne ne pourra plus t'écrire, ni voir quand tu es en ligne. Elle ne sera pas prévenue. Ses anciens messages finiront par s'effacer chez toi, comme les tiens chez elle.`,
             confirm: "Bloquer",
             danger: true,
             onconfirm: () => core.backend.blockUser({ userId }),
@@ -205,6 +205,10 @@ export function userMenuItems(userId: T.Id, ctx: { serverId?: T.Id | null; onMen
   items.push({ label: "Copier l'identifiant de l'utilisateur", icon: IdCard, onclick: () => copyId(userId) });
   return items;
 }
+
+/** Retirer un ami coupe aussi la liaison, sauf si un serveur vous relie encore. */
+export const removalText = (name: string) =>
+  `Es-tu sûr(e) de vouloir retirer ${name} de tes amis ? Sans serveur ni groupe en commun, vous ne serez plus reliés : plus de messages, et vos anciens messages finiront par s'effacer l'un chez l'autre. Il faudra un nouveau code et de nouveaux mots pour vous réajouter.`;
 
 export function channelMenuItems(s: T.Server, c: T.Channel): MenuItem[] {
   const items: MenuItem[] = [

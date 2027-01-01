@@ -16,7 +16,7 @@
   const SEES: [string, string][] = [
     ["Ton fournisseur d'accès", "Que tu es connecté, à quelles adresses et combien d'octets. Jamais le contenu."],
     ["Ton relais", "Ton adresse IP, tes heures de connexion et la taille des envois. Avec Tor, pas ton adresse."],
-    ["La personne à qui tu parles", "Ce que tu lui envoies, et ton adresse IP en liaison directe."],
+    ["Tes amis, et les membres de tes serveurs et groupes", "Ce que tu leur envoies, et ton adresse IP en liaison directe, même avec Tor seul."],
     ["GitHub", "Ton adresse IP quand l'appli cherche une mise à jour, sauf avec Tor."],
   ];
 </script>

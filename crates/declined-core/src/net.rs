@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use iroh::address_lookup::MemoryLookup;
 use iroh::dns::{BoxIter, DnsError, DnsResolver, Resolver, TxtRecordData};
-use iroh::endpoint::{presets, Connection, RecvStream, SendStream};
+use iroh::endpoint::{presets, Connection, IncomingAddr, RecvStream, SendStream, WeakConnectionHandle};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayConfig, RelayMap, RelayMode, RelayUrl, SecretKey, TransportAddr};
 use tokio::sync::{mpsc, oneshot, Semaphore};
 
@@ -218,6 +218,8 @@ pub struct NetOptions {
     /// commence par le relais puis passe en direct dès que les deux PC se trouvent, si l'autre l'accepte
     /// aussi. Montre mon adresse aux personnes à qui je parle, jamais au relais.
     pub open: bool,
+    /// Appareils refusés dès la première arrivée.
+    pub barred: HashSet<NodeId>,
     /// Port UDP à reprendre (0 : au hasard). Sans relais, mes contacts me retrouvent à ma dernière adresse.
     pub port: u16,
 }
@@ -240,6 +242,21 @@ struct Shared {
     foreign_relays: HashMap<RelayUrl, Instant>,
     /// Dernier échange par la liaison de messages de chacun.
     active: HashMap<EndpointId, Instant>,
+    /// Appareils à qui ma porte est fermée (voir `engine/doors.rs`).
+    barred: HashSet<NodeId>,
+    /// Liaisons de fichiers et d'appels en cours, sans les garder ouvertes.
+    others: Vec<(NodeId, WeakConnectionHandle)>,
+}
+
+impl Shared {
+    fn is_barred(&self, node: &NodeId) -> bool {
+        self.barred.contains(node)
+    }
+
+    fn note_other(&mut self, node: NodeId, conn: &Connection) {
+        self.others.retain(|(_, w)| w.upgrade().is_some_and(|c| c.close_reason().is_none()));
+        self.others.push((node, conn.weak_handle()));
+    }
 }
 
 type Conns = Arc<Mutex<Shared>>;
@@ -314,7 +331,7 @@ impl Net {
             Err(e) => return Err(err(e)),
         };
         let (tx, rx) = mpsc::channel(64);
-        let shared = Shared { own_relays: opt.relays.iter().filter_map(|r| r.address(tor)).collect(), ..Default::default() };
+        let shared = Shared { own_relays: opt.relays.iter().filter_map(|r| r.address(tor)).collect(), barred: opt.barred, ..Default::default() };
         let net = Net { ep, lookup, conns: Arc::new(Mutex::new(shared)), tx, tor, hidden, open: opt.open };
         net.spawn_accept_loop();
         net.spawn_home_relay_loop();
@@ -377,6 +394,23 @@ impl Net {
             c.trusted.insert(node);
         } else {
             c.trusted.remove(&node);
+        }
+    }
+
+    /// Appareils à refuser désormais. Leurs liaisons en cours sont coupées, fichiers et appels compris.
+    pub fn bar(&self, nodes: HashSet<NodeId>) {
+        let cut: Vec<Connection> = {
+            let mut c = self.conns.lock().unwrap();
+            if c.barred == nodes {
+                return;
+            }
+            let fresh: HashSet<NodeId> = nodes.difference(&c.barred).copied().collect();
+            c.barred = nodes;
+            let msgs = c.conns.iter().filter(|(id, _)| fresh.contains(id.as_bytes())).flat_map(|(_, v)| v.clone());
+            msgs.chain(c.others.iter().filter(|(n, _)| fresh.contains(n)).filter_map(|(_, w)| w.upgrade())).collect()
+        };
+        for c in cut {
+            c.close(1u32.into(), b"");
         }
     }
 
@@ -484,6 +518,10 @@ impl Net {
     /// Nouvelle connexion (fichiers, appels).
     pub async fn dial(&self, node: NodeId, alpn: &[u8]) -> Result<Connection, NetError> {
         let id = EndpointId::from_bytes(&node).map_err(err)?;
+        // Ni fichier ni appel vers quelqu'un que je refuse : ma liaison lui montrerait mon adresse.
+        if alpn != ALPN_MSG && self.conns.lock().unwrap().is_barred(&node) {
+            return Err(NetError::Other("personne refusée".into()));
+        }
         let addr = self.lookup.get_endpoint_info(id).map(|i| i.into_endpoint_addr()).unwrap_or_else(|| EndpointAddr::new(id));
         if addr.addrs.is_empty() {
             return Err(NetError::Other(if self.tor { "adresse inconnue" } else { "adresse inconnue, ou joignable seulement par Tor" }.into()));
@@ -499,7 +537,11 @@ impl Net {
             }
             self.ep.connect(addr, alpn).await.map_err(err)
         };
-        tokio::time::timeout(connect_timeout(self.tor), fut).await.map_err(|_| NetError::Timeout)?
+        let conn = tokio::time::timeout(connect_timeout(self.tor), fut).await.map_err(|_| NetError::Timeout)??;
+        if alpn != ALPN_MSG {
+            self.conns.lock().unwrap().note_other(node, &conn);
+        }
+        Ok(conn)
     }
 
     /// Ouvre (ou réutilise) la connexion de messages avec un appareil.
@@ -614,6 +656,13 @@ impl Net {
         let room = Arc::new(Semaphore::new(MAX_INCOMING));
         tokio::spawn(async move {
             while let Some(incoming) = ep.accept().await {
+                // Par un relais, on sait qui arrive avant de répondre : sans réponse, il me croit absent.
+                if let IncomingAddr::Relay { endpoint_id, .. } = incoming.remote_addr() {
+                    if conns.lock().unwrap().is_barred(endpoint_id.as_bytes()) {
+                        incoming.ignore();
+                        continue;
+                    }
+                }
                 let Ok(permit) = room.clone().try_acquire_owned() else {
                     incoming.refuse();
                     continue;
@@ -624,10 +673,21 @@ impl Net {
                     let Ok(accepting) = incoming.accept() else { return };
                     let Ok(Ok(conn)) = tokio::time::timeout(limit, accepting).await else { return };
                     let alpn = conn.alpn().to_vec();
+                    let from = *conn.remote_id().as_bytes();
+                    {
+                        let mut c = conns.lock().unwrap();
+                        // En direct, son identité n'arrive qu'à la fin de la poignée de main : on raccroche aussitôt.
+                        if c.is_barred(&from) {
+                            conn.close(1u32.into(), b"");
+                            return;
+                        }
+                        if alpn != ALPN_MSG {
+                            c.note_other(from, &conn);
+                        }
+                    }
                     if alpn == ALPN_MSG {
                         register(&conns, &tx, conn);
                     } else {
-                        let from = *conn.remote_id().as_bytes();
                         let _ = tx.send(Inbound::Connection { from, alpn, conn }).await;
                     }
                 });

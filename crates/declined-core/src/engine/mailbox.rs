@@ -725,9 +725,14 @@ impl Engine {
     pub async fn check_mailbox(&self) -> Res<()> {
         let (c, mailbox) = self.owner_client().await?;
         if std::mem::take(&mut self.st.lock().await.tokens_dirty) {
-            if let Err(x) = self.declare_tokens(&c, mailbox).await {
+            let r = self.declare_tokens(&c, mailbox).await;
+            if !matches!(r, Ok(true)) {
                 self.st.lock().await.tokens_dirty = true;
-                return Err(x);
+            }
+            if !r? {
+                // Boîte reprise : sans s'en rendre compte ici, on réessaierait de lui déclarer des jetons sans fin.
+                self.mailbox_gone(mailbox).await?;
+                return Err("boîte reprise".into());
             }
         }
         self.offer_mailboxes(&c, mailbox).await;
@@ -843,8 +848,8 @@ impl Engine {
         true
     }
 
-    /// Aligne les jetons connus du relais sur mes contacts actuels.
-    async fn declare_tokens(&self, c: &MailboxClient, mailbox: [u8; 32]) -> Res<()> {
+    /// Aligne les jetons connus du relais sur mes contacts actuels. Faux si le relais ne connaît plus ma boîte.
+    async fn declare_tokens(&self, c: &MailboxClient, mailbox: [u8; 32]) -> Res<bool> {
         // Mes appareils, puis mes amis d'abord : une petite boîte n'accepte pas forcément tout le monde.
         let want: Vec<[u8; 32]> = {
             let st = self.st.lock().await;
@@ -853,7 +858,11 @@ impl Engine {
             all.sort_by_key(|(k, _)| uid_of(k) != st.me && st.contacts.get(uid_of(k)).is_none_or(|c| c.rec.rel != Relationship::Friend));
             all.iter().map(|(_, t)| token_hash(&deposit_token(t))).collect()
         };
-        let have: HashSet<[u8; 32]> = c.list_tokens(mailbox).await.map_err(e)?.into_iter().map(|t| t.token_hash).collect();
+        let known = match c.list_tokens(mailbox).await {
+            Err(x) if x.code() == Some(ErrorCode::Unauthorized) => return Ok(false),
+            r => r.map_err(e)?,
+        };
+        let have: HashSet<[u8; 32]> = known.into_iter().map(|t| t.token_hash).collect();
         // Les anciens d'abord : ils libèrent leur place.
         for h in have.iter().filter(|h| !want.contains(h)) {
             c.revoke_token(mailbox, *h, true).await.map_err(e)?;
@@ -865,7 +874,7 @@ impl Engine {
                 r => r.map_err(e)?,
             }
         }
-        Ok(())
+        Ok(true)
     }
 }
 

@@ -165,6 +165,9 @@ pub struct User {
     pub official: bool,
     pub recording_detected: bool,
     pub key_changed: bool,
+    /// Mots de vérification comparés avec cette personne, et sa clé n'a pas changé depuis.
+    #[serde(default)]
+    pub verified: bool,
     /// Mode fantôme actif chez cette personne.
     pub ghost: bool,
     pub style: ProfileStyle,

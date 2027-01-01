@@ -172,7 +172,7 @@
 </Section>
 {/if}
 
-<Section id="tor" title="Tor" text="Tor cache ton adresse IP à ton relais. Pour la cacher aussi à tes amis, active « Cacher ton adresse IP aux autres » dans Données et confidentialité.">
+<Section id="tor" title="Tor" text="Tor cache ton adresse IP à ton relais. Pour la cacher aussi à tes amis et aux membres de tes serveurs, active « Cacher ton adresse IP aux autres » dans Données et confidentialité.">
   <Row label={{ off: "Tor est coupé", connecting: "Connexion à Tor…", ready: "Tes messages passent par Tor", failed: "Tor ne répond pas" }[core.tor.status]} text={core.tor.error ?? (core.tor.status === "connecting" ? "Tu peux déjà lire et écrire : tes messages partiront dès que c'est prêt." : undefined)} center>
     {#snippet control()}<Button variant="secondary" size="lg" onclick={() => goto("privacy", "reseau")}>{s.torEnabled ? "Régler" : "Activer"}</Button>{/snippet}
   </Row>

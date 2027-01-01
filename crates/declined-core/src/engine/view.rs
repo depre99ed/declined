@@ -99,6 +99,7 @@ impl State {
             official: c.rec.official,
             recording_detected: c.recording,
             key_changed: c.rec.key_changed,
+            verified: self.verified(uid),
             ghost: c.ghost && c.online,
             style: self.style(&p.style, &c.extra, self.settings.hide_name_styles),
         })

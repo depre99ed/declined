@@ -101,7 +101,7 @@
       {#if user}
         <section class="m-group">
           <button type="button" class="m-row" onclick={() => ui.openModal(VerifyModal, { mode: "reverify", userId })}>
-            <ShieldCheck size={24} /><span class="two">Comparer les mots<span>{user.keyChanged ? "Vérification à refaire" : friend ? "Identité vérifiée par mots lors de l'ajout" : "Personne que tu n'as pas vérifiée"}</span></span><span class="chev"><ChevronRight size={24} /></span>
+            <ShieldCheck size={24} /><span class="two">Comparer les mots<span>{user.keyChanged ? "Vérification à refaire" : user.verified ? "Identité vérifiée : vous avez comparé les mots" : "Personne que tu n'as pas vérifiée"}</span></span><span class="chev"><ChevronRight size={24} /></span>
           </button>
         </section>
         {#if user.since}

@@ -10,7 +10,7 @@
   import { ui } from "../../state/ui.svelte";
   import { trapFocus } from "../../actions/trapFocus";
   import { pushLayer } from "../../state/layers";
-  import { MessageCircle, Ellipsis, X, ShieldCheck } from "../../icons";
+  import { MessageCircle, Ellipsis, X, ShieldCheck, TriangleAlert } from "../../icons";
   import ProfileHeader from "./ProfileHeader.svelte";
   import SecurityBadges from "../user/SecurityBadges.svelte";
   import Markdown from "../chat/Markdown.svelte";
@@ -85,7 +85,11 @@
         {#if user && !isMe}
           <section>
             <h3>Sécurité</h3>
-            <p class="sec"><ShieldCheck size={16} /> {user.keyChanged ? "Clé changée : vérification requise." : "Identité vérifiée par mots lors de l'ajout."}</p>
+            {#if user.verified}
+              <p class="sec"><ShieldCheck size={16} /> Identité vérifiée : vous avez comparé les mots.</p>
+            {:else}
+              <p class="sec"><TriangleAlert size={16} /> {user.keyChanged ? "Clé changée : vérification requise." : "Identité non vérifiée : vous n'avez jamais comparé les mots."}</p>
+            {/if}
             <Button size="sm" variant="secondary" onclick={() => ui.openModal(VerifyModal, { mode: "reverify", userId })}>Comparer les mots de vérification</Button>
           </section>
           <section>

@@ -54,6 +54,7 @@ impl State {
         inv.try_encode()?;
         let rec = InviteRec { invite: inv.clone(), uses: Default::default(), revoked: false, created_at: now_ms(), channel: server.and_then(|s| s.1) };
         self.save_invite(&inv.id(), &rec);
+        self.wake.notify_one(); // un ancien ami peut revenir avec ce code
         let v = self.view_invite(&rec);
         self.invites.insert(inv.id(), rec);
         Ok(v)
@@ -158,12 +159,16 @@ impl State {
     }
 
     pub fn set_rel(&mut self, uid: &str, rel: Relationship) {
+        let old = self.contacts.get(uid).map(|c| c.rec.rel);
         if let Some(c) = self.contacts.get_mut(uid) {
             c.transient = false;
             if rel == Relationship::Friend && c.rec.rel != Relationship::Friend {
                 c.rec.since = Some(now_ms());
             }
             c.rec.rel = rel;
+        }
+        if let Some(old) = old {
+            self.rel_changed(uid, old);
         }
         self.keep(uid);
         self.emit_user(uid);
@@ -255,6 +260,12 @@ impl State {
             return;
         }
         let (key, to) = (self.queue_key(uid, &node), device_addr(uid, &node));
+        if self.parted(uid) {
+            // Un ancien ami qui frappe n'apprend rien de moi ; ce que j'ai à lui remettre part quand même.
+            self.dirty.insert(key);
+            self.wake.notify_one();
+            return;
+        }
         self.greet(uid);
         self.send_presence_to(uid, &to);
         self.ensure_lease(uid);
@@ -337,6 +348,9 @@ impl State {
         // Un appareil que ni sa carte ni sa liste ne nomment : clé d'identité volée, ou appareil trop neuf
         // pour moi. Rien n'est traité, même un ordre d'effacement ; s'il est légitime, il réessaiera.
         if !c.has_device(&via) {
+            if c.rec.rel == Relationship::Blocked {
+                self.note_stray(from, via);
+            }
             return Err(Fail(LATER.into()));
         }
         let main = c.node == via;
@@ -359,6 +373,7 @@ impl State {
         {
             return Err("inconnu".into());
         }
+        let Some(p) = self.let_through(from, p) else { return Ok(()) };
         if let (Some((k, n)), Some(c)) = (dated, self.contacts.get_mut(from)) {
             // L'amitié et la durée des éphémères sont à la personne ; la boîte aux lettres, à chaque appareil.
             let seen = match c.peer.device_mut(&via).filter(|_| k == 2 && !main) {

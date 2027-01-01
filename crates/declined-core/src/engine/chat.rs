@@ -267,6 +267,7 @@ impl State {
         // lecture unique que quelqu'un n'ouvrirait jamais.
         let ttl = [self.chan_ttl(chan), self.settings.my_messages_expire, once.then_some(7 * 86_400)].into_iter().flatten().min();
         self.check_slowmode(chan)?;
+        self.reopen_by_writing(chan);
         let (mut mentions, everyone) = parse_mentions(content);
         self.mention_roles(chan, content, &mut mentions);
         // Répondre en prévenant la personne citée vaut une mention, sans l'écrire dans le texte.

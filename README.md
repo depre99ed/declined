@@ -55,7 +55,7 @@ Le menu **Avancé** des paramètres montre par où passent tes données en ce mo
 Un bouton met tout au maximum. Trois préréglages (Confort, Équilibré, Fantôme) sont proposés au premier lancement, et chaque option se règle aussi seule :
 
 - **Tor** pour les messages et les fichiers, avec de quoi cacher à ton fournisseur d'accès que tu l'utilises ;
-- **appels par ton relais**, pour ne plus montrer ton adresse IP, à débit constant pour ne pas révéler qui parle ;
+- **tout par ton relais**, messages, appels et fichiers, pour ne plus montrer ton adresse IP à personne d'autre, avec des appels à débit constant pour ne pas révéler qui parle ;
 - **messages à lecture unique**, conversations cachées derrière un code, identité différente sur chaque serveur ;
 - **mot de passe de contrainte** : il efface tout et ouvre un compte vide ;
 - voix modifiée, effacement après dix mots de passe faux, alerte si quelqu'un contrôle le PC à distance.
@@ -63,7 +63,8 @@ Un bouton met tout au maximum. Trois préréglages (Confort, Équilibré, Fantô
 ## Ce que l'appli ne peut pas empêcher
 
 - **Un ami peut garder ce qu'il a lu** : une photo de l'écran avec un téléphone, un enregistrement du son par un autre logiciel, ou une version modifiée de l'appli suffisent.
-- **Sans Tor ni relais, ton adresse IP est visible** de tes amis, car les liaisons sont directes. Le relais voit aussi des adresses, des heures et des volumes, jamais le contenu ni les noms.
+- **Ton adresse IP est visible** de tes amis et de tous les membres de tes serveurs et groupes, même ceux que tu ne connais pas, car les liaisons sont directes quand c'est possible. **Tor seul ne la leur cache pas** : il la cache à ton relais. Pour la cacher à tout le monde, active « Cacher ton adresse IP aux autres » (compris dans le mode fantôme), qui demande un relais et ralentit les appels et les fichiers.
+- **Le relais** voit des adresses (sauf avec Tor), des heures et des volumes, jamais le contenu ni les noms.
 - **Un État qui surveille les deux bouts** d'une conversation peut encore rapprocher des heures d'activité, même avec Tor. Les ponts Tor livrés avec l'appli sont publics ; face à un État, demande les tiens.
 - **La voix modifiée gêne une écoute, elle ne rend pas anonyme.** Les voix graves et aiguës se défont en partie. « Reportage » gêne beaucoup plus la reconnaissance, mais tes mots, ton accent et ton rythme restent.
 - **Dans un serveur ou un groupe, tes messages sont signés** : un membre pourrait prouver que tu les as écrits. Pas dans un message privé à deux.

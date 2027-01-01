@@ -15,7 +15,7 @@
 //! ```
 
 use declined_crypto::HybridSignature;
-use declined_crypto::release::{ReleasePublicKey, ReleaseSecretKey, generate_keypair, hash_build, sign, sign_update, update_digest, verify};
+use declined_crypto::release::{ReleasePublicKey, ReleaseSecretKey, generate_keypair, hash_build, sign, sign_update, verify_update, update_digest, verify};
 use std::path::Path;
 use std::{env, fs, process};
 
@@ -87,7 +87,27 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("appli Android ajoutée à l'annonce : {out}");
             Ok(())
         }
-        _ => Err("usage : release_tool keygen <dossier> | sign <clé secrète> <fichier> | verify <clé publique> <fichier> | manifest <clé secrète> <installeur> <version> <adresse> <nouveautés> <latest.json> | android <clé secrète> <apk> <adresse> <latest.json>".into()),
+        // Refait le contrôle de l'appli (update.rs) sur l'annonce et le paquet tels qu'ils sont publiés.
+        [cmd, key, file, announce, system] if cmd == "check" => {
+            let pk = ReleasePublicKey::from_bytes(&fs::read(key).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            let m: serde_json::Value = serde_json::from_slice(&fs::read(announce).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            let part = if system == "android" { &m["android"] } else { &m };
+            let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
+            let data = fs::read(file).map_err(|e| e.to_string())?;
+            let (hash, size) = (hash_build(&data), data.len() as u64);
+            if part["size"].as_u64() != Some(size) || text(&part["hash"]) != hex(&hash) {
+                return Err("le paquet n'est pas celui de l'annonce".into());
+            }
+            let sig = text(&part["signature"]);
+            let raw: Option<Vec<u8>> = (0..sig.len()).step_by(2).map(|i| sig.get(i..i + 2).and_then(|b| u8::from_str_radix(b, 16).ok())).collect();
+            let sig = HybridSignature::from_bytes(&raw.ok_or("signature illisible")?).map_err(|e| e.to_string())?;
+            let version = if system == "android" { format!("{}+android", text(&m["version"])) } else { text(&m["version"]) };
+            let digest = update_digest(&version, &text(&part["url"]), size, &hash, &text(&m["notes"]));
+            verify_update(&pk, &digest, &sig).map_err(|e| e.to_string())?;
+            println!("annonce et paquet valides : {version}");
+            Ok(())
+        }
+        _ => Err("usage : release_tool keygen <dossier> | sign <clé secrète> <fichier> | verify <clé publique> <fichier> | manifest <clé secrète> <installeur> <version> <adresse> <nouveautés> <latest.json> | android <clé secrète> <apk> <adresse> <latest.json> | check <clé publique> <paquet> <latest.json> <pc|android>".into()),
     }
 }
 
